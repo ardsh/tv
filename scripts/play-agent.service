@@ -1,0 +1,13 @@
+# Install (one time):
+#   ln -s ~/web/tv/scripts/play-agent.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now play-agent
+[Unit]
+Description=Catalog play agent — launches VLC/mpv on the laptop for the TV
+After=graphical-session.target
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/python3 %h/web/tv/scripts/play-agent.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

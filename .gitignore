@@ -1,0 +1,30 @@
+# --- secrets ---
+.env
+.homarr_secret
+
+# --- service runtime state (bind mounts the containers own) ---
+# bazarr db/cache/logs, homarr appdata (db, redis, certs)
+config/
+homarr/
+v2/data/
+
+# --- catalog runtime state ---
+catalog/node_modules/
+# poster cache, regenerated on demand
+catalog/thumbs/
+# personal watch history / resume positions
+catalog/watch.json
+
+# --- vendored upstream reference, kept on disk only ---
+# github.com/AdrienPoupa/docker-compose-nas — the patterns this stack was built from
+reference/
+
+# --- local tooling ---
+# browser-automation profile + screenshots (~/web/browser)
+.drive/
+.claude/settings.local.json
+__pycache__/
+*.pyc
+node_modules/
+dist/
+*.log

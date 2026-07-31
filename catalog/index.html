@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV · Catalogs</title>
+<style>
+  :root {
+    --bg: #0c0e14; --panel: #161a24; --panel-2: #1e2330; --text: #e8eaf0;
+    --muted: #8b93a7; --accent: #7b5cff; --ok: #3fb96f; --dl: #e8a33d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 12px; align-items: center; padding: 14px 22px;
+           position: sticky; top: 0; background: linear-gradient(var(--bg) 75%, transparent); z-index: 5; }
+  header h1 { font-size: 18px; margin: 0 14px 0 0; letter-spacing: .04em; }
+  header h1 b { color: var(--accent); }
+  #search { flex: 1; max-width: 440px; background: var(--panel); border: 1px solid #262c3b;
+            color: var(--text); border-radius: 8px; padding: 8px 13px; outline: none; }
+  #search:focus { border-color: var(--accent); }
+  .hbtn { background: none; border: 1px solid #262c3b; color: var(--muted); border-radius: 8px;
+          padding: 8px 13px; cursor: pointer; font-size: 14px; }
+  .hbtn:hover { color: var(--text); border-color: var(--accent); }
+  #dlInd.active { color: var(--dl); border-color: var(--dl); }
+  /* downloads drawer */
+  #dlPanel { position: fixed; top: 60px; right: 18px; width: 380px; max-height: 60vh; overflow-y: auto;
+             background: var(--panel); border: 1px solid #2c3345; border-radius: 12px; padding: 14px;
+             display: none; z-index: 25; scrollbar-width: thin; }
+  #dlPanel.open { display: block; }
+  #playerHub { margin: 0 22px 24px; padding: 18px; min-width:0; overflow:hidden; background: linear-gradient(110deg,#1a1f30,#151925);
+               border:1px solid #2c3345; border-radius:14px; display:grid; grid-template-columns:minmax(220px,1fr) minmax(260px,1.15fr); gap:20px; }
+  .playerHeading { display:flex; align-items:center; gap:9px; color:var(--muted); font-size:13px; }
+  #playerHub > div { min-width:0; } #playerNow { font-size:17px; font-weight:650; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:8px 0 3px; }
+  #playerDetail { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .playerControls { display:flex; align-items:center; gap:5px; min-width:0; }
+  .playerControls .btn { min-width:0; width:36px; height:36px; padding:0; font-size:14px; display:grid; place-items:center; border-radius:50%; }
+  .trackControls { display:flex; gap:8px; margin-left:18px; padding-left:18px; border-left:1px solid #2c3345; }
+  #seekWrap { display:flex; width:100%; min-width:0; overflow:hidden; align-items:center; gap:9px; margin:12px 0; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  #seek { flex:1 1 0; width:0; max-width:100%; accent-color:var(--accent); min-width:0; }
+  #volumeWrap { display:flex; align-items:center; gap:9px; width:100%; min-width:0; margin:-4px 0 12px; color:var(--muted); font-size:12px; }
+  #systemVolume { flex:1 1 0; width:0; min-width:0; max-width:220px; accent-color:var(--accent); }
+  #volumeValue { min-width:34px; font-variant-numeric:tabular-nums; }
+  #playlist { border-left:1px solid #2c3345; padding-left:20px; min-width:0; }
+  .playlistTitle { font-size:13px; color:var(--muted); margin-bottom:7px; }
+  #playlistItems { max-height:170px; overflow:auto; }
+  .playlistItem { font-size:12px; color:var(--muted); padding:5px 2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .playlistItem.current { color:var(--text); font-weight:600; }
+  .subtitleTitle { font-size:13px; color:var(--muted); margin:14px 0 7px; }
+  #subtitleSelect { width:100%; max-width:100%; min-width:0; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:7px 9px; }
+  #subtitleHint { color:var(--muted); font-size:12px; margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #dlPanel h4 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; }
+  .dlItem { margin-bottom: 12px; }
+  .dlItem .top { display: flex; align-items: center; gap: 6px; }
+  .dlItem .n { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dlbtn { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px;
+           padding: 2px 5px; border-radius: 5px; flex: 0 0 auto; }
+  .dlbtn:hover { color: var(--text); background: var(--panel-2); }
+  .dlbtn.del:hover { color: #e05b5b; }
+  .dlItem .bar { height: 5px; background: var(--panel-2); border-radius: 4px; margin: 5px 0 3px; }
+  .dlItem .bar i { display: block; height: 100%; background: var(--dl); border-radius: 4px; }
+  .dlItem .s { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  /* rows */
+  .row { margin: 8px 0 20px; }
+  .row h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px 22px; }
+  .row h2 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .strip { display: flex; gap: 12px; overflow-x: auto; padding: 4px 22px 10px; scrollbar-width: thin; }
+  .card { flex: 0 0 138px; min-width:0; overflow:hidden; cursor: pointer; position: relative; transition: transform .12s; }
+  .card:hover { transform: scale(1.05); }
+  .card img { width: 138px; height: 206px; object-fit: cover; border-radius: 9px;
+              background: var(--panel-2); display: block; }
+  .card .fileIcon { width:138px; height:206px; display:grid; place-items:center; border-radius:9px; overflow:hidden; position:relative;
+                    background:linear-gradient(145deg,#272d40,#171b27); font-size:40px; }
+  .libraryThumb { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity .2s; }
+  .card .t { width:100%; max-width:100%; font-size: 12.5px; margin-top: 6px; white-space: nowrap; overflow: hidden;
+             text-overflow: ellipsis; color: var(--muted); }
+  .card .prog { position: absolute; left: 0; right: 0; bottom: 26px; height: 4px;
+                background: rgba(0,0,0,.55); border-radius: 0 0 9px 9px; overflow: hidden; }
+  .card .prog i { display: block; height: 100%; background: var(--accent); }
+  .badge { position: absolute; top: 7px; right: 7px; font-size: 11px; padding: 3px 8px;
+           border-radius: 20px; color: #fff; font-weight: 600; }
+  .badge.library { background: var(--ok); } .badge.downloading { background: var(--dl); }
+  .badge.wanted { background: #5a6172; }
+  /* detail modal */
+  /* Detail is a page state, not a floating dialog: no dimmed catalog behind it. */
+  #modal { position: fixed; inset: 0; background: var(--bg); display: none; overflow:auto; z-index: 10;
+           padding: 28px max(22px, calc((100vw - 1080px) / 2)); }
+  #modal.open { display: block; }
+  .pageNav { position:sticky; top:0; z-index:2; display:flex; align-items:center; min-height:42px; margin:-12px 0 14px;
+             background:linear-gradient(var(--bg) 78%,transparent); }
+  .pageNav .hbtn { color:var(--text); border-color:#353d51; }
+  #modal .box { display: flex; gap: 22px; background: transparent; border-radius: 0; padding: 0;
+                max-width: 1080px; width: 100%; min-height: calc(100vh - 56px); }
+  #modal img.poster { width: 190px; height: 285px; object-fit: cover; border-radius: 10px; flex: 0 0 auto; }
+  #modal .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #modal h3 { margin: 0 0 4px; font-size: 22px; }
+  #modal .meta { color: var(--muted); margin-bottom: 10px; }
+  #modal p.desc { color: #c6cbd8; font-size: 14px; margin: 0 0 12px; max-height: 96px; overflow-y: auto; }
+  .btn { background: var(--accent); border: 0; color: #fff; font-weight: 600; font-size: 14px;
+         border-radius: 8px; padding: 9px 18px; cursor: pointer; }
+  .btn:disabled { background: #3a3f52; cursor: default; }
+  .btn.play { background: var(--ok); }
+  .btn.small { padding: 5px 12px; font-size: 13px; flex: 0 0 auto; }
+  #movieActions { display: none; gap: 10px; }
+  /* episodes */
+  #seasons { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  #seasons button { background: var(--panel-2); border: 1px solid #262c3b; color: var(--muted);
+                    border-radius: 20px; padding: 5px 14px; cursor: pointer; font-size: 13px; }
+  #seasons button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #episodes { overflow-y: auto; flex: 1; min-height: 120px; scrollbar-width: thin; }
+  .ep { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; }
+  .ep:hover { background: var(--panel-2); }
+  .ep .num { color: var(--muted); flex: 0 0 34px; font-variant-numeric: tabular-nums; }
+  .ep .info { flex: 1; min-width: 0; }
+  .ep .info .en { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ep .info .ed { color: var(--muted); font-size: 12px; }
+  /* source picker */
+  #sources { position: fixed; inset: 0; background: var(--bg); display: none;
+             align-items: flex-start; justify-content: center; z-index: 20; padding:28px 22px; }
+  #sources.open { display: flex; }
+  #sources .box { background: transparent; border-radius: 0; padding: 0;
+                  max-width: 960px; width: 100%; max-height: calc(100vh - 56px);
+                  display: flex; flex-direction: column; }
+  #sources h3 { margin: 0 0 12px; font-size: 17px; }
+  #srcList { overflow-y: auto; scrollbar-width: thin; }
+  .src { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 8px;
+         cursor: pointer; border: 1px solid transparent; }
+  .src:hover { background: var(--panel-2); border-color: #2c3345; }
+  .src .q { flex: 0 0 78px; font-weight: 600; font-size: 13px; color: var(--accent); }
+  .src .rt { flex: 1; min-width: 0; font-size: 13px; color: #c6cbd8;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src .sz { flex: 0 0 74px; color: var(--muted); font-size: 13px; text-align: right; }
+  .src .se { flex: 0 0 80px; text-align: right; font-size: 13px; color: var(--ok); font-weight: 600; }
+  .src .ix { flex: 0 0 110px; text-align: right; color: var(--muted); font-size: 12px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src.rej { opacity: .45; }
+  /* player */
+  #player { position: fixed; inset: 0; background: #000; display: none; z-index: 30; }
+  #player.open { display: block; }
+  #player video { width: 100%; height: 100%; }
+  #player .close { position: absolute; top: 14px; right: 18px; z-index: 31; background: rgba(20,22,30,.7);
+                   color: #fff; border: 0; border-radius: 8px; font-size: 15px; padding: 8px 14px; cursor: pointer; }
+  #player .err { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+                 flex-direction: column; gap: 10px; color: var(--muted); text-align: center; padding: 20px; }
+  #player .err a { color: var(--accent); }
+  #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
+           padding: 11px 20px; border-radius: 9px; border: 1px solid #2c3345; display: none; z-index: 40; }
+  .spin { color: var(--muted); padding: 30px 22px; }
+  @media (max-width: 700px) {
+    body { font-size:14px; padding-bottom:12px; }
+    header { padding:10px 12px; gap:8px; flex-wrap:wrap; background:var(--bg); }
+    header h1 { order:0; margin-right:auto; font-size:17px; }
+    #search { order:2; flex-basis:100%; max-width:none; height:42px; font-size:16px; }
+    .hbtn { padding:7px 9px; font-size:12px; }
+    #redshift, #space, #addonBtn { display:none; }
+    #playerHub { margin: 0 12px 18px; padding:14px; grid-template-columns:1fr; gap:14px; }
+    #playerNow { font-size:16px; }.playerControls { gap:4px; }.playerControls .btn { width:34px; height:34px; font-size:13px; }.trackControls { margin-left:10px; padding-left:10px; gap:6px; }
+    #playlist { border-left:0; border-top:1px solid #2c3345; padding:12px 0 0; }
+    #playlistItems { max-height:120px; }
+    .row { margin-bottom:16px; }.row h2 { margin-left:12px; }.strip { padding-left:12px; padding-right:12px; gap:10px; }
+    .card { flex-basis:112px; }.card img,.card .fileIcon { width:112px; height:168px; }.card .fileIcon { font-size:32px; }
+    .card .prog { bottom:25px; }.card:hover { transform:none; }
+    #dlPanel { top:auto; bottom:12px; right:12px; left:12px; width:auto; max-height:65vh; }
+    #modal { padding:16px 12px; }.pageNav { margin:-4px 0 10px; }.box, #sources .box { width:100% !important; max-height:88vh !important; border-radius:16px 16px 0 0 !important; }
+    #modal .box { padding:0; gap:14px; flex-direction:column; min-height:0; }
+    #modal img.poster { width:92px; height:138px; }.src { gap:7px; padding:10px 4px; }.src .ix { display:none; }.src .q { flex-basis:58px; }.src .se { flex-basis:54px; }
+    .ep { padding:9px 2px; gap:6px; }.ep .info .en { white-space:normal; }.btn.small { padding:7px 9px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1><b>TV</b> · Catalogs</h1>
+  <input id="search" placeholder="Search movies & series…" autocomplete="off">
+  <button class="hbtn" id="discoverBtn" title="Browse catalogs">Discover</button>
+  <button class="hbtn" id="libraryBtn" title="Everything already in your Media folder">Library</button>
+  <button class="hbtn" id="redshift" title="pkill redshift — remove the red tint for TV watching">🔆</button>
+  <span class="hbtn" id="space" style="cursor:default" title="Free space on the media drive">💾 …</span>
+  <button class="hbtn" id="playerInd" title="Open the VLC remote">▣ Player</button>
+  <button class="hbtn" id="dlInd" title="Active downloads">↓ 0</button>
+  <button class="hbtn" id="addonBtn" title="Add a Stremio addon by manifest URL">+ addon</button>
+</header>
+<div id="dlPanel"><h4>Downloads</h4><div id="dlList"></div></div>
+<section id="playerHub" aria-label="VLC remote">
+  <div><div class="playerHeading"><span id="playerDot">●</span> LAPTOP / TV VLC REMOTE</div>
+    <div id="playerNow">Checking VLC…</div><div id="playerDetail"></div>
+    <div id="seekWrap"><span id="seekPos">0:00</span><input id="seek" type="range" min="0" max="100" value="0" disabled aria-label="Seek playback position"><span id="seekDur">0:00</span></div>
+    <div id="volumeWrap"><span title="Laptop system volume">🔊</span><input id="systemVolume" type="range" min="0" max="100" value="0" aria-label="Laptop system volume"><span id="volumeValue">—</span></div>
+    <div class="playerControls"><button class="btn" id="playerBack" title="Back 10 seconds" aria-label="Back 10 seconds">↺</button><button class="btn" id="playerToggle" title="Pause / resume" aria-label="Pause or resume">⏯</button><button class="btn" id="playerForward" title="Forward 10 seconds" aria-label="Forward 10 seconds">↻</button><button class="btn" id="playerFullscreen" title="Toggle fullscreen" aria-label="Toggle fullscreen">⛶</button><div class="trackControls" aria-label="Playlist navigation"><button class="btn" id="playerPrev" title="Previous track" aria-label="Previous track">⏮</button><button class="btn" id="playerStop" title="Stop" aria-label="Stop" style="background:#3a3f52">■</button><button class="btn" id="playerNext" title="Next track" aria-label="Next track">⏭</button></div></div>
+  </div>
+  <div id="playlist"><div class="playlistTitle">VLC playlist</div><div id="playlistItems" class="playlistItem">Waiting for VLC…</div><div class="subtitleTitle">Subtitles</div><select id="subtitleSelect" disabled aria-label="Subtitle track"><option>Checking tracks…</option></select><div id="subtitleHint">English is selected automatically when available.</div></div>
+</section>
+<div id="rows"><div class="spin">Loading catalogs…</div></div>
+
+<div id="modal"><div class="pageNav"><button class="hbtn" id="detailBack" title="Return to browsing">← Browse</button></div><div class="box">
+  <img class="poster" id="mPoster" alt="">
+  <div class="body">
+    <h3 id="mTitle"></h3>
+    <div class="meta" id="mMeta"></div>
+    <p class="desc" id="mDesc"></p>
+    <div id="movieActions"></div>
+    <div id="seasons"></div>
+    <div id="episodes"></div>
+  </div>
+</div></div>
+
+<div id="sources"><div class="box"><div class="pageNav"><button class="hbtn" id="sourceBack" title="Return to title details">← Back to title</button></div>
+  <h3 id="srcTitle">Sources</h3>
+  <div id="srcList"></div>
+</div></div>
+
+<div id="player">
+  <button class="close" id="closePlayer">✕ Close</button>
+  <video id="video" controls autoplay crossorigin="anonymous"></video>
+  <div class="err" id="playerErr">
+    <div style="font-size:17px;color:var(--text)">This file's codec doesn't play in the browser.</div>
+    <div>It's downloaded and safe — watch it in <a id="jellyLink" href="#" target="_blank">Jellyfin</a> instead.</div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import { createStore } from "/vendor/zustand.js";
+const $ = (id) => document.getElementById(id);
+const UI_KEY = "tv.catalog.ui.v1";
+const savedUI = (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch { return {}; } })();
+// The existing DOM renderer is incremental, so Zustand's vanilla store gives it
+// the same durable state boundary a React/Zustand view would have.
+const uiStore = createStore((set) => ({
+  mode: savedUI.mode || "discover", search: savedUI.search || "",
+  detail: savedUI.detail || null, season: savedUI.season ?? null,
+  sources: savedUI.sources || null, scroll: savedUI.scroll || { discover: 0, library: 0 },
+  playerPanel: !!savedUI.playerPanel, set: (partial) => set(partial),
+}));
+let persistTimer;
+uiStore.subscribe((next) => {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => { const { set, ...durable } = next; localStorage.setItem(UI_KEY, JSON.stringify(durable)); }, 80);
+});
+window.tvUIStore = uiStore;
+const remember = (partial) => uiStore.getState().set(partial);
+// Two-step confirm that SURVIVES re-renders (polls redraw the DOM every few seconds,
+// so armed state must live here, keyed by item — not on the button element).
+let armed = null;
+function armOrRun(key, fn, rerender) {
+  if (armed === key) { armed = null; fn(); }
+  else {
+    armed = key; rerender();
+    setTimeout(() => { if (armed === key) { armed = null; rerender(); } }, 3500);
+  }
+}
+const CINE = "https://v3-cinemeta.strem.io";
+let state = {}, watchList = [], current = null, epState = {}, curSeason = savedUI.season ?? null, epPoll = null;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3500); }
+const fmtSize = (b) => !b ? "" : b > 2 ** 30 ? (b / 2 ** 30).toFixed(1) + " GB" : Math.round(b / 2 ** 20) + " MB";
+const pct = (x) => Math.round(x * 100) + "%";
+const keyOf = (i) => i.type === "movie" ? i.imdbId : i.type === "file" ? `file:${i.file}` : `${i.imdbId}:${i.season}:${i.episode}`;
+const unfinished = (e) => !e.watched && e.position > 30 && (!e.duration || e.position < e.duration * 0.95);
+
+const badge = (s) => !s ? "" :
+  s.status === "downloading"
+    ? `<span class="badge downloading">↓ ${s.progress != null ? pct(s.progress) : "…"}</span>`
+    : s.status === "library" ? `<span class="badge library">✓</span>`
+    : `<span class="badge wanted">added</span>`;
+
+// ---------- cards & rows ----------
+function card(m) {
+  const el = document.createElement("div");
+  el.className = "card";
+  el.dataset.imdb = m.imdbId || "";
+  el.innerHTML = `${badge(state[m.imdbId])}<img loading="lazy" src="${m.poster || ""}"
+    onerror="this.style.opacity=.15"><div class="t">${m.name} ${m.year ? "· " + m.year : ""}</div>`;
+  el.onclick = () => openModal(m);
+  return el;
+}
+
+// Continue Watching / History card — click resumes playback directly
+function watchCard(e) {
+  const el = document.createElement("div");
+  el.className = "card";
+  const p = e.duration ? Math.min(e.position / e.duration, 1) : 0;
+  el.innerHTML = `<img loading="lazy" src="${e.poster || ""}" onerror="this.style.opacity=.15">
+    <div class="prog"><i style="width:${p * 100}%"></i></div>
+    <div class="t">${e.name}</div>`;
+  el.title = e.duration ? `${Math.floor(e.position / 60)} / ${Math.floor(e.duration / 60)} min · click = play on laptop` : e.name;
+  el.onclick = () => playLaptop(e);
+  return el;
+}
+
+function renderRow(title, subtitle, cards) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<h2>${title}<small>${subtitle}</small></h2>`;
+  const strip = document.createElement("div");
+  strip.className = "strip";
+  cards.forEach((c) => strip.appendChild(c));
+  row.appendChild(strip);
+  return row;
+}
+
+function retryThumb(img) { const n = +(img.dataset.retry || 0); if (n >= 7) return; img.dataset.retry = n + 1; setTimeout(() => { img.src = `${img.dataset.src}&retry=${n + 1}`; }, 2500 * (n + 1)); }
+function libraryCard(item) {
+  const el = document.createElement("div"); el.className = "card";
+  const watched = isWatched(item);
+  el.innerHTML = `<div class="fileIcon">${item.kind === "TV" ? "📺" : "🎬"}<img class="libraryThumb" data-src="${item.thumb}" src="${item.thumb}" onload="this.style.opacity=1" onerror="retryThumb(this)" alt=""></div><span class="badge" style="left:7px;right:auto;background:var(--panel-2)" title="Add to VLC playlist">＋</span><span class="badge watchMark" style="right:7px;background:${watched ? "var(--ok)" : "var(--panel-2)"}" title="${watched ? "Mark unwatched" : "Mark watched"}">${watched ? "✓" : "○"}</span><div class="t" title="${item.file}">${item.name}</div>`;
+  el.title = `${item.group} · ${fmtSize(item.size)}\nClick to play on the TV`;
+  el.querySelector(".badge").onclick = async (e) => { e.stopPropagation(); await playerAction("add", item.file); };
+  el.querySelector(".watchMark").onclick = (e) => { e.stopPropagation(); setWatched({ type:"file", file:item.file, name:item.name }, !watched).then(loadLibrary); };
+  el.onclick = () => playLaptop({ type: "file", file: item.file, name: item.name });
+  return el;
+}
+function isWatched(item) { const e = watchList.find((x) => x.type === "file" && x.file === item.file); return !!(e?.watched || (e?.duration && e.position >= e.duration * .95)); }
+async function setWatched(info, watched = true) {
+  await fetch("/api/watch-mark", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...info, watched }) });
+  await refreshWatch(); toast(watched ? "Marked watched" : "Marked unwatched");
+}
+async function loadLibrary() {
+  remember({ mode: "library", search: "" });
+  $("search").value = ""; $("rows").innerHTML = '<div class="spin">Scanning your media library…</div>';
+  $("discoverBtn").classList.remove("active"); $("libraryBtn").classList.add("active");
+  try {
+    const items = await (await fetch("/api/library")).json(); await refreshWatch();
+    $("rows").innerHTML = "";
+    for (const [section, set] of [["Ready to watch", items.filter((x) => !isWatched(x))], ["Watched", items.filter(isWatched)]]) {
+      if (!set.length) continue;
+      $("rows").appendChild(renderRow(section, section === "Ready to watch" ? "your downloaded media" : "marked watched", []));
+      const groups = new Map();
+      for (const item of set) { const key = `${item.kind} · ${item.group}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(item); }
+      for (const [group, files] of groups) $("rows").appendChild(renderRow(group, `${files.length} file${files.length === 1 ? "" : "s"}`, files.map(libraryCard)));
+    }
+    if (!items.length) $("rows").innerHTML = '<div class="spin">No video files found in ~/Media.</div>';
+  } catch (e) { $("rows").innerHTML = `<div class="spin">Library unavailable: ${e.message}</div>`; }
+}
+
+async function loadHome() {
+  remember({ mode: "discover" });
+  $("rows").innerHTML = '<div class="spin">Loading catalogs…</div>';
+  $("rows").innerHTML = "";
+  // Render personal state before any remote addon request.  This makes Continue
+  // Watching immediate even when an addon is slow or temporarily unavailable.
+  await refreshWatch();
+  const cont = watchList.filter(unfinished);
+  if (cont.length) $("rows").appendChild(renderRow("Continue Watching", "pick up where you left off", cont.map(watchCard)));
+  if (watchList.length) $("rows").appendChild(renderRow("History", "everything you've watched, most recent first", watchList.map(watchCard)));
+  const rows = await fetch("/api/rows").then((r) => r.json());
+  // Load catalog shelves concurrently; one sick addon must not hold the rest hostage.
+  const shelves = await Promise.all(rows.map(async (r) => ({ r, metas: await fetch(`/api/catalog?addon=${encodeURIComponent(r.addonBase)}&type=${r.type}&id=${r.id}`).then((x) => x.json()).catch(() => []) })));
+  for (const { r, metas } of shelves) {
+    if (Array.isArray(metas) && metas.length)
+      $("rows").appendChild(renderRow(`${r.name} — ${r.type === "movie" ? "Movies" : "Series"}`, r.addonName, metas.map(card)));
+  }
+}
+
+async function refreshWatch() {
+  try { watchList = await (await fetch("/api/watch")).json(); } catch { watchList = []; }
+}
+
+async function doSearch(q) {
+  remember({ mode: "discover", search: q });
+  if (!q) return loadHome();
+  $("rows").innerHTML = '<div class="spin">Searching…</div>';
+  const [movies, series] = await Promise.all(
+    ["movie", "series"].map((t) =>
+      fetch(`/api/catalog?addon=${encodeURIComponent(CINE)}&type=${t}&id=top&search=${encodeURIComponent(q)}`).then((r) => r.json())));
+  $("rows").innerHTML = "";
+  if (movies.length) $("rows").appendChild(renderRow("Movies", `results for “${q}”`, movies.map(card)));
+  if (series.length) $("rows").appendChild(renderRow("Series", `results for “${q}”`, series.map(card)));
+  if (!movies.length && !series.length) $("rows").innerHTML = '<div class="spin">Nothing found.</div>';
+}
+
+// ---------- detail modal ----------
+async function openModal(m, fromHistory = false) {
+  current = m; epState = {};
+  const stored = uiStore.getState().detail;
+  curSeason = stored?.imdbId === m.imdbId ? uiStore.getState().season : null;
+  remember({ detail: { imdbId:m.imdbId, type:m.type, name:m.name, poster:m.poster, year:m.year, rating:m.rating, description:m.description, genres:m.genres }, sources:null });
+  if (!fromHistory) {
+    const kind = m.type === "movie" ? "movie" : "series";
+    const id = m.imdbId || encodeURIComponent(m.name);
+    history.pushState({ tvDetail: true }, "", `#${kind}/${id}`);
+  }
+  $("mPoster").src = m.poster || "";
+  $("mTitle").textContent = m.name;
+  $("mMeta").textContent = [m.type, m.year, m.rating && `★ ${m.rating}`, (m.genres || []).slice(0, 3).join(", ")]
+    .filter(Boolean).join("  ·  ");
+  $("mDesc").textContent = m.description || "";
+  $("modal").classList.add("open");
+  if (m.type === "series") {
+    $("movieActions").style.display = "none";
+    $("seasons").innerHTML = ""; $("episodes").innerHTML = '<div class="spin">Loading episodes…</div>';
+    const [meta] = await Promise.all([
+      fetch(`/api/meta?addon=${encodeURIComponent(CINE)}&type=series&id=${m.imdbId}`).then((r) => r.json()),
+      refreshEpState(),
+    ]);
+    if (current !== m) return;
+    current.videos = meta.videos || [];
+    if (meta.description && !m.description) $("mDesc").textContent = meta.description;
+    renderSeasons();
+    clearInterval(epPoll);
+    epPoll = setInterval(async () => { await refreshEpState(); renderEpisodes(); }, 6000);
+  } else {
+    $("seasons").innerHTML = ""; $("episodes").innerHTML = "";
+    $("movieActions").style.display = "flex";
+    syncMovieBtns();
+    // A poster click means “I want to watch this”, not “show me another
+    // download button”.  Go straight to choices unless it is already local.
+    if (state[m.imdbId]?.status !== "library") openSources();
+  }
+}
+
+function closeModal(fromHistory = false) {
+  if (!fromHistory && history.state?.tvDetail) return history.back();
+  $("modal").classList.remove("open"); clearInterval(epPoll); current = null; remember({ detail:null, season:null, sources:null });
+  $("sources").classList.remove("open");
+}
+
+async function refreshEpState() {
+  if (!current?.imdbId) return;
+  try { epState = (await (await fetch(`/api/series-state?imdbId=${current.imdbId}`)).json()).episodes || {}; }
+  catch { epState = {}; }
+}
+
+function renderSeasons() {
+  const seasons = [...new Set(current.videos.map((v) => v.season))].sort((a, b) => (a || 99) - (b || 99));
+  if (!seasons.length) return void ($("episodes").innerHTML = '<div class="spin">No episodes listed.</div>');
+  if (curSeason == null) {
+    // default to the season you watched most recently (watchList is recency-sorted)
+    const last = watchList.find((x) => x.type === "series" && x.imdbId === current.imdbId && x.season != null);
+    curSeason = (last && seasons.includes(last.season) ? last.season : null)
+      ?? seasons.find((s) => s > 0) ?? seasons[0];
+  }
+  $("seasons").innerHTML = "";
+  for (const s of seasons) {
+    const b = document.createElement("button");
+    b.textContent = s === 0 ? "Specials" : `Season ${s}`;
+    if (s === curSeason) b.classList.add("on");
+    b.onclick = () => { curSeason = s; remember({ season:s }); renderSeasons(); };
+    $("seasons").appendChild(b);
+  }
+  renderEpisodes();
+}
+
+function epButton(v) {
+  const s = epState[`${v.season}x${v.episode}`];
+  const aired = !v.released || v.released <= new Date().toISOString().slice(0, 10);
+  if (s?.status === "library")
+    return `<button class="btn play small" title="Play on TV" onclick="playEpisode(${v.season},${v.episode})">▶ TV</button>
+      <button class="btn small" style="background:${armed === `file:${v.season}x${v.episode}` ? "#e05b5b" : "#3a3f52"}"
+        title="Delete the file to free space"
+        onclick="deleteFile(${v.season},${v.episode})">${armed === `file:${v.season}x${v.episode}` ? "sure?" : "🗑"}</button>`;
+  if (s?.status === "downloading")
+    return `<button class="btn small" disabled>↓ ${s.progress != null ? pct(s.progress) : "…"}</button>
+      <button class="btn play small" title="Play on TV while downloading (sequential — ${s.progress != null ? pct(s.progress) : "the start"} is ready)"
+        onclick="playEpisode(${v.season},${v.episode})">▶ TV</button>`;
+  if (!aired) return `<button class="btn small" disabled>${v.released}</button>`;
+  return `<span style="color:var(--accent);font-size:13px;white-space:nowrap">Sources ›</span>`;
+}
+
+function renderEpisodes() {
+  if (!current || current.type !== "series") return;
+  const eps = current.videos.filter((v) => v.season === curSeason).sort((a, b) => a.episode - b.episode);
+  $("episodes").innerHTML = eps.length ? "" : '<div class="spin">No episodes listed.</div>';
+  for (const v of eps) {
+    // Cinemeta's cache lags for fresh episodes ("TBA") — prefer Sonarr's title/date
+    const st = epState[`${v.season}x${v.episode}`];
+    const name = st?.title && (!v.name || /^(tba|episode \d+)$/i.test(v.name)) ? st.title : v.name;
+    const released = v.released || st?.air || "";
+    const row = document.createElement("div");
+    row.className = "ep";
+    row.innerHTML = `<div class="num">E${v.episode}</div>
+      <div class="info"><div class="en">${name}</div><div class="ed">${released}</div></div>
+      ${epButton({ ...v, released })}`;
+    // For episodes not yet present locally, the whole row is the source
+    // chooser. Existing action buttons retain their precise play/delete jobs.
+    if (!st || !["library", "downloading"].includes(st.status)) {
+      row.style.cursor = "pointer";
+      row.onclick = (e) => { if (!e.target.closest("button")) openSources(v.season, v.episode); };
+    }
+    $("episodes").appendChild(row);
+  }
+}
+
+// two-step confirm, then delete the media file (frees disk; title stays re-downloadable)
+function deleteFile(season, episode) {
+  const isMovie = current.type === "movie";
+  const key = isMovie ? "file:movie" : `file:${season}x${episode}`;
+  armOrRun(key, () => {
+    const body = isMovie
+      ? { type: "movie", imdbId: current.imdbId }
+      : { type: "series", imdbId: current.imdbId, season, episode };
+    fetch("/api/delete-file", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body) })
+      .then((r) => r.json())
+      .then(async (r) => {
+        toast(r.ok ? "File deleted — space freed" : `Failed: ${r.error}`);
+        await refreshEpState(); renderEpisodes(); pollState(); pollSpace();
+      });
+  }, isMovie ? syncMovieBtns : renderEpisodes);
+}
+
+async function pollSpace() {
+  try {
+    const s = await (await fetch("/api/space")).json();
+    $("space").textContent = `💾 ${(s.free / 2 ** 30).toFixed(1)} GB free`;
+  } catch {}
+}
+
+function playEpisode(season, episode) {
+  const info = { type: "series", imdbId: current.imdbId, season, episode,
+                 name: `${current.name} · S${season}E${episode}`, poster: current.poster };
+  playLaptop(info);
+}
+
+const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// Default playback: on the LAPTOP (HDMI → TV), resumed. Browser stream is the fallback.
+async function playLaptop(info) {
+  try {
+    const r = await (await fetch("/api/play", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(info),
+    })).json();
+    if (!r.ok) throw new Error(r.error);
+    toast(`▶ Playing on the laptop (${r.player})${r.start ? " from " + fmtT(r.start) : ""}`);
+  } catch (e) {
+    toast(`TV player unavailable: ${e.message}`);
+  }
+}
+
+// ---------- movie buttons ----------
+function syncMovieBtns() {
+  const s = current && state[current.imdbId];
+  const box = $("movieActions");
+  box.innerHTML = "";
+  const btn = (label, cls, fn, dis) => {
+    const b = document.createElement("button");
+    b.className = "btn " + cls; b.textContent = label; b.disabled = !!dis; b.onclick = fn;
+    box.appendChild(b);
+  };
+  if (!current.imdbId) return btn("No IMDb id — can't download", "", null, true);
+  const mInfo = () => ({ type: "movie", imdbId: current.imdbId, name: current.name, poster: current.poster });
+  const playMovie = () => s?.torrentHash ? playDownload(s.torrentHash, current.name) : playLaptop(mInfo());
+  if (s?.status === "library") {
+    btn("▶ Play on TV", "play", playMovie);
+    const armedM = armed === "file:movie";
+    const del = document.createElement("button");
+    del.className = "btn"; del.textContent = armedM ? "sure?" : "🗑 Delete file";
+    del.style.background = armedM ? "#e05b5b" : "#3a3f52";
+    del.onclick = () => deleteFile();
+    box.appendChild(del);
+  }
+  else if (s?.status === "downloading") {
+    btn(`↓ ${s.progress != null ? pct(s.progress) : "…"}`, "", null, true);
+    btn(s.torrentHash ? "▶ Play now" : "▶ Play on laptop", "play", playMovie);
+  } else btn("Sources", "", () => openSources());
+}
+
+// ---------- source picker ----------
+async function openSources(season, episode) {
+  const item = current, isMovie = item.type === "movie";
+  $("srcTitle").textContent = `Sources — ${item.name}${isMovie ? "" : ` S${season}E${episode}`}`;
+  $("srcList").innerHTML = '<div class="spin">Loading Torrentio sources…</div>';
+  $("sources").classList.add("open");
+  remember({ sources: { season, episode } });
+  const qs = isMovie
+    ? `type=movie&imdbId=${item.imdbId}`
+    : `type=series&imdbId=${item.imdbId}&season=${season}&episode=${episode}`;
+  // Start the slower Arr/Prowlarr search immediately. Previously it started
+  // only after Torrentio returned, and then its better-ranked results were
+  // appended below the initial list instead of becoming the actual ranking.
+  const allSources = fetch(`/api/sources?${qs}`).then((r) => r.json());
+  // Torrentio is independent of Prowlarr. Render it first instead of making a
+  // fast stream lookup wait behind an Arr search that may take 10–30 seconds.
+  let torrentio = { releases: [] };
+  try { torrentio = await (await fetch(`/api/sources?${qs}&provider=torrentio`)).json(); }
+  catch (e) { torrentio = { error: e.message, releases: [] }; }
+  if (!$("sources").classList.contains("open")) return;
+  renderSources(torrentio, { loadingArr: true });
+  try {
+    const arr = await allSources;
+    if (!$("sources").classList.contains("open")) return;
+    // The full endpoint already contains Torrentio and is sorted server-side
+    // by the freshest, highest seed count. Replace rather than append so the
+    // best available source is genuinely first.
+    renderSources(arr);
+  } catch (e) {
+    if (!torrentio.releases?.length) $("srcList").innerHTML = `<div class="spin">Failed: ${e.message}</div>`;
+  }
+}
+
+function renderSources(d, { loadingArr = false } = {}) {
+  if (d.error && !d.releases?.length) return void ($("srcList").innerHTML = `<div class="spin">Failed: ${d.error}</div>`);
+  if (!d.releases?.length) return void ($("srcList").innerHTML = loadingArr
+    ? '<div class="spin">Torrentio had no matches. Searching your indexers…</div>' : '<div class="spin">No sources found.</div>');
+  $("srcList").innerHTML = "";
+  if (loadingArr) {
+    const note = document.createElement("div"); note.className = "spin"; note.style.padding = "4px 10px 10px";
+    note.textContent = "Torrentio sources are ready. Searching your indexers in the background…";
+    $("srcList").appendChild(note);
+  }
+  // Arr marks releases it cannot import/accept. Showing those as dim clickable
+  // rows looks like the app is broken, so keep the actionable list clean and
+  // explicitly explain when every result is incompatible.
+  const usable = d.releases.filter((r) => !r.rejected);
+  const visible = usable.length ? usable : d.releases;
+  if (usable.length !== d.releases.length) {
+    const note = document.createElement("div"); note.className = "spin";
+    note.style.padding = "4px 10px 10px";
+    note.textContent = usable.length
+      ? `${usable.length} compatible sources shown; ${d.releases.length - usable.length} incompatible releases hidden.`
+      : "No compatible release was found. The results below are disabled by your Radarr/Sonarr rules.";
+    $("srcList").appendChild(note);
+  }
+  for (const r of visible) {
+    const row = document.createElement("div");
+    row.className = "src" + (r.rejected ? " rej" : "");
+    if (r.rejected) row.title = (r.rejections || []).join("; ");
+    row.innerHTML = `<div class="q">${r.quality || "?"}</div><div class="rt">${r.title}</div>
+      <div class="sz">${r.sizeText || fmtSize(r.size)}</div>
+      <div class="se">${r.seeders != null ? "▲ " + r.seeders : "—"}</div>
+      <div class="ix" title="${(r.indexers || []).join(", ")}">${
+        r.indexers?.length > 1 ? `${r.indexer} +${r.indexers.length - 1}` : (r.indexer || "")}</div>`;
+    if (r.rejected) { row.onclick = () => toast(`Unavailable: ${(r.rejections || ["not accepted by your quality/profile rules"]).join("; ")}`); $("srcList").appendChild(row); continue; }
+    row.onclick = async () => {
+      row.style.pointerEvents = "none"; row.querySelector(".q").textContent = "…";
+      const g = await (await fetch("/api/grab", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(r.torrentio
+          ? { torrentioHash: r.infoHash, torrentioFileIdx: r.fileIdx, type:item.type, imdbId:item.imdbId, season, episode, name:item.name, poster:item.poster }
+          : { type: item.type, guid: r.guid, indexerId: r.indexerId }),
+      })).json();
+      if (g.ok) {
+        toast(r.torrentio ? "Torrentio source added — the requested episode file is prioritized" : "Grabbed — downloading sequentially; ▶ lets you watch while it downloads");
+        $("sources").classList.remove("open");
+        await refreshEpState(); renderEpisodes(); pollState();
+      } else { toast(`Grab failed: ${g.error}`); row.style.pointerEvents = ""; }
+    };
+    $("srcList").appendChild(row);
+  }
+}
+$("sources").onclick = (e) => { if (e.target === $("sources")) $("sources").classList.remove("open"); };
+$("detailBack").onclick = () => closeModal();
+$("sourceBack").onclick = () => $("sources").classList.remove("open");
+
+// ---------- player: resume, progress reporting, subtitles ----------
+let playing = null, lastReport = 0;
+const streamUrl = (i) => i.type === "movie"
+  ? `/api/stream?type=movie&imdbId=${i.imdbId}`
+  : i.type === "file" ? `/api/stream?type=file&file=${encodeURIComponent(i.file)}`
+  : `/api/stream?type=series&imdbId=${i.imdbId}&season=${i.season}&episode=${i.episode}`;
+
+async function play(info) {
+  playing = info;
+  const v = $("video");
+  $("playerErr").style.display = "none";
+  $("jellyLink").href = `http://${location.hostname}:8096/`;
+  [...v.querySelectorAll("track")].forEach((t) => t.remove());
+  v.src = streamUrl(info);
+  $("player").classList.add("open");
+  // resume where you left off
+  const e = watchList.find((x) => x.key === keyOf(info));
+  if (e && unfinished(e)) {
+    const seekTo = Math.max(e.position - 5, 0);
+    v.addEventListener("loadedmetadata", () => { v.currentTime = seekTo; }, { once: true });
+    toast(`Resuming from ${Math.floor(seekTo / 60)}:${String(Math.floor(seekTo % 60)).padStart(2, "0")}`);
+  }
+  // subtitles (Bazarr's .srt served as VTT)
+  try {
+    const qs = streamUrl(info).split("?")[1];
+    for (const s of await (await fetch(`/api/subs?${qs}`)).json()) {
+      const t = document.createElement("track");
+      t.kind = "subtitles"; t.label = s.name; t.src = s.url;
+      v.appendChild(t);
+    }
+  } catch {}
+}
+
+function report() {
+  const v = $("video");
+  // Chrome reports duration=Infinity for streamed MKVs — still save the position
+  // (the server merge keeps any previously-known duration).
+  if (!playing || !v.currentTime) return;
+  const body = { ...playing, position: v.currentTime };
+  if (isFinite(v.duration) && v.duration > 0) body.duration = v.duration;
+  fetch("/api/progress", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(refreshWatch).catch(() => {});
+}
+$("video").addEventListener("timeupdate", () => {
+  if (Date.now() - lastReport > 10000) { lastReport = Date.now(); report(); }
+});
+$("video").addEventListener("pause", report);
+$("video").addEventListener("ended", () => { const v = $("video"); v.currentTime = v.duration; report(); });
+$("video").addEventListener("error", () => {
+  if ($("player").classList.contains("open") && $("video").src) $("playerErr").style.display = "flex";
+});
+function closePlayer() {
+  report();
+  const v = $("video"); v.pause(); v.removeAttribute("src"); v.load();
+  $("player").classList.remove("open"); playing = null;
+}
+
+// ---------- laptop / VLC player state ----------
+let desktopPlayer = null;
+function playerLabel(p) {
+  if (!p?.playing) return "Nothing is playing on the laptop";
+  const title = p.item?.name || "Playing";
+  const pos = p.position != null ? fmtT(p.position) : "…";
+  const dur = p.duration != null ? fmtT(p.duration) : "…";
+  return `${title} · ${pos} / ${dur}`;
+}
+async function pollPlayer() {
+  try {
+    desktopPlayer = await (await fetch("/api/player")).json();
+    $("playerInd").textContent = desktopPlayer.playing ? "● Playing" : "▣ Player";
+    $("playerInd").classList.toggle("active", !!desktopPlayer.playing);
+    $("playerDot").style.color = desktopPlayer.playing ? "var(--ok)" : "var(--muted)";
+    $("playerNow").textContent = playerLabel(desktopPlayer);
+    $("playerDetail").textContent = desktopPlayer.playing
+      ? `${desktopPlayer.external ? "Detected desktop VLC" : "VLC launched by TV"}${desktopPlayer.paused ? " · paused" : ""}${desktopPlayer.external ? "." : ". Playback is saved every 10 seconds."}`
+      : "Open VLC or start an episode with ▶ TV. It will resume from its saved position.";
+    const seekable = desktopPlayer.playing && desktopPlayer.duration != null;
+    $("seek").disabled = !seekable;
+    $("seek").max = desktopPlayer.duration || 100;
+    if (!$("seek").matches(":active")) $("seek").value = desktopPlayer.position || 0;
+    $("seekPos").textContent = fmtT(desktopPlayer.position || 0);
+    $("seekDur").textContent = desktopPlayer.duration != null ? fmtT(desktopPlayer.duration) : "—";
+    const systemVolume = desktopPlayer.systemVolume;
+    $("systemVolume").disabled = !systemVolume?.available;
+    if (systemVolume?.available && !$("systemVolume").matches(":active")) $("systemVolume").value = systemVolume.percent ?? 0;
+    $("volumeValue").textContent = systemVolume?.available ? `${systemVolume.percent ?? 0}%` : "—";
+    $("playerToggle").disabled = !desktopPlayer.playing;
+    $("playerStop").disabled = !desktopPlayer.playing;
+    ["playerPrev", "playerBack", "playerForward", "playerFullscreen", "playerNext"].forEach((id) => $(id).disabled = !desktopPlayer.playing);
+    if (desktopPlayer.playing) {
+      const [p, subs] = await Promise.all([
+        fetch("/api/player?playlist=1").then(r => r.json()),
+        fetch("/api/player?subtitles=1").then(r => r.json())
+      ]);
+      const entries = (p.items || []).filter((x) => !["Playlist", "Media Library"].includes(x.name));
+      $("playlistItems").innerHTML = entries.length
+        ? entries.map((x) => `<div class="playlistItem${x.current ? " current" : ""}" title="${x.name}">${x.current ? "▶ " : ""}${x.name}</div>`).join("")
+        : `<div class="playlistItem">${p.message || "Playlist contains the current file."}</div>`;
+      const tracks = subs.items || [];
+      const sel = $("subtitleSelect");
+      const old = sel.value;
+      sel.innerHTML = tracks.length ? tracks.map((s) => `<option value="${s.id}"${s.current ? " selected" : ""}>${s.name}${s.current ? " ✓" : ""}</option>`).join("") : '<option value="">No selectable subtitle tracks</option>';
+      if (old && [...sel.options].some(o => o.value === old) && !tracks.some(s => s.current)) sel.value = old;
+      sel.disabled = !tracks.length || !!desktopPlayer.external;
+      $("subtitleHint").textContent = subs.message || (tracks.length ? "English is selected automatically when available." : "No subtitle tracks are loaded.");
+    } else $("playlistItems").innerHTML = '<div class="playlistItem">No VLC playlist is active.</div>';
+    if (!desktopPlayer.playing) { $("subtitleSelect").innerHTML = '<option>No player active</option>'; $("subtitleSelect").disabled = true; $("subtitleHint").textContent = "English is selected automatically when available."; }
+  } catch {
+    $("playerNow").textContent = "Laptop player is unavailable";
+    $("playerDetail").textContent = "Check that play-agent.service is running.";
+    $("playlistItems").innerHTML = '<div class="playlistItem">Player service unavailable.</div>';
+  }
+}
+async function playerAction(action, file, value) {
+  const labels = { toggle: "Play / pause sent", back: "Back 10 seconds", forward: "Forward 10 seconds", fullscreen: "Toggling fullscreen",
+                   prev: "Previous file", next: "Next file", stop: "Stopping player", add: "Adding to playlist", seek: "Seeking", "subtitle-select": "Subtitle changed" };
+  // Give touch users feedback on pointer-up, not after an RC round trip.
+  toast(labels[action] || "Player command sent");
+  try {
+    const url = `/api/player?action=${action}${file ? `&file=${encodeURIComponent(file)}` : ""}${value != null ? `&value=${encodeURIComponent(value)}` : ""}`;
+    const d = await (await fetch(url, { method: "POST" })).json();
+    if (!d.ok) throw new Error(d.error || "player refused");
+  } catch (e) { toast(`Player control failed: ${e.message}`); }
+  pollPlayer(); refreshWatch();
+}
+$("playerInd").onclick = () => { $("playerHub").scrollIntoView({ behavior: "smooth", block: "start" }); pollPlayer(); };
+$("playerToggle").onclick = () => playerAction("toggle");
+$("playerStop").onclick = () => playerAction("stop");
+$("playerPrev").onclick = () => playerAction("prev");
+$("playerBack").onclick = () => playerAction("back");
+$("playerForward").onclick = () => playerAction("forward");
+$("playerFullscreen").onclick = () => playerAction("fullscreen");
+let volumeDeb;
+$("systemVolume").oninput = () => {
+  $("volumeValue").textContent = `${$("systemVolume").value}%`;
+  clearTimeout(volumeDeb); volumeDeb = setTimeout(() => playerAction("system-volume", null, $("systemVolume").value), 90);
+};
+$("playerNext").onclick = () => playerAction("next");
+$("subtitleSelect").onchange = () => playerAction("subtitle-select", null, $("subtitleSelect").value);
+$("seek").onchange = () => playerAction("seek", null, $("seek").value);
+$("closePlayer").onclick = () => closePlayer();
+
+// ---------- downloads drawer ----------
+async function pollDownloads() {
+  try {
+    const list = await (await fetch("/api/downloads")).json();
+    const speed = list.reduce((a, t) => a + t.dlspeed, 0);
+    $("dlInd").textContent = `↓ ${list.length}${speed ? " · " + (speed / 2 ** 20).toFixed(1) + " MB/s" : ""}`;
+    $("dlInd").classList.toggle("active", list.length > 0);
+    if (!$("dlPanel").classList.contains("open")) return;
+    $("dlList").innerHTML = list.length ? "" : '<div class="spin" style="padding:8px 0">qBittorrent is empty.</div>';
+    for (const t of list) {
+      const paused = /paused|stopped/i.test(t.state);
+      const eta = t.eta > 0 && t.eta < 8640000 ? `· ${Math.ceil(t.eta / 60)} min left` : "";
+      const right = paused ? "paused"
+        : t.progress === 1 ? `seeding · ratio ${t.ratio}`
+        : `▲ ${t.seeds}/${t.seedsTotal ?? "?"} seeds · ${(t.dlspeed / 2 ** 20).toFixed(1)} MB/s ${eta}`;
+      const d = document.createElement("div");
+      d.className = "dlItem";
+      const armedT = armed === `torrent:${t.hash}`;
+      d.innerHTML = `<div class="top"><div class="n" title="${t.name}">${t.name}</div>
+          ${t.playable ? '<button class="dlbtn playDl" title="Play on laptop / TV while downloading">▶ TV</button>' : ''}
+          <button class="dlbtn" title="${paused ? "Resume" : "Pause"}">${paused ? "▶" : "⏸"}</button>
+          <button class="dlbtn del" title="Delete torrent + files"
+            ${armedT ? 'style="color:#e05b5b;font-weight:700"' : ""}>${armedT ? "sure?" : "✕"}</button></div>
+        <div class="bar"><i style="width:${t.progress * 100}%${paused ? ";background:#5a6172" : ""}"></i></div>
+        <div class="s"><span>${pct(t.progress)} of ${fmtSize(t.size)}</span><span>${right}</span></div>`;
+      const playBtn = d.querySelector(".playDl");
+      const [pauseBtn, delBtn] = [...d.querySelectorAll("button")].filter((b) => b !== playBtn);
+      if (playBtn) playBtn.onclick = () => playDownload(t.hash, t.name);
+      pauseBtn.onclick = () => torrentAction(t.hash, paused ? "resume" : "pause");
+      delBtn.onclick = () =>
+        armOrRun(`torrent:${t.hash}`, () => torrentAction(t.hash, "delete"), pollDownloads);
+      $("dlList").appendChild(d);
+    }
+  } catch {}
+}
+async function playDownload(hash, name) {
+  toast("Opening the available part in VLC…");
+  try {
+    const d = await (await fetch("/api/play-download", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({hash}) })).json();
+    if (!d.ok) throw new Error(d.error || "could not open download");
+    toast(`Playing ${name}`);
+    pollPlayer();
+  } catch (e) { toast(`Can't play this download yet: ${e.message}`); }
+}
+$("dlInd").onclick = () => { $("dlPanel").classList.toggle("open"); pollDownloads(); };
+async function torrentAction(hash, action) {
+  try {
+    const r = await (await fetch("/api/torrent", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hash, action }) })).json();
+    if (!r.ok) throw new Error(r.error || "qBittorrent refused");
+    toast(action === "delete" ? "Deleted torrent + files" : `${action}d`);
+  } catch (e) { toast(`${action} failed: ${e.message}`); }
+  pollDownloads(); pollState();
+}
+
+// ---------- wiring ----------
+$("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
+window.addEventListener("popstate", () => {
+  // Back is the canonical close action for a detail view. Do not call
+  // history.back() again here: this event already represents that navigation.
+  if ($("modal").classList.contains("open")) closeModal(true);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("player").classList.contains("open")) closePlayer();
+  else if ($("sources").classList.contains("open")) $("sources").classList.remove("open");
+  else closeModal();
+});
+
+let deb;
+$("search").oninput = (e) => { clearTimeout(deb); const q = e.target.value.trim(); remember({ search:q, mode:"discover" }); deb = setTimeout(() => doSearch(q), 450); };
+$("discoverBtn").onclick = () => { $("discoverBtn").classList.add("active"); $("libraryBtn").classList.remove("active"); remember({mode:"discover",search:""}); loadHome(); };
+$("libraryBtn").onclick = loadLibrary;
+
+$("redshift").onclick = async () => {
+  try {
+    const r = await (await fetch("/api/redshift", { method: "POST" })).json();
+    toast(r.killed ? "redshift killed — colors back to normal" : r.error || "redshift wasn't running");
+  } catch { toast("play-agent unreachable"); }
+};
+
+$("addonBtn").onclick = async () => {
+  const url = prompt("Stremio addon manifest URL (…/manifest.json):");
+  if (!url) return;
+  const r = await (await fetch("/api/addons", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }) })).json();
+  if (r.ok) { toast(`Added addon “${r.name}”`); loadHome(); } else toast(`Failed: ${r.error}`);
+};
+
+function refreshBadges() {
+  document.querySelectorAll(".card[data-imdb]").forEach((el) => {
+    const old = el.querySelector(".badge"); if (old) old.remove();
+    const b = badge(state[el.dataset.imdb]);
+    if (b) el.insertAdjacentHTML("afterbegin", b);
+  });
+}
+
+async function pollState() {
+  try {
+    state = await (await fetch("/api/state")).json();
+    refreshBadges();
+    if (current?.type === "movie") syncMovieBtns();
+  } catch {}
+}
+
+// Persist the actual scroll location per section; a refresh restores the shelf
+// the user was reading rather than throwing them back to the first row.
+let scrollTimer;
+window.addEventListener("scroll", () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => {
+    const mode = uiStore.getState().mode;
+    const scroll = { ...uiStore.getState().scroll, [mode]: window.scrollY };
+    remember({ scroll });
+  }, 120);
+}, { passive:true });
+
+async function restoreSession() {
+  const ui = uiStore.getState();
+  $("search").value = ui.search;
+  if (ui.mode === "library") {
+    await loadLibrary();
+  } else if (ui.search) {
+    $("discoverBtn").classList.add("active"); $("libraryBtn").classList.remove("active");
+    await doSearch(ui.search);
+  } else await loadHome();
+  const detail = ui.detail;
+  if (detail) await openModal(detail, true);
+  if (detail && ui.sources) await openSources(ui.sources.season, ui.sources.episode);
+  requestAnimationFrame(() => window.scrollTo({ top: uiStore.getState().scroll[uiStore.getState().mode] || 0, behavior:"instant" }));
+}
+// Inline handlers in dynamically-rendered episode controls need module exports.
+Object.assign(window, { playEpisode, deleteFile, closePlayer });
+pollState().then(restoreSession);
+pollDownloads(); pollSpace(); pollPlayer();
+setInterval(pollState, 10000);
+setInterval(pollDownloads, 4000);
+setInterval(pollSpace, 30000);
+setInterval(pollPlayer, 5000);
+</script>
+</body>
+</html>

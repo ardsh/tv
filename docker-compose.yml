@@ -1,0 +1,154 @@
+# Home media stack — reuses existing config/media in place (nothing is migrated/copied).
+# Cutover: see README. Bring up just the dashboard now with: docker compose up -d homarr
+name: tv
+
+networks:
+  tv:
+    name: tv
+
+services:
+  # ---------- dashboard ----------
+  homarr:
+    image: ghcr.io/homarr-labs/homarr:latest
+    container_name: homarr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - SECRET_ENCRYPTION_KEY=${HOMARR_SECRET}
+      - TZ=${TZ}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./homarr/appdata:/appdata
+    ports:
+      - "7575:7575"
+
+  # ---------- stremio-style catalog browser (click → Radarr/Sonarr download) ----------
+  catalog:
+    image: node:20-alpine
+    container_name: catalog
+    restart: unless-stopped
+    networks: [tv]
+    user: "${PUID}:${PGID}" # write watch.json/addons.json as ard, not root
+    environment:
+      - TZ=${TZ}
+      - RADARR_URL=http://radarr:7878
+      - RADARR_API_KEY=${RADARR_API_KEY}
+      - SONARR_URL=http://sonarr:8989
+      - SONARR_API_KEY=${SONARR_API_KEY}
+      - QBIT_URL=http://qbittorrent:8081
+      - QBIT_USER=${AUTH_USER}
+      - QBIT_PASS=${AUTH_PASS}
+      - PLAYER_AGENT_URL=http://host.docker.internal:7677
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # reach the play-agent on the host
+    volumes:
+      - ./catalog:/app
+      - /home/ard:/data:ro # media files, same /data mapping the arrs use → stream in place
+    working_dir: /app
+    command: node server.js
+    ports:
+      - "7676:7676"
+
+  # ---------- media server ----------
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - /home/ard/jellyfin/config:/config
+      - /home/ard/jellyfin/cache:/cache
+      - /home/ard/Media:/media
+
+  # ---------- automation ----------
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /home/ard/arr/config/sonarr:/config
+      - /home/ard:/data
+    ports: ["8989:8989"]
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /home/ard/arr/config/radarr:/config
+      - /home/ard:/data
+    ports: ["7878:7878"]
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /home/ard/arr/config/prowlarr:/config
+    ports: ["9696:9696"]
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/bazarr:/config
+      - /home/ard:/data
+    ports: ["6767:6767"]
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - WEBUI_PORT=8081
+    volumes:
+      - /home/ard/arr/config/qbittorrent:/config
+      - /home/ard:/data
+    ports:
+      - "8081:8081"
+      - "6881:6881"
+      - "6881:6881/udp"
+
+  jellyseerr:
+    image: fallenbagel/jellyseerr:latest
+    container_name: jellyseerr
+    restart: unless-stopped
+    networks: [tv]
+    environment:
+      - TZ=${TZ}
+      - NODE_OPTIONS=--dns-result-order=ipv4first
+    volumes:
+      - /home/ard/arr/config/jellyseerr:/app/config
+    ports: ["5055:5055"]
+    # Durable guard for an upstream Jellyseerr bug: `series.keywords.results` is accessed
+    # unguarded and crashes TV requests when TMDB returns the show without `keywords`.
+    # Re-applied on every start so it survives image updates. (entrypoint stays tini)
+    command:
+      - /bin/sh
+      - -c
+      - sed -i 's/series\.keywords\.results\.some/(series.keywords?.results||[]).some/g' /app/dist/subscriber/MediaRequestSubscriber.js 2>/dev/null; exec pnpm start
