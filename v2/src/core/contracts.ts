@@ -3,14 +3,32 @@ import { z } from "zod";
 export const RpcRequest = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.string().min(1).max(128),
-  method: z.enum(["player.getState", "player.play", "player.command", "system.getHealth"]),
+  method: z.enum(["player.getState", "player.play", "player.command", "player.getSubtitles",
+    "player.getAudioTracks", "player.getDisplays", "system.getHealth"]),
   params: z.record(z.string(), z.unknown()).default({}),
 });
 
 export type PlayerCommand =
   | "toggle" | "pause" | "resume" | "stop" | "back" | "forward"
-  | "prev" | "next" | "seek" | "fullscreen" | "subtitle.select"
-  | "playlist.add" | "system.volume.set";
+  | "prev" | "next" | "seek" | "fullscreen" | "subtitle.select" | "audio.select"
+  | "display.select" | "playlist.add" | "system.volume.set";
+
+export const TrackList = z.object({
+  items: z.array(z.object({ id: z.string(), name: z.string(), current: z.boolean().default(false) })).default([]),
+  external: z.boolean().optional(),
+  message: z.string().nullable().optional(),
+});
+export type TrackList = z.infer<typeof TrackList>;
+
+export const DisplayList = z.object({
+  items: z.array(z.object({
+    output: z.string(), label: z.string(), primary: z.boolean().default(false),
+    width: z.number(), height: z.number(), x: z.number(), y: z.number(), current: z.boolean().default(false),
+  })).default([]),
+  current: z.string().nullable().optional(),
+  message: z.string().nullable().optional(),
+});
+export type DisplayList = z.infer<typeof DisplayList>;
 
 export const PlayerState = z.object({
   playing: z.boolean(),

@@ -7,6 +7,10 @@ After=graphical-session.target
 [Service]
 Environment=DISPLAY=:0
 ExecStart=/usr/bin/python3 %h/web/tv/scripts/play-agent.py
+# VLC is intentionally allowed to survive an agent code/service restart.  The
+# replacement agent discovers it through MPRIS and continues persistence and
+# controls instead of interrupting the TV mid-episode.
+KillMode=process
 Restart=on-failure
 
 [Install]

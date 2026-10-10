@@ -12,10 +12,12 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { display: flex; gap: 12px; align-items: center; padding: 14px 22px;
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 22px;
            position: sticky; top: 0; background: linear-gradient(var(--bg) 75%, transparent); z-index: 5; }
   header h1 { font-size: 18px; margin: 0 14px 0 0; letter-spacing: .04em; }
   header h1 b { color: var(--accent); }
+  #homeBack { appearance:none; border:0; padding:0; background:transparent; color:inherit; font:inherit; letter-spacing:inherit; cursor:pointer; }
+  #homeBack:hover { color:var(--accent); } #homeBack:focus-visible { outline:2px solid var(--accent); outline-offset:4px; border-radius:4px; }
   #search { flex: 1; max-width: 440px; background: var(--panel); border: 1px solid #262c3b;
             color: var(--text); border-radius: 8px; padding: 8px 13px; outline: none; }
   #search:focus { border-color: var(--accent); }
@@ -24,44 +26,184 @@
   .hbtn:hover { color: var(--text); border-color: var(--accent); }
   #dlInd.active { color: var(--dl); border-color: var(--dl); }
   /* downloads drawer */
-  #dlPanel { position: fixed; top: 60px; right: 18px; width: 380px; max-height: 60vh; overflow-y: auto;
+  #dlPanel { position: fixed; top: 60px; right: 18px; width: 420px; max-height: 72vh; overflow-y: auto;
              background: var(--panel); border: 1px solid #2c3345; border-radius: 12px; padding: 14px;
              display: none; z-index: 25; scrollbar-width: thin; }
   #dlPanel.open { display: block; }
-  #playerHub { margin: 0 22px 24px; padding: 18px; min-width:0; overflow:hidden; background: linear-gradient(110deg,#1a1f30,#151925);
-               border:1px solid #2c3345; border-radius:14px; display:grid; grid-template-columns:minmax(220px,1fr) minmax(260px,1.15fr); gap:20px; }
-  .playerHeading { display:flex; align-items:center; gap:9px; color:var(--muted); font-size:13px; }
+  /* The head stays put while the list scrolls: the summary is the answer to
+     "is anything actually happening?", which is why the panel gets opened. */
+  #dlPanel .panelHead { position:sticky; top:-14px; z-index:1; background:var(--panel); padding:2px 0 8px; margin:-2px 0 0; }
+  #dlSummary { flex:1; color:var(--muted); font-size:12px; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dlGroup { margin:12px 0 4px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  .dlGroup:first-child { margin-top:4px; }
+  .dlChip { flex:0 0 auto; font-size:11px; font-weight:650; border-radius:999px; padding:2px 8px; background:var(--panel-2); color:var(--muted); }
+  .dlChip.live { color:#8fd0ff; background:rgba(70,150,225,.14); }
+  .dlChip.ok { color:#9de5b7; background:rgba(63,185,111,.13); }
+  .dlChip.warn { color:#f0c46a; background:rgba(226,171,63,.14); }
+  .panelHead { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .panelHead h4 { margin:0 !important; }
+  .panelClose { appearance:none; background:transparent; border:0; color:var(--muted); cursor:pointer; padding:3px 6px; font-size:20px; line-height:1; border-radius:6px; }
+  .panelClose:hover { color:var(--text); background:var(--panel-2); }
+  #mobileNav { display:none; }
+  html { scroll-padding-top:78px; }
+  #playerHub { margin: 0 22px 24px; padding: 18px; min-width:0; overflow:hidden; scroll-margin-top:78px; background: linear-gradient(110deg,#1a1f30,#151925);
+               border:1px solid #2c3345; border-radius:14px; display:none; grid-template-columns:minmax(220px,1fr) minmax(260px,1.15fr); gap:20px; }
+  #playerHub.open { display:grid; }
+  .playerHeading { display:flex; align-items:center; gap:9px; color:var(--muted); font-size:13px; white-space:nowrap; }
+  .playerHeading > .panelClose { margin-left:4px; font-size:22px; }
+  #sleepStatus { margin-left:auto; border:1px solid #2c3345; border-radius:999px; background:transparent; color:var(--muted); padding:3px 8px; font:600 11px system-ui; }
+  #sleepStatus.on { color:#9de5b7; border-color:#3f8057; background:rgba(63,185,111,.1); }
   #playerHub > div { min-width:0; } #playerNow { font-size:17px; font-weight:650; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:8px 0 3px; }
   #playerDetail { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
   .playerControls { display:flex; align-items:center; gap:5px; min-width:0; }
   .playerControls .btn { min-width:0; width:36px; height:36px; padding:0; font-size:14px; display:grid; place-items:center; border-radius:50%; }
   .trackControls { display:flex; gap:8px; margin-left:18px; padding-left:18px; border-left:1px solid #2c3345; }
+  .playerUtilities { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .playerUtilities .btn { padding:6px 10px; font-size:12px; background:#30364a; }
+  #killVlc { color:#ffd3d3; } #resetColors { color:#ffe3a6; }
   #seekWrap { display:flex; width:100%; min-width:0; overflow:hidden; align-items:center; gap:9px; margin:12px 0; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
   #seek { flex:1 1 0; width:0; max-width:100%; accent-color:var(--accent); min-width:0; }
   #volumeWrap { display:flex; align-items:center; gap:9px; width:100%; min-width:0; margin:-4px 0 12px; color:var(--muted); font-size:12px; }
   #systemVolume { flex:1 1 0; width:0; min-width:0; max-width:220px; accent-color:var(--accent); }
   #volumeValue { min-width:34px; font-variant-numeric:tabular-nums; }
+  .trackGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:9px; margin-top:14px; }
+  .trackField { display:grid; gap:4px; min-width:0; }
+  .trackField > span { font-size:12px; color:var(--muted); }
+  .trackField select { width:100%; min-width:0; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:8px 9px; }
+  .trackField select:disabled { color:#6d7590; }
+  /* Short guidance: let it wrap rather than ellipsise into uselessness. */
+  .trackField > small { color:var(--muted); font-size:11px; line-height:1.35; }
+  #subFinder { margin-top:12px; }
+  #subFinderPanel { margin-top:9px; border:1px solid #2c3345; border-radius:10px; padding:10px; background:var(--panel-2); }
+  .subFinderRow { display:flex; flex-wrap:wrap; gap:6px; }
+  .subFinderRow input { flex:1 1 150px; min-width:0; background:var(--panel); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:8px 9px; font-size:16px; }
+  .subFinderRow select { background:var(--panel); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:8px 6px; max-width:42%; }
+  .subFilter { display:flex; align-items:center; gap:7px; margin:9px 0 4px; color:var(--muted); font-size:12px; }
+  .subFilter input { width:18px; height:18px; accent-color:var(--accent); }
+  #subResults { max-height:230px; overflow:auto; }
+  .subHint { color:var(--muted); font-size:12px; padding:6px 0; line-height:1.4; }
+  .subRow { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid #2c3345; }
+  .subRow:first-child { border-top:0; }
+  .subRow .subName { flex:1; min-width:0; font-size:12px; }
+  .subRow .subName b { display:block; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .subRow .subName small { color:var(--muted); }
+  .subTag { flex:0 0 auto; font-size:10px; font-weight:700; border-radius:999px; padding:2px 7px; background:#2c3345; color:var(--muted); }
+  .subTag.match { background:rgba(63,185,111,.16); color:#9de5b7; }
+  .subTag.hi { background:rgba(226,171,63,.16); color:#f0c46a; }
+  .btDevice { display:flex; align-items:center; gap:8px; padding:7px 0; border-top:1px solid #2c3345; font-size:12px; }
+  .btDevice .btName { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .btDevice.on .btName { color:var(--text); font-weight:650; }
+  .btDevice .btName small { display:block; color:var(--muted); font-weight:400; }
+  .btEmpty { color:var(--muted); font-size:12px; padding:6px 0; }
+  #miniPlayer { position:fixed; right:22px; bottom:22px; width:min(360px,calc(100vw - 44px)); z-index:18; display:flex; align-items:center; gap:8px;
+                background:var(--panel); border:1px solid #2c3345; border-radius:12px; padding:9px 10px; box-shadow:0 10px 26px rgba(0,0,0,.42); }
+  #miniPlayer[hidden] { display:none; }
+  #miniPlayer:not([hidden]) ~ #toast { bottom:88px; }
+  #miniOpen { flex:1; min-width:0; display:flex; align-items:center; gap:9px; appearance:none; border:0; background:transparent; color:var(--text); cursor:pointer; text-align:left; padding:0; }
+  #miniIcon { color:var(--accent); font-size:15px; }
+  .miniText { min-width:0; display:grid; }
+  .miniText strong { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .miniText small { color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #miniToggle { width:38px; height:38px; min-width:38px; padding:0; border-radius:50%; display:grid; place-items:center; font-size:14px; }
+  #miniProgress { position:absolute; left:10px; right:10px; bottom:5px; height:2px; background:#2c3345; border-radius:2px; overflow:hidden; }
+  #miniProgress i { display:block; height:100%; width:0; background:var(--accent); }
   #playlist { border-left:1px solid #2c3345; padding-left:20px; min-width:0; }
   .playlistTitle { font-size:13px; color:var(--muted); margin-bottom:7px; }
   #playlistItems { max-height:170px; overflow:auto; }
   .playlistItem { font-size:12px; color:var(--muted); padding:5px 2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .playlistItem.current { color:var(--text); font-weight:600; }
-  .subtitleTitle { font-size:13px; color:var(--muted); margin:14px 0 7px; }
-  #subtitleSelect { width:100%; max-width:100%; min-width:0; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:7px 9px; }
-  #subtitleHint { color:var(--muted); font-size:12px; margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .subtitleTitle, .sectionTitle { font-size:13px; color:var(--muted); margin:14px 0 7px; display:flex; align-items:center; gap:8px; }
+  .sectionTitle:first-child { margin-top:0; }
+  .sectionTitle .hbtn { padding:2px 7px; font-size:11px; }
+  .savedItem { display:flex; align-items:center; gap:5px; padding:3px 0 3px 8px; color:var(--muted); font-size:11px; }
+  .savedItem span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #subtitleSelect, #audioSelect, #displaySelect { width:100%; max-width:100%; min-width:0; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:7px; padding:7px 9px; }
+  #subtitleHint, #audioHint, #displayHint, #outputHint { color:var(--muted); font-size:12px; margin-top:5px; line-height:1.35; }
   #dlPanel h4 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; }
-  .dlItem { margin-bottom: 12px; }
-  .dlItem .top { display: flex; align-items: center; gap: 6px; }
-  .dlItem .n { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .dlbtn { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px;
-           padding: 2px 5px; border-radius: 5px; flex: 0 0 auto; }
-  .dlbtn:hover { color: var(--text); background: var(--panel-2); }
-  .dlbtn.del:hover { color: #e05b5b; }
-  .dlItem .bar { height: 5px; background: var(--panel-2); border-radius: 4px; margin: 5px 0 3px; }
+  .dlItem { margin-bottom: 9px; padding:10px; border:1px solid #262d3e; border-radius:10px; background:var(--panel-2); }
+  .dlItem.attention { border-color:#5d4a2a; }
+  .dlItem .top { display: flex; align-items: flex-start; gap: 8px; }
+  /* Two lines of title: release names bury the part you recognise at the end
+     of one ellipsised line. */
+  .dlItem .n { flex: 1; min-width: 0; font-size: 13px; font-weight:600; line-height:1.3;
+               display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .dlbtn { background: var(--panel); border: 1px solid #333b4f; color: var(--muted); cursor: pointer; font-size: 12px;
+           padding: 7px 10px; border-radius: 8px; flex: 0 0 auto; min-height:34px; }
+  .dlbtn:hover { color: var(--text); border-color: var(--accent); }
+  .dlbtn.primary { color:#fff; background:var(--accent); border-color:var(--accent); }
+  .dlbtn.del:hover { color: #e05b5b; border-color:#e05b5b; }
+  .dlActions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .dlItem .bar { height: 6px; background: #232a3a; border-radius: 4px; margin: 8px 0 5px; overflow:hidden; }
   .dlItem .bar i { display: block; height: 100%; background: var(--dl); border-radius: 4px; }
-  .dlItem .s { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .dlItem .s { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap:10px; }
+  .dlItem .s span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dlNote { font-size:11.5px; color:var(--muted); margin-top:6px; line-height:1.4; }
+  .torrentFiles { margin:7px 0 2px; padding:7px 0 0; border-top:1px solid #2c3345; }
+  .episodeRange { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 0 2px; border-top:1px solid #2c3345; color:var(--muted); font-size:12px; }
+  .episodeRange input { width:64px; background:var(--panel); color:var(--text); border:1px solid #333b4f; border-radius:7px; padding:7px 8px; font-size:16px; }
+  .episodeRange small { flex:1 1 100%; font-size:11px; }
+  .torrentFile { display:grid; grid-template-columns:minmax(0,1fr) 42px 82px; gap:6px; align-items:center; padding:5px 0; font-size:11px; color:var(--muted); }
+  .torrentFile .fn { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .torrentFile select { min-width:0; background:var(--panel-2); color:var(--text); border:1px solid #343c52; border-radius:5px; padding:3px; font-size:11px; }
+  /* web section */
+  #webHub { margin:0 22px 22px; padding:16px; scroll-margin-top:96px; border:1px solid #2c3345; border-radius:14px; background:linear-gradient(120deg,#171d2c,#141824); }
+  #webHub[hidden] { display:none; }
+  .webHead { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  .webHead h2 { margin:0; font-size:17px; }
+  #webStatus { color:var(--muted); font-size:12px; }
+  .webOpenRow { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  #webUrl { flex:1 1 260px; min-width:0; height:42px; font-size:16px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:9px; padding:0 12px; }
+  #webDisplay { height:42px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:9px; padding:0 8px; max-width:44%; }
+  #webOpen { height:42px; width:auto; padding:0 16px; border-radius:9px; }
+  .webTiles { display:flex; flex-wrap:wrap; gap:8px; }
+  .webTile { display:flex; align-items:center; gap:7px; background:var(--panel-2); border:1px solid #2c3345; color:var(--text);
+             border-radius:999px; padding:9px 14px; font-size:13px; cursor:pointer; }
+  .webTile:hover { border-color:var(--accent); }
+  #webSite { height:42px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:9px; padding:0 8px; }
+  .webPad { margin-top:14px; padding-top:12px; border-top:1px solid #2c3345; }
+  .webPadTitle { color:var(--muted); font-size:12px; margin-bottom:8px; } .webPadTitle small { font-size:11px; }
+  .webPadButtons { display:flex; flex-wrap:wrap; gap:8px; }
+  .webPadButtons .btn { width:auto; min-width:46px; height:44px; padding:0 12px; border-radius:10px; font-size:15px; }
+  /* the live control surface, built from whatever the site's plugin declares */
+  #webNow[hidden] { display:none; }
+  .webNowHead { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+  .webNowTitle { font-size:15px; font-weight:600; flex:1 1 220px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .webNowSub { color:var(--muted); font-size:12px; }
+  .webGroup { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+  .webGroup .btn { width:auto; min-width:52px; height:46px; padding:0 13px; border-radius:11px; font-size:15px; }
+  .webGroup label { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px; }
+  .webGroup select { height:38px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:8px; padding:0 8px; }
+  .webScrub { display:flex; align-items:center; gap:10px; margin-top:12px; }
+  .webScrub input[type=range] { flex:1; min-width:0; accent-color:var(--accent); height:28px; }
+  .webScrub .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; min-width:46px; }
+  .webVol { display:flex; align-items:center; gap:9px; flex:1 1 180px; min-width:140px; }
+  .webVol input[type=range] { flex:1; min-width:0; accent-color:var(--accent); }
+  .webFind { display:flex; gap:8px; flex:1 1 240px; }
+  .webFind input { flex:1; min-width:0; height:42px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:9px; padding:0 12px; font-size:16px; }
+  .webResult { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid #2c3345; cursor:pointer; }
+  .webResult img { width:88px; height:50px; object-fit:cover; border-radius:6px; background:#0d1017; flex:none; }
+  .webResult div { min-width:0; }
+  .webResult b { display:block; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .webResult small { color:var(--muted); font-size:11px; }
+  .webRecentTitle { color:var(--muted); font-size:12px; margin:14px 0 6px; }
+  .webRecentItem { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid #2c3345; font-size:12px; }
+  .webRecentItem span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+  /* library toolbar */
+  #libraryBar { display:flex; flex-wrap:wrap; align-items:center; gap:9px; margin:0 22px 14px;
+                position:sticky; top:62px; z-index:6; padding:8px 0; background:var(--bg); }
+  #libraryBar[hidden] { display:none; }
+  #librarySearch { flex:1 1 260px; min-width:0; height:38px; font-size:16px; background:var(--panel-2); color:var(--text);
+                   border:1px solid #2c3345; border-radius:9px; padding:0 12px; }
+  #librarySort { height:38px; background:var(--panel-2); color:var(--text); border:1px solid #2c3345; border-radius:9px; padding:0 8px; }
+  .libChips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { appearance:none; background:var(--panel-2); border:1px solid #2c3345; color:var(--muted); border-radius:999px;
+          padding:8px 12px; font-size:12px; cursor:pointer; }
+  .chip.active { color:#fff; background:var(--accent); border-color:var(--accent); }
+  #libraryCount { color:var(--muted); font-size:12px; }
   /* rows */
   .row { margin: 8px 0 20px; }
+  .strip.wrap { flex-wrap:wrap; overflow:visible; }
+  .row.divider { margin:14px 0 6px; }
   .row h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px 22px; }
   .row h2 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
   .strip { display: flex; gap: 12px; overflow-x: auto; padding: 4px 22px 10px; scrollbar-width: thin; }
@@ -72,30 +214,62 @@
   .card .fileIcon { width:138px; height:206px; display:grid; place-items:center; border-radius:9px; overflow:hidden; position:relative;
                     background:linear-gradient(145deg,#272d40,#171b27); font-size:40px; }
   .libraryThumb { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity .2s; }
-  .card .t { width:100%; max-width:100%; font-size: 12.5px; margin-top: 6px; white-space: nowrap; overflow: hidden;
-             text-overflow: ellipsis; color: var(--muted); }
-  .card .prog { position: absolute; left: 0; right: 0; bottom: 26px; height: 4px;
+  .card .t { width:100%; max-width:100%; font-size: 12.5px; margin-top: 6px; line-height:1.3; color: var(--muted);
+             display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .watchDismiss { position:absolute; top:6px; right:6px; z-index:1; width:34px; height:34px; padding:0; border:0; border-radius:50%;
+                  background:rgba(12,14,20,.86); color:var(--text); cursor:pointer; font-size:18px; line-height:1; }
+  .watchDismiss:hover { background:#b84d57; }
+  .watchDismiss.arm { background:#b84d57; font-weight:800; }
+  .resumeMark { position:absolute; left:7px; top:172px; z-index:1; max-width:calc(100% - 40px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+                border-radius:999px; padding:3px 7px; background:rgba(16,20,30,.9); color:#cfc6ff; font-size:10px; font-weight:700; }
+  .card .prog { position: absolute; left: 0; right: 0; top: 202px; height: 4px;
                 background: rgba(0,0,0,.55); border-radius: 0 0 9px 9px; overflow: hidden; }
   .card .prog i { display: block; height: 100%; background: var(--accent); }
   .badge { position: absolute; top: 7px; right: 7px; font-size: 11px; padding: 3px 8px;
            border-radius: 20px; color: #fff; font-weight: 600; }
+  /* Card controls sit in the corners with a clear play zone in the middle: a
+     thumb that misses one must not take over a TV someone is watching. */
+  .badge.tap { width:32px; height:32px; padding:0; display:grid; place-items:center; font-size:15px; border:1px solid #39415a; }
   .badge.library { background: var(--ok); } .badge.downloading { background: var(--dl); }
+  /* Finished downloads stay on the rail — dimmed and last — so a season you
+     have watched never has to be deleted to get it out of the way. */
+  .card.done .fileIcon, .card.done img, .card.done .badge, .card.done .prog { opacity:.4; }
+  .card.done .t { opacity:.55; }
+  .card.done:hover .fileIcon, .card.done:hover img { opacity:.75; }
+  .badge.partial { background:#8a6a2a; }
   .badge.wanted { background: #5a6172; }
-  /* detail modal */
-  /* Detail is a page state, not a floating dialog: no dimmed catalog behind it. */
-  #modal { position: fixed; inset: 0; background: var(--bg); display: none; overflow:auto; z-index: 10;
-           padding: 28px max(22px, calc((100vw - 1080px) / 2)); }
+  #libraryTools { display:none; margin:0 22px 16px; padding:12px 14px; border:1px solid #343c52; border-radius:11px; background:var(--panel); }
+  #libraryTools.open { display:block; } #libraryToolName { font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .libraryToolActions { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-top:8px; }
+  #libraryMoveTo { min-width:180px; flex:1; background:var(--panel-2); border:1px solid #343c52; color:var(--text); border-radius:7px; padding:7px 9px; }
+  #libraryBulkTools { display:none; margin:0 22px 16px; padding:10px 14px; border:1px solid #76544f; border-radius:11px; background:#211a1d; }
+  #libraryBulkTools.open { display:flex; position:sticky; top:70px; z-index:12; flex-wrap:wrap; align-items:center; gap:8px; } #bulkSelection { flex:1; min-width:170px; font-size:13px; color:#f0c8c2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .folderSelect { margin-left:8px; padding:3px 7px; font-size:11px; vertical-align:middle; }
+  /* The bulk-select box owns the bottom-left corner; the ＋ and ⋯ controls sit
+     down the right edge so a thumb aimed at one cannot hit the other. */
+  .fileSelect { position:absolute; left:7px; bottom:31px; z-index:2; width:20px; height:20px; accent-color:var(--accent); cursor:pointer;
+               appearance:none; border:1px solid #4a5268; border-radius:6px; background:rgba(14,17,25,.78); display:grid; place-items:center; }
+  .fileSelect:checked { background:var(--accent); border-color:var(--accent); }
+  .fileSelect:checked::after { content:'✓'; color:#fff; font-size:13px; line-height:1; }
+  .fileSelect:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .card.bulkSelected .fileIcon, .card.bulkSelected img { outline:2px solid var(--accent); outline-offset:-2px; }
+  .score { position:absolute; top:7px; left:7px; z-index:1; border-radius:999px; padding:3px 7px;
+           background:rgba(12,14,20,.9); color:#f1c85b; font-size:11px; font-weight:750; letter-spacing:.01em; }
+  .score.pending { color:var(--muted); }
+  /* Routed detail screen — ordinary document content, never an overlay. */
+  body.detail-open #rows { display:none; }
+  #modal { position:relative; background:var(--bg); display:none; overflow:visible;
+           padding:28px max(22px, calc((100vw - 1080px) / 2)); }
   #modal.open { display: block; }
-  .pageNav { position:sticky; top:0; z-index:2; display:flex; align-items:center; min-height:42px; margin:-12px 0 14px;
-             background:linear-gradient(var(--bg) 78%,transparent); }
+  .pageNav { display:flex; align-items:center; min-height:42px; margin:8px 0 14px; }
   .pageNav .hbtn { color:var(--text); border-color:#353d51; }
-  #modal .box { display: flex; gap: 22px; background: transparent; border-radius: 0; padding: 0;
+  #modal > .box { display: flex; gap: 22px; background: transparent; border-radius: 0; padding: 0;
                 max-width: 1080px; width: 100%; min-height: calc(100vh - 56px); }
   #modal img.poster { width: 190px; height: 285px; object-fit: cover; border-radius: 10px; flex: 0 0 auto; }
   #modal .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #modal h3 { margin: 0 0 4px; font-size: 22px; }
   #modal .meta { color: var(--muted); margin-bottom: 10px; }
-  #modal p.desc { color: #c6cbd8; font-size: 14px; margin: 0 0 12px; max-height: 96px; overflow-y: auto; }
+  #modal p.desc { color: #c6cbd8; font-size: 14px; margin: 0 0 12px; }
   .btn { background: var(--accent); border: 0; color: #fff; font-weight: 600; font-size: 14px;
          border-radius: 8px; padding: 9px 18px; cursor: pointer; }
   .btn:disabled { background: #3a3f52; cursor: default; }
@@ -107,88 +281,206 @@
   #seasons button { background: var(--panel-2); border: 1px solid #262c3b; color: var(--muted);
                     border-radius: 20px; padding: 5px 14px; cursor: pointer; font-size: 13px; }
   #seasons button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-  #episodes { overflow-y: auto; flex: 1; min-height: 120px; scrollbar-width: thin; }
+  #seasonActions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:-2px 0 12px; }
+  #seasonActions .hint { flex:1 1 240px; min-width:0; }
+  #seasonActions .hint { color:var(--muted); font-size:12px; }
+  #seasonActions .seasonPack { background:var(--ok); }
+  #episodes { overflow:visible; flex: 1; min-height: 120px; }
   .ep { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; }
   .ep:hover { background: var(--panel-2); }
   .ep .num { color: var(--muted); flex: 0 0 34px; font-variant-numeric: tabular-nums; }
   .ep .info { flex: 1; min-width: 0; }
   .ep .info .en { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ep .info .ed { color: var(--muted); font-size: 12px; }
+  .epDownload { display:flex; flex-direction:column; align-items:flex-end; flex:0 0 auto; line-height:1.15; color:var(--dl); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .epDownload small { color:var(--muted); font-size:10px; margin-top:2px; }
   /* source picker */
-  #sources { position: fixed; inset: 0; background: var(--bg); display: none;
-             align-items: flex-start; justify-content: center; z-index: 20; padding:28px 22px; }
-  #sources.open { display: flex; }
-  #sources .box { background: transparent; border-radius: 0; padding: 0;
-                  max-width: 960px; width: 100%; max-height: calc(100vh - 56px);
-                  display: flex; flex-direction: column; }
+  #sources { display:none; margin-top:18px; padding-top:14px; border-top:1px solid #2c3345; min-width:0; }
+  #sources.open { display:block; }
+  #sources .box { min-width:0; }
   #sources h3 { margin: 0 0 12px; font-size: 17px; }
+  #sourceIntent { margin:0 0 12px; padding:11px 12px; border:1px solid #343c52; border-radius:10px; background:linear-gradient(110deg,#1d2333,#171b27); }
+  #sourceIntent strong { display:block; font-size:14px; } #sourceIntent span { display:block; color:var(--muted); font-size:12px; margin-top:3px; }
+  #sourceIntent button { margin-top:8px; padding:5px 9px; font-size:12px; }
+  #srcStatus { min-height:22px; margin:-4px 0 8px; color:var(--muted); font-size:13px; }
+  #srcStatus.adding { color:var(--accent); } #srcStatus.error { color:#ef7777; }
+  .src.adding { background:var(--panel-2); cursor:progress; }
   #srcList { overflow-y: auto; scrollbar-width: thin; }
-  .src { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 8px;
-         cursor: pointer; border: 1px solid transparent; }
+  .src { display: grid; grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto auto auto auto; align-items: center; gap: 8px 12px; padding: 11px 10px; border-radius: 8px;
+         border: 1px solid transparent; }
   .src:hover { background: var(--panel-2); border-color: #2c3345; }
-  .src .q { flex: 0 0 78px; font-weight: 600; font-size: 13px; color: var(--accent); }
-  .src .rt { flex: 1; min-width: 0; font-size: 13px; color: #c6cbd8;
+  .src .q { font-weight:700; font-size:13px; color:var(--accent); white-space:nowrap; }
+  .src .rt { min-width:0; font-size:13px; color:#c6cbd8;
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .src .sz { flex: 0 0 74px; color: var(--muted); font-size: 13px; text-align: right; }
-  .src .se { flex: 0 0 80px; text-align: right; font-size: 13px; color: var(--ok); font-weight: 600; }
+  .src .sz,.src .se { border-radius:7px; padding:4px 6px; font-size:12px; font-weight:700; white-space:nowrap; }
+  .src .sz { color:#d1d7e4; background:#293044; } .src .se { color:var(--ok); background:rgba(63,185,111,.12); }
   .src .ix { flex: 0 0 110px; text-align: right; color: var(--muted); font-size: 12px;
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srcAdd { border:0; background:var(--accent); color:#fff; border-radius:7px; padding:10px 14px; cursor:pointer; font-weight:750; white-space:nowrap; min-height:40px; align-self:stretch; }
+  .srcAdd:hover { filter:brightness(1.12); }
   .src.rej { opacity: .45; }
-  /* player */
-  #player { position: fixed; inset: 0; background: #000; display: none; z-index: 30; }
-  #player.open { display: block; }
-  #player video { width: 100%; height: 100%; }
-  #player .close { position: absolute; top: 14px; right: 18px; z-index: 31; background: rgba(20,22,30,.7);
-                   color: #fff; border: 0; border-radius: 8px; font-size: 15px; padding: 8px 14px; cursor: pointer; }
-  #player .err { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-                 flex-direction: column; gap: 10px; color: var(--muted); text-align: center; padding: 20px; }
-  #player .err a { color: var(--accent); }
   #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
            padding: 11px 20px; border-radius: 9px; border: 1px solid #2c3345; display: none; z-index: 40; }
   .spin { color: var(--muted); padding: 30px 22px; }
   @media (max-width: 700px) {
-    body { font-size:14px; padding-bottom:12px; }
+    body { font-size:14px; padding-bottom:76px; }
     header { padding:10px 12px; gap:8px; flex-wrap:wrap; background:var(--bg); }
     header h1 { order:0; margin-right:auto; font-size:17px; }
     #search { order:2; flex-basis:100%; max-width:none; height:42px; font-size:16px; }
     .hbtn { padding:7px 9px; font-size:12px; }
-    #redshift, #space, #addonBtn { display:none; }
-    #playerHub { margin: 0 12px 18px; padding:14px; grid-template-columns:1fr; gap:14px; }
-    #playerNow { font-size:16px; }.playerControls { gap:4px; }.playerControls .btn { width:34px; height:34px; font-size:13px; }.trackControls { margin-left:10px; padding-left:10px; gap:6px; }
+    #redshift, #space, #addonBtn, #discoverBtn, #libraryBtn, #webBtn, #playerInd, #dlInd { display:none; }
+    /* The remote is a bottom sheet on a phone: it opens over what you were
+       browsing instead of scrolling the page to a section that the sticky
+       header then covers, and it closes back to exactly where you were. */
+    #playerHub { margin:0; padding:14px; grid-template-columns:1fr; gap:14px; }
+    #playerHub.open { position:fixed; left:8px; right:8px; bottom:calc(68px + env(safe-area-inset-bottom)); top:auto; z-index:20; max-height:76vh; overflow:auto;
+                      border-radius:16px; box-shadow:0 -10px 30px rgba(0,0,0,.5); }
+    #playerNow { font-size:16px; }.playerControls { gap:6px; }.playerControls .btn { width:44px; height:44px; font-size:15px; }
+    #playerToggle { width:52px !important; height:52px !important; font-size:19px !important; }
+    .trackControls { margin-left:8px; padding-left:8px; gap:6px; }
+    .trackField select, #libraryMoveTo { font-size:16px; }
+    #miniPlayer { left:8px; right:8px; bottom:76px; width:auto; }
+    body.miniOn, body.bulkOn { padding-bottom:calc(146px + env(safe-area-inset-bottom)); }
+    #toast { left:8px; right:8px; bottom:calc(80px + env(safe-area-inset-bottom)); transform:none; text-align:center; }
+    #miniPlayer:not([hidden]) ~ #toast { bottom:calc(148px + env(safe-area-inset-bottom)); }
+    /* Keep the title row on one line so the close control stays reachable at
+       the top-right corner of the sheet, where a thumb expects it. */
+    .playerHeading { flex-wrap:nowrap; overflow:hidden; }
+    .playerHeadingLabel { overflow:hidden; text-overflow:ellipsis; }
+    #sleepStatus { margin-left:auto; flex:0 0 auto; }
+    .playerUtilities .btn { width:auto; height:auto; min-width:0; padding:7px 9px; font-size:12px; }
     #playlist { border-left:0; border-top:1px solid #2c3345; padding:12px 0 0; }
     #playlistItems { max-height:120px; }
     .row { margin-bottom:16px; }.row h2 { margin-left:12px; }.strip { padding-left:12px; padding-right:12px; gap:10px; }
+    #libraryTools, #libraryBulkTools { margin:0 12px 14px; }
+    /* The library is thousands of pixels tall; its own controls have to stay
+       within thumb reach instead of 2000px above. */
+    #libraryBar { margin:0 12px 12px; top:44px; gap:7px; row-gap:7px; }
+    #librarySearch { flex:1 1 55%; height:36px; order:0; }
+    #librarySort { flex:0 0 auto; height:36px; max-width:42%; order:1; }
+    /* The row headings already state how many files matched, so the sticky bar
+       can stay two rows tall on a phone. */
+    #libraryCount { display:none; }
+    /* Chips stay on one swipeable line rather than pushing the results a third
+       row further down the screen. */
+    .libChips { flex:1 1 100%; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; order:2; }
+    .libChips::-webkit-scrollbar { display:none; }
+    .chip { flex:0 0 auto; }
+    #libraryCount { flex:0 0 auto; }
+    body.libraryMode #search { display:none; }
+    #libraryBulkTools.open { position:fixed; left:8px; right:8px; bottom:calc(68px + env(safe-area-inset-bottom)); top:auto; margin:0; box-shadow:0 -8px 24px rgba(0,0,0,.38); }
     .card { flex-basis:112px; }.card img,.card .fileIcon { width:112px; height:168px; }.card .fileIcon { font-size:32px; }
-    .card .prog { bottom:25px; }.card:hover { transform:none; }
-    #dlPanel { top:auto; bottom:12px; right:12px; left:12px; width:auto; max-height:65vh; }
-    #modal { padding:16px 12px; }.pageNav { margin:-4px 0 10px; }.box, #sources .box { width:100% !important; max-height:88vh !important; border-radius:16px 16px 0 0 !important; }
-    #modal .box { padding:0; gap:14px; flex-direction:column; min-height:0; }
+    .resumeMark { top:134px; }
+    .card .prog { top:164px; }.card:hover { transform:none; }
+    .dlItem .s { flex-wrap:wrap; gap:2px; } .dlItem .s span { flex:1 1 100%; white-space:normal; }
+    #dlPanel { top:auto; bottom:calc(68px + env(safe-area-inset-bottom)); right:8px; left:8px; width:auto; max-height:68vh; border-radius:14px; padding:14px; }
+    #mobileNav { position:fixed; display:grid; grid-template-columns:repeat(5,1fr); gap:3px; bottom:0; left:0; right:0; z-index:15;
+                 padding:7px 8px calc(7px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid #2c3345; box-shadow:0 -8px 20px rgba(0,0,0,.22); }
+    #mobileNav button { appearance:none; border:0; background:transparent; color:var(--muted); min-width:0; padding:5px 3px; font:600 11px/1.2 system-ui; cursor:pointer; }
+    #mobileNav button span { display:block; font-size:18px; line-height:20px; margin-bottom:2px; }
+    #mobileNav button.active, #mobileNav button:active { color:var(--accent); }
+    /* Reserve the fixed navigation footprint on the normal routed detail page. */
+    #modal { padding:16px 12px calc(92px + env(safe-area-inset-bottom)); }.pageNav { margin:8px 0 10px; }.box { width:100% !important; max-height:none !important; border-radius:16px 16px 0 0 !important; }
+    #modal > .box { padding:0; gap:14px; flex-direction:column; min-height:0; }
     #modal img.poster { width:92px; height:138px; }.src { gap:7px; padding:10px 4px; }.src .ix { display:none; }.src .q { flex-basis:58px; }.src .se { flex-basis:54px; }
     .ep { padding:9px 2px; gap:6px; }.ep .info .en { white-space:normal; }.btn.small { padding:7px 9px; }
+    .src { grid-template-columns:auto auto minmax(0,1fr) auto; gap:6px; padding:10px 6px; }.src .rt { grid-column:1/-1; grid-row:2; }.src .sz { justify-self:start; }.src .sz,.src .se { font-size:11px; padding:3px 5px; }.src .se { grid-column:3; grid-row:1; }.srcAdd { grid-column:4; grid-row:1; }
   }
 </style>
 </head>
 <body>
 <header>
-  <h1><b>TV</b> · Catalogs</h1>
+  <h1><button id="homeBack" title="Go back" aria-label="Go back"><b>TV</b> · Catalogs</button></h1>
   <input id="search" placeholder="Search movies & series…" autocomplete="off">
   <button class="hbtn" id="discoverBtn" title="Browse catalogs">Discover</button>
   <button class="hbtn" id="libraryBtn" title="Everything already in your Media folder">Library</button>
+  <button class="hbtn" id="webBtn" title="Open a web page or video on the TV">Web</button>
   <button class="hbtn" id="redshift" title="pkill redshift — remove the red tint for TV watching">🔆</button>
   <span class="hbtn" id="space" style="cursor:default" title="Free space on the media drive">💾 …</span>
   <button class="hbtn" id="playerInd" title="Open the VLC remote">▣ Player</button>
   <button class="hbtn" id="dlInd" title="Active downloads">↓ 0</button>
   <button class="hbtn" id="addonBtn" title="Add a Stremio addon by manifest URL">+ addon</button>
 </header>
-<div id="dlPanel"><h4>Downloads</h4><div id="dlList"></div></div>
+<div id="dlPanel" aria-label="Downloads"><div class="panelHead"><h4>Downloads</h4><span id="dlSummary"></span><button class="panelClose" id="dlClose" aria-label="Close downloads" title="Close downloads">×</button></div><div id="dlList"></div></div>
 <section id="playerHub" aria-label="VLC remote">
-  <div><div class="playerHeading"><span id="playerDot">●</span> LAPTOP / TV VLC REMOTE</div>
+  <div><div class="playerHeading"><span id="playerDot">●</span><span class="playerHeadingLabel">LAPTOP / TV VLC REMOTE</span><span id="sleepStatus" title="Sleep, blanking and the screensaver are held off automatically while playback is active">☾ Sleep can occur</span><button class="panelClose" id="hidePlayerPanel" title="Close the remote" aria-label="Close the remote">×</button></div>
     <div id="playerNow">Checking VLC…</div><div id="playerDetail"></div>
     <div id="seekWrap"><span id="seekPos">0:00</span><input id="seek" type="range" min="0" max="100" value="0" disabled aria-label="Seek playback position"><span id="seekDur">0:00</span></div>
-    <div id="volumeWrap"><span title="Laptop system volume">🔊</span><input id="systemVolume" type="range" min="0" max="100" value="0" aria-label="Laptop system volume"><span id="volumeValue">—</span></div>
+    <div id="volumeWrap"><span title="Laptop system volume">🔊</span><input id="systemVolume" type="range" min="0" max="150" value="0" aria-label="Laptop system volume"><span id="volumeValue">—</span></div>
     <div class="playerControls"><button class="btn" id="playerBack" title="Back 10 seconds" aria-label="Back 10 seconds">↺</button><button class="btn" id="playerToggle" title="Pause / resume" aria-label="Pause or resume">⏯</button><button class="btn" id="playerForward" title="Forward 10 seconds" aria-label="Forward 10 seconds">↻</button><button class="btn" id="playerFullscreen" title="Toggle fullscreen" aria-label="Toggle fullscreen">⛶</button><div class="trackControls" aria-label="Playlist navigation"><button class="btn" id="playerPrev" title="Previous track" aria-label="Previous track">⏮</button><button class="btn" id="playerStop" title="Stop" aria-label="Stop" style="background:#3a3f52">■</button><button class="btn" id="playerNext" title="Next track" aria-label="Next track">⏭</button></div></div>
+    <div class="trackGrid">
+      <label class="trackField"><span>Subtitles</span><select id="subtitleSelect" disabled aria-label="Subtitle track"><option>Checking tracks…</option></select><small id="subtitleHint">English is selected automatically when available.</small></label>
+      <label class="trackField"><span>Audio track</span><select id="audioSelect" disabled aria-label="Audio track"><option>Checking tracks…</option></select><small id="audioHint">The file’s default audio track is used.</small></label>
+      <label class="trackField" id="displayRow" hidden><span>Display</span><select id="displaySelect" aria-label="Display showing the player"><option>Checking displays…</option></select><small id="displayHint">Move the player window to another monitor.</small></label>
+    </div>
+    <div id="subFinder">
+      <button class="btn small" id="subFinderToggle" title="Search OpenSubtitles for a better subtitle for what is playing">⌕ Find better subtitles</button>
+      <div id="subFinderPanel" hidden>
+        <div class="subFinderRow">
+          <input id="subQuery" placeholder="Title, e.g. Friends S03E01" aria-label="Subtitle search">
+          <select id="subLang" aria-label="Subtitle language"></select>
+          <button class="btn small" id="subSearch">Search</button>
+        </div>
+        <label class="subFilter"><input type="checkbox" id="subHideHi" checked> Hide hearing-impaired (SDH) subtitles</label>
+        <div id="subResults"><div class="subHint">Search to list subtitles for the file that is playing.</div></div>
+      </div>
+    </div>
+    <div class="playerUtilities"><button class="btn" id="killVlc" title="Force-close every VLC process; use this if VLC gets stuck">⏻ Force-close VLC</button><button class="btn" id="resetColors" title="Kill redshift and restore normal display colors">☀ Reset colors</button></div>
   </div>
-  <div id="playlist"><div class="playlistTitle">VLC playlist</div><div id="playlistItems" class="playlistItem">Waiting for VLC…</div><div class="subtitleTitle">Subtitles</div><select id="subtitleSelect" disabled aria-label="Subtitle track"><option>Checking tracks…</option></select><div id="subtitleHint">English is selected automatically when available.</div></div>
+  <div id="playlist">
+    <div class="sectionTitle">Sound</div>
+    <label class="trackField"><span>Output device</span><select id="outputSelect" aria-label="Laptop audio output"><option>Checking outputs…</option></select></label>
+    <div id="outputHint">Volume above follows whichever output is selected.</div>
+    <div class="sectionTitle">Bluetooth <button class="hbtn" id="btRefresh" title="Re-read paired devices from the laptop">↻</button></div>
+    <div id="btList" aria-label="Paired Bluetooth devices"><div class="btEmpty">Checking Bluetooth…</div></div>
+    <div class="sectionTitle">VLC playlist</div><div id="playlistItems" class="playlistItem">Waiting for VLC…</div>
+  </div>
+</section>
+<div id="miniPlayer" hidden aria-label="Now playing on the TV">
+  <button id="miniOpen" title="Open the VLC remote"><span id="miniIcon">▣</span><span class="miniText"><strong id="miniTitle">Nothing is playing</strong><small id="miniSub"></small></span></button>
+  <button id="miniToggle" class="btn" title="Pause or resume" aria-label="Pause or resume">⏸</button>
+  <div id="miniProgress"><i></i></div>
+</div>
+<nav id="mobileNav" aria-label="Main navigation">
+  <button id="mobileDiscover"><span>⌂</span>Browse</button>
+  <button id="mobileLibrary"><span>▦</span>Library</button>
+  <button id="mobileWeb"><span>◈</span>Web</button>
+  <button id="mobilePlayer"><span>▣</span>Player</button>
+  <button id="mobileDownloads"><span>↓</span>Downloads</button>
+</nav>
+<section id="libraryTools" aria-label="Library file actions"><div id="libraryToolName">Select a library file to manage it</div><div class="libraryToolActions"><input id="libraryMoveTo" placeholder="Move to folder in Media (e.g. TV Shows/Name)" aria-label="Destination folder inside Media"><button class="btn small" id="libraryMove">Move</button><button class="btn small" id="libraryDelete" style="background:#3a3f52">🗑 Delete</button><button class="hbtn" id="libraryToolsClose" title="Close file actions">×</button></div></section>
+<section id="libraryBulkTools" aria-label="Bulk library actions"><span id="bulkSelection">No files selected</span><button class="btn small" id="bulkDelete" style="background:#a64c4c">🗑 Delete selected</button><button class="hbtn" id="bulkClear">Clear</button></section>
+<section id="libraryBar" hidden aria-label="Library filters">
+  <input id="librarySearch" type="search" placeholder="Search your library — title, folder or filename" aria-label="Search your library">
+  <div class="libChips" role="group" aria-label="Filter by kind">
+    <button class="chip active" data-kind="all">All</button><button class="chip" data-kind="movies">Movies</button><button class="chip" data-kind="tv">TV</button><button class="chip" data-kind="unwatched">Unwatched</button><button class="chip" data-kind="watched">Watched</button>
+  </div>
+  <select id="librarySort" aria-label="Sort the library">
+    <option value="folder">Folder order</option><option value="recent">Newest first</option><option value="name">A–Z</option><option value="size">Largest first</option><option value="rating">Best rated</option>
+  </select>
+  <span id="libraryCount"></span>
+</section>
+<section id="webHub" hidden aria-label="Web on the TV">
+  <div class="webHead"><h2>Web on the TV</h2><span id="webStatus">Checking the laptop browser…</span></div>
+  <div class="webOpenRow">
+    <select id="webSite" aria-label="Where to search"></select>
+    <input id="webUrl" type="text" inputmode="search" placeholder="Search, or paste a link…" aria-label="Search or address to open on the TV">
+    <select id="webDisplay" aria-label="Display to open the page on"></select>
+    <button class="btn" id="webOpen">Go</button>
+  </div>
+  <div class="webTiles" id="webTiles" aria-label="Quick sites"></div>
+  <div id="webNow" hidden>
+    <div class="webPad">
+      <div class="webNowHead">
+        <span class="webNowTitle" id="webNowTitle"></span>
+        <span class="webNowSub" id="webNowSub"></span>
+      </div>
+      <div id="webControls"></div>
+    </div>
+  </div>
+  <div id="webResults" aria-label="Results"></div>
+  <div class="webRecentTitle">Recently opened</div>
+  <div id="webRecent"></div>
 </section>
 <div id="rows"><div class="spin">Loading catalogs…</div></div>
 
@@ -199,38 +491,42 @@
     <div class="meta" id="mMeta"></div>
     <p class="desc" id="mDesc"></p>
     <div id="movieActions"></div>
-    <div id="seasons"></div>
+  <div id="seasons"></div><div id="seasonActions"></div>
     <div id="episodes"></div>
+    <section id="sources" aria-label="Sources"><div class="box"><div class="pageNav"><button class="hbtn" id="sourceBack" title="Return to title details">← Back to details</button></div>
+      <h3 id="srcTitle">Sources</h3>
+      <div id="sourceIntent"></div>
+      <div id="srcStatus" role="status" aria-live="polite"></div>
+      <div id="srcList"></div>
+    </div></section>
   </div>
 </div></div>
 
-<div id="sources"><div class="box"><div class="pageNav"><button class="hbtn" id="sourceBack" title="Return to title details">← Back to title</button></div>
-  <h3 id="srcTitle">Sources</h3>
-  <div id="srcList"></div>
-</div></div>
-
-<div id="player">
-  <button class="close" id="closePlayer">✕ Close</button>
-  <video id="video" controls autoplay crossorigin="anonymous"></video>
-  <div class="err" id="playerErr">
-    <div style="font-size:17px;color:var(--text)">This file's codec doesn't play in the browser.</div>
-    <div>It's downloaded and safe — watch it in <a id="jellyLink" href="#" target="_blank">Jellyfin</a> instead.</div>
-  </div>
-</div>
 <div id="toast"></div>
 
 <script type="module">
 import { createStore } from "/vendor/zustand.js";
 const $ = (id) => document.getElementById(id);
 const UI_KEY = "tv.catalog.ui.v1";
+const DATA_CACHE_KEY = "tv.catalog.data-cache.v1";
 const savedUI = (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch { return {}; } })();
+let dataCache = (() => { try { return JSON.parse(localStorage.getItem(DATA_CACHE_KEY)) || {}; } catch { return {}; } })();
+function cachedData(key, maxAge = 6 * 60 * 60_000) {
+  const entry = dataCache[key];
+  return entry && Date.now() - entry.savedAt < maxAge ? entry.value : null;
+}
+function saveCachedData(key, value) {
+  dataCache[key] = { savedAt: Date.now(), value };
+  try { localStorage.setItem(DATA_CACHE_KEY, JSON.stringify(dataCache)); }
+  catch { dataCache = { [key]: dataCache[key] }; try { localStorage.setItem(DATA_CACHE_KEY, JSON.stringify(dataCache)); } catch {} }
+}
 // The existing DOM renderer is incremental, so Zustand's vanilla store gives it
 // the same durable state boundary a React/Zustand view would have.
 const uiStore = createStore((set) => ({
   mode: savedUI.mode || "discover", search: savedUI.search || "",
   detail: savedUI.detail || null, season: savedUI.season ?? null,
   sources: savedUI.sources || null, scroll: savedUI.scroll || { discover: 0, library: 0 },
-  playerPanel: !!savedUI.playerPanel, set: (partial) => set(partial),
+  playerPanel: false, set: (partial) => set(partial),
 }));
 let persistTimer;
 uiStore.subscribe((next) => {
@@ -242,6 +538,18 @@ const remember = (partial) => uiStore.getState().set(partial);
 // Two-step confirm that SURVIVES re-renders (polls redraw the DOM every few seconds,
 // so armed state must live here, keyed by item — not on the button element).
 let armed = null;
+function clearArmed() {
+  // Dropping the pending confirmation is not enough: any control still showing
+  // its armed face would be lying about what the next tap does.
+  if (!armed) return;
+  armed = null;
+  document.querySelectorAll(".watchDismiss.arm").forEach((b) => {
+    b.textContent = "×"; b.classList.remove("arm"); b.title = "Remove from Continue Watching and history";
+  });
+  if (document.getElementById("libraryDelete")) syncLibraryDelete();
+  if (document.getElementById("killVlc")) renderKillVlc();
+  if (bulkFiles.size) syncBulkSelection(); // the bulk bar keeps its own armed label
+}
 function armOrRun(key, fn, rerender) {
   if (armed === key) { armed = null; fn(); }
   else {
@@ -250,9 +558,19 @@ function armOrRun(key, fn, rerender) {
   }
 }
 const CINE = "https://v3-cinemeta.strem.io";
-let state = {}, watchList = [], current = null, epState = {}, curSeason = savedUI.season ?? null, epPoll = null;
+let state = {}, watchList = [], current = null, epState = {}, curSeason = savedUI.season ?? null, epPoll = null, sourceContext = null, sourceRequest = 0;
 
-function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block";
+let lastBackgroundToastAt = 0, lastToastText = "", lastToastTextAt = 0;
+function toast(msg, { background = false } = {}) {
+  // Background/polling messages share one budget so state changes cannot turn a
+  // useful warning into a stream of interruptions.  Anything the user just
+  // pressed always answers, though: silence there reads as a broken remote.
+  if (background) {
+    if (Date.now() - lastBackgroundToastAt < 30_000) return;
+    lastBackgroundToastAt = Date.now();
+  } else if (msg === lastToastText && Date.now() - lastToastTextAt < 800) return;
+  lastToastText = msg; lastToastTextAt = Date.now();
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
   clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3500); }
 const fmtSize = (b) => !b ? "" : b > 2 ** 30 ? (b / 2 ** 30).toFixed(1) + " GB" : Math.round(b / 2 ** 20) + " MB";
 const pct = (x) => Math.round(x * 100) + "%";
@@ -261,118 +579,563 @@ const unfinished = (e) => !e.watched && e.position > 30 && (!e.duration || e.pos
 
 const badge = (s) => !s ? "" :
   s.status === "downloading"
-    ? `<span class="badge downloading">↓ ${s.progress != null ? pct(s.progress) : "…"}</span>`
-    : s.status === "library" ? `<span class="badge library">✓</span>`
-    : `<span class="badge wanted">added</span>`;
+    ? `<span class="badge state downloading">↓ ${s.progress != null ? pct(s.progress) : "…"}</span>`
+    : s.status === "library" ? `<span class="badge state library">✓</span>`
+    : `<span class="badge state wanted">added</span>`;
 
 // ---------- cards & rows ----------
 function card(m) {
   const el = document.createElement("div");
   el.className = "card";
   el.dataset.imdb = m.imdbId || "";
-  el.innerHTML = `${badge(state[m.imdbId])}<img loading="lazy" src="${m.poster || ""}"
+  const score = m.rating ? `<span class="score" title="IMDb rating">★ ${m.rating}</span>` : m.imdbId ? `<span class="score pending" title="IMDb rating">★ …</span>` : "";
+  el.innerHTML = `${badge(state[m.imdbId])}${score}<img loading="lazy" src="${m.poster || ""}"
     onerror="this.style.opacity=.15"><div class="t">${m.name} ${m.year ? "· " + m.year : ""}</div>`;
+  if (!m.rating && m.imdbId) lazyRating(el, m);
   el.onclick = () => openModal(m);
   return el;
 }
 
-// Continue Watching / History card — click resumes playback directly
+// Ratings not included by an addon are resolved only as a card becomes visible.
+// The server persists each lookup for 30 days, so browsing a shelf never repeats
+// a large batch of IMDb-like requests on the next visit.
+const pendingRatings = new Set();
+const ratingObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) {
+    ratingObserver.unobserve(entry.target);
+    const { imdb, type } = entry.target.dataset;
+    if (!imdb || pendingRatings.has(imdb)) continue;
+    pendingRatings.add(imdb);
+    fetch(`/api/rating?imdbId=${encodeURIComponent(imdb)}&type=${encodeURIComponent(type || "movie")}`)
+      .then((r) => r.json()).then(({ rating }) => {
+        const score = entry.target.querySelector(".score");
+        if (rating) { score?.replaceChildren(`★ ${rating}`); score?.classList.remove("pending"); }
+        else score?.remove();
+      }).catch(() => {}).finally(() => pendingRatings.delete(imdb));
+  }
+}, { rootMargin: "160px" });
+function lazyRating(el, m) { el.dataset.type = m.type || "movie"; ratingObserver.observe(el); }
+const libraryMatchPromises = new Map();
+function libraryMatch(file) {
+  if (!libraryMatchPromises.has(file)) {
+    const pending = fetch(`/api/library-match?file=${encodeURIComponent(file)}`).then((r) => {
+      if (!r.ok) throw new Error("match unavailable");
+      return r.json();
+    });
+    libraryMatchPromises.set(file, pending);
+    pending.catch(() => libraryMatchPromises.delete(file));
+  }
+  return libraryMatchPromises.get(file);
+}
+const libraryIdentityObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) {
+    libraryIdentityObserver.unobserve(entry.target);
+    const file = entry.target.dataset.file;
+    if (!file) continue;
+    libraryMatch(file).then((match) => {
+      const score = entry.target.querySelector(".score");
+      if (match?.rating) { score?.replaceChildren(`★ ${match.rating}`); score?.classList.remove("pending"); }
+      else score?.remove();
+      if (match?.imdbId) { entry.target.dataset.imdb = match.imdbId; entry.target.dataset.type = match.type; }
+    }).catch(() => entry.target.querySelector(".score")?.remove());
+  }
+}, { rootMargin: "160px" });
+function lazyLibraryIdentity(el, item) { el.dataset.file = item.file; libraryIdentityObserver.observe(el); }
+
+// Movies resume directly; series open their episode list at the active season.
+function watchLabel(e) {
+  // Release soup ("1080p AMZN WEB-DL DDP5 1 H 264-TURG") made two episodes of
+  // the same show indistinguishable on the rail you use most.  Files played
+  // straight from the library are episodes just as often as series entries
+  // are, so they get the same "Show · S09E02" treatment.
+  const episode = (String(e.name || "").match(/S\d+E\d+/i) || [])[0];
+  const show = e.type === "series"
+    ? prettyTitle(e.seriesName || e.name.replace(/\s*·\s*S\d+E\d+.*$/i, ""))
+    : libraryContext({ folder: (e.file || "").split("/").slice(0, -1).join("/") });
+  const title = prettyTitle(e.name).replace(/[\s·]+$/, "");
+  if (show && episode) return show.includes(episode) ? show : `${show} · ${episode}`;
+  return show && show !== title ? (title ? `${show} · ${title}` : show) : (title || e.name || "");
+}
 function watchCard(e) {
   const el = document.createElement("div");
   el.className = "card";
   const p = e.duration ? Math.min(e.position / e.duration, 1) : 0;
+  const resume = unfinished(e);
   el.innerHTML = `<img loading="lazy" src="${e.poster || ""}" onerror="this.style.opacity=.15">
     <div class="prog"><i style="width:${p * 100}%"></i></div>
-    <div class="t">${e.name}</div>`;
-  el.title = e.duration ? `${Math.floor(e.position / 60)} / ${Math.floor(e.duration / 60)} min · click = play on laptop` : e.name;
-  el.onclick = () => playLaptop(e);
+    ${resume ? `<span class="resumeMark">▶ ${e.type === "series" || /S\d+E\d+/i.test(e.name || "") ? "Resume episode" : "Resume"}</span>` : ""}
+    <button class="watchDismiss" title="Remove from Continue Watching and history" aria-label="Remove ${e.name} from Continue Watching">×</button>
+    <div class="t">${watchLabel(e)}</div>`;
+  el.title = e.type === "series" ? "Open episode list at the current season" : "Resume on TV at the last laptop position";
+  // Discarding history throws away a resume position permanently, so it arms
+  // first like every other destructive action here — it was the one exception,
+  // on the smallest target on the home screen.
+  const dismiss = el.querySelector(".watchDismiss");
+  const syncDismiss = () => {
+    const armedHere = armed === `watch:${e.key}`;
+    dismiss.textContent = armedHere ? "✓" : "×";
+    dismiss.classList.toggle("arm", armedHere);
+    dismiss.title = armedHere ? "Tap again to forget this and its resume position"
+      : "Remove from Continue Watching and history";
+  };
+  dismiss.onclick = (event) => {
+    event.stopPropagation();
+    armOrRun(`watch:${e.key}`, async () => {
+      try {
+        const response = await fetch("/api/watch-discard", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ key:e.key }) });
+        const result = await response.json();
+        if (!response.ok || !result.removed) throw new Error(result.error || "could not remove this item");
+        toast("Removed from Continue Watching"); await refreshWatch(); loadHome();
+      } catch (error) { toast(`Could not remove item: ${error.message}`); }
+    }, () => { syncDismiss(); if (armed === `watch:${e.key}`) toast("Tap ✓ again to forget this — the resume position is lost"); });
+  };
+  syncDismiss();
+  el.onclick = () => e.type === "series" ? openModal({ ...e, name: e.seriesName || e.name.replace(/\s*·\s*S\d+E\d+.*$/i, "") }) : playLaptop(e);
   return el;
 }
+// ---------- Downloaded: what is already on the disk ----------
+// A season is one card, exactly like a movie. It carries the episode count, a
+// partial mark when the disk holds fewer episodes than the season has, and the
+// episode playback would resume with. Finished things gray out and sink to the
+// end of the rail rather than disappearing.
+let downloadedData = [];
+function posterFallback(img) {
+  // Metahub has no art for plenty of season packs; the generated frame does.
+  const thumb = img.dataset.thumb;
+  if (thumb && img.getAttribute("src") !== thumb) { img.src = thumb; return; }
+  img.onerror = null; img.style.opacity = 0;
+}
+function downloadedGlyph(g) { return g.kind === "movie" ? "🎬" : g.kind === "season" ? "📺" : "🗂"; }
+function downloadedTitle(g) { return g.season != null ? `${g.title} · Season ${g.season}` : g.title; }
+function downloadedTally(g) {
+  if (g.kind !== "season") return g.have > 1 ? `${g.have} files` : g.done ? "watched" : "";
+  return g.partial ? `${g.have}/${g.total}` : `${g.have} ep${g.have === 1 ? "" : "s"}`;
+}
+function downloadedMark(g) {
+  // What the tap will do, in the few characters a 112px card can show.
+  if (g.done) return "✓ Watched";
+  const next = g.next;
+  if (!next) return "";
+  const code = next.episode != null ? `S${next.season}E${next.episode}` : "";
+  if (next.position > 30) return `▶ ${code ? `${code} · ` : ""}${fmtT(next.position)}`;
+  return g.finishedCount ? `▶ Next${code ? ` ${code}` : ""}` : "";
+}
+function downloadedCard(g) {
+  const el = document.createElement("div");
+  el.className = `card${g.done ? " done" : ""}`;
+  const tally = downloadedTally(g);
+  const mark = downloadedMark(g);
+  const label = downloadedTitle(g);
+  const score = g.rating ? `<span class="score" title="IMDb rating">★ ${g.rating}</span>` : "";
+  const list = g.have > 1 ? `<span class="badge tap openTitle" style="right:7px;bottom:34px;top:auto;background:var(--panel-2)" title="Show the individual episodes">☰</span>` : "";
+  el.innerHTML = `<div class="fileIcon">${downloadedGlyph(g)}<img class="libraryThumb" loading="lazy"
+      src="${g.poster || g.thumb}" data-thumb="${g.thumb}" onload="this.style.opacity=1" onerror="posterFallback(this)" alt=""></div>
+    ${score}${tally ? `<span class="badge${g.partial ? " partial" : ""}" style="${g.partial ? "" : "background:var(--panel-2)"}" title="${
+      g.partial ? `${g.have} of ${g.total} episodes are on the disk${g.pending ? ` · ${g.pending} still downloading` : ""}`
+      : g.kind === "season" ? "every episode of this season is on the disk"
+      : g.done ? "watched to the end" : `${g.have} files`
+    }">${g.done ? "✓ " : ""}${tally}</span>` : ""}
+    ${mark ? `<span class="resumeMark">${mark}</span>` : ""}
+    <div class="prog"><i style="width:${Math.round(g.progress * 100)}%"></i></div>
+    ${list}<div class="t" title="${label} · ${fmtSize(g.size)}">${label}</div>`;
+  const target = g.next || g.files[0];
+  el.title = `${label}\n${g.have} file${g.have === 1 ? "" : "s"} · ${fmtSize(g.size)}\n${
+    g.done ? "Watched — tap to play it again from the start" : target ? `Tap to play ${target.name}` : ""}`;
+  el.querySelector(".openTitle")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // A managed series has a real episode list; anything else is best shown as
+    // its own files in Library rather than a guessed catalog page.
+    if (g.imdbId && g.kind === "season") return openModal({ imdbId:g.imdbId, type:"series", name:g.title, poster:g.poster });
+    loadLibrary({ query: g.folder.split("/").pop() || g.title });
+  });
+  el.onclick = () => {
+    const item = (g.done ? g.files[0] : target) || null;
+    if (!item) return toast("Nothing playable is left in this folder");
+    playLaptop({ type:"file", file:item.file, name:item.name });
+  };
+  return el;
+}
+function downloadedShelf() {
+  if (!downloadedData.length) return null;
+  const waiting = downloadedData.filter((g) => !g.done).length;
+  const row = renderRow("Downloaded", waiting
+    ? `${waiting} ready to watch · finished ones last`
+    : "everything here has been watched", downloadedData.map(downloadedCard));
+  row.id = "homeDownloaded";
+  return row;
+}
+async function loadDownloaded(signal) {
+  try { downloadedData = await (await fetch("/api/downloaded", signal ? { signal } : undefined)).json(); }
+  catch (e) { if (e.name !== "AbortError") downloadedData = []; }
+}
+let downloadedRefreshedAt = 0;
+async function refreshDownloadedShelf({ throttle = 0 } = {}) {
+  // Progress moves while you watch; the rail is only redrawn when it is on screen.
+  if (!$("homeDownloaded")) return;
+  if (throttle && Date.now() - downloadedRefreshedAt < throttle) return;
+  downloadedRefreshedAt = Date.now();
+  await loadDownloaded();
+  const existing = $("homeDownloaded");
+  if (!existing) return;
+  const next = downloadedShelf();
+  if (next) existing.replaceWith(next); else existing.remove();
+}
 
-function renderRow(title, subtitle, cards) {
+function renderRow(title, subtitle, cards, folderItems = null, wrap = false) {
   const row = document.createElement("div");
-  row.className = "row";
+  row.className = wrap ? "row wrap" : "row";
   row.innerHTML = `<h2>${title}<small>${subtitle}</small></h2>`;
-  const strip = document.createElement("div");
-  strip.className = "strip";
-  cards.forEach((c) => strip.appendChild(c));
-  row.appendChild(strip);
+  if (folderItems?.length) {
+    const button = document.createElement("button");
+    button.className = "hbtn folderSelect";
+    button.dataset.files = folderItems.map((item) => item.file).join("\u0001");
+    const sync = () => {
+      const files = button.dataset.files.split("\u0001");
+      const all = files.every((file) => bulkFiles.has(file));
+      // In a filtered result set "folder" would be a lie — these files come
+      // from wherever they matched.
+      button.textContent = wrap ? (all ? "Unselect all" : "Select all") : (all ? "Unselect folder" : "Select folder");
+    };
+    sync();
+    button.onclick = (event) => {
+      event.stopPropagation();
+      const files = button.dataset.files.split("\u0001");
+      const select = !files.every((file) => bulkFiles.has(file));
+      for (const file of files) select ? bulkFiles.add(file) : bulkFiles.delete(file);
+      armed = null; syncBulkSelection();
+    };
+    row.querySelector("h2").appendChild(button);
+  }
+  if (cards.length) {
+    const strip = document.createElement("div");
+    // Search results are a set, not a shelf: wrapping shows all of them at once
+    // instead of hiding matches off the right edge of a scroller.
+    strip.className = wrap ? "strip wrap" : "strip";
+    cards.forEach((c) => strip.appendChild(c));
+    row.appendChild(strip);
+  } else row.classList.add("divider"); // section heading only — no empty shelf gap
   return row;
 }
 
 function retryThumb(img) { const n = +(img.dataset.retry || 0); if (n >= 7) return; img.dataset.retry = n + 1; setTimeout(() => { img.src = `${img.dataset.src}&retry=${n + 1}`; }, 2500 * (n + 1)); }
-function libraryCard(item) {
+const bulkFiles = new Set();
+let libraryItems = [];
+function bulkArmKey() { return `bulk:${[...bulkFiles].sort().join("\u0001")}`; }
+function syncBulkSelection() {
+  const active = bulkFiles.size > 0;
+  $("libraryBulkTools").classList.toggle("open", active);
+  document.body.classList.toggle("bulkOn", active);
+  const folders = new Set([...document.querySelectorAll(".fileSelect:checked")].map((input) => input.dataset.folder));
+  $("bulkSelection").textContent = !active ? "No files selected" : folders.size === 1
+    ? `${bulkFiles.size} selected · tap cards to select/unselect`
+    : `${bulkFiles.size} selected across ${folders.size} folders · tap cards to select/unselect`;
+  renderMiniPlayer(desktopPlayer);
+  const confirming = active && armed === bulkArmKey();
+  $("bulkDelete").textContent = confirming ? `Delete ${bulkFiles.size} file${bulkFiles.size === 1 ? "" : "s"}?` : "🗑 Delete selected";
+  $("bulkDelete").style.background = confirming ? "#d35b5b" : "#a64c4c";
+  document.querySelectorAll(".fileSelect").forEach((input) => {
+    input.checked = bulkFiles.has(input.dataset.file);
+    input.closest(".card")?.classList.toggle("bulkSelected", input.checked);
+  });
+  document.querySelectorAll(".folderSelect").forEach((button) => {
+    const files = button.dataset.files.split("\u0001");
+    button.textContent = files.every((file) => bulkFiles.has(file)) ? "Unselect folder" : "Select folder";
+  });
+}
+function clearBulkSelection() { bulkFiles.clear(); armed = null; syncBulkSelection(); }
+function toggleBulkFile(item, checked) {
+  if (checked) bulkFiles.add(item.file);
+  else bulkFiles.delete(item.file);
+  armed = null;
+  syncBulkSelection(); return true;
+}
+function libraryContext(item) {
+  // "S09E03 ·" alone is unidentifiable once results from several shows are
+  // mixed into one grid, and the server strips the show name out of `name`.
+  const parts = (item.folder || "").split("/").filter((part) => part && !/^season\b/i.test(part)
+    && !/^[0-9a-f]{32,40}$/i.test(part) && !["TV Shows", "Torrentio", "Movies", "Season Packs"].includes(part));
+  return parts[parts.length - 1] || "";
+}
+function libraryCard(item, withContext = false) {
   const el = document.createElement("div"); el.className = "card";
   const watched = isWatched(item);
-  el.innerHTML = `<div class="fileIcon">${item.kind === "TV" ? "📺" : "🎬"}<img class="libraryThumb" data-src="${item.thumb}" src="${item.thumb}" onload="this.style.opacity=1" onerror="retryThumb(this)" alt=""></div><span class="badge" style="left:7px;right:auto;background:var(--panel-2)" title="Add to VLC playlist">＋</span><span class="badge watchMark" style="right:7px;background:${watched ? "var(--ok)" : "var(--panel-2)"}" title="${watched ? "Mark unwatched" : "Mark watched"}">${watched ? "✓" : "○"}</span><div class="t" title="${item.file}">${item.name}</div>`;
-  el.title = `${item.group} · ${fmtSize(item.size)}\nClick to play on the TV`;
-  el.querySelector(".badge").onclick = async (e) => { e.stopPropagation(); await playerAction("add", item.file); };
-  el.querySelector(".watchMark").onclick = (e) => { e.stopPropagation(); setWatched({ type:"file", file:item.file, name:item.name }, !watched).then(loadLibrary); };
-  el.onclick = () => playLaptop({ type: "file", file: item.file, name: item.name });
+  const score = item.rating ? `<span class="score" title="IMDb rating">★ ${item.rating}</span>` : `<span class="score pending" title="IMDb rating">★ …</span>`;
+  el.innerHTML = `<div class="fileIcon">${item.kind === "TV" ? "📺" : "🎬"}<img class="libraryThumb" data-src="${item.thumb}" src="${item.thumb}" onload="this.style.opacity=1" onerror="retryThumb(this)" alt=""></div>${score}<input class="fileSelect" type="checkbox" aria-label="Select ${item.name} for bulk deletion"><span class="badge tap queueBadge" style="right:7px;bottom:34px;top:auto;background:var(--panel-2)" title="Add to VLC playlist">＋</span><span class="badge tap manageLibrary" style="right:7px;bottom:72px;top:auto;background:var(--panel-2)" title="Move or delete this file">⋯</span><span class="badge tap watchMark" style="right:7px;background:${watched ? "var(--ok)" : "var(--panel-2)"}" title="${watched ? "Mark unwatched" : "Mark watched"}">${watched ? "✓" : "○"}</span><div class="t" title="${item.file}">${cardLabel(item, withContext)}</div>`;
+  if (!item.rating && item.imdbId) lazyRating(el, item);
+  else if (!item.imdbId) lazyLibraryIdentity(el, item);
+  el.title = `${item.folder} · ${fmtSize(item.size)}\nClick to play on the TV`;
+  const select = el.querySelector(".fileSelect"); select.dataset.file = item.file; select.dataset.folder = item.folder;
+  select.checked = bulkFiles.has(item.file);
+  select.onclick = (e) => e.stopPropagation();
+  select.onchange = (e) => { if (!toggleBulkFile(item, e.currentTarget.checked)) e.currentTarget.checked = false; };
+  el.querySelector(".queueBadge").onclick = async (e) => { e.stopPropagation(); await queueItem({ type:"file", file:item.file, name:item.name }); };
+  el.querySelector(".manageLibrary").onclick = (e) => { e.stopPropagation(); selectLibraryFile(item); };
+  el.querySelector(".watchMark").onclick = async (e) => {
+    e.stopPropagation(); const next = !isWatched(item);
+    await setWatched({ type:"file", file:item.file, name:item.name }, next);
+    const mark = el.querySelector(".watchMark"); mark.textContent = next ? "✓" : "○";
+    mark.style.background = next ? "var(--ok)" : "var(--panel-2)";
+    mark.title = next ? "Mark unwatched" : "Mark watched";
+  };
+  el.onclick = () => {
+    // Once selection starts, cards behave as large touch targets.  This keeps
+    // bulk work usable on a phone without accidentally launching VLC.
+    if (bulkFiles.size) return toggleBulkFile(item, !bulkFiles.has(item.file));
+    playLaptop({ type: "file", file: item.file, name: item.name });
+  };
   return el;
 }
+let managedLibraryFile = null;
+function selectLibraryFile(item) {
+  clearArmed(); // a confirmation armed for the previous file is not this one's
+  managedLibraryFile = item;
+  $("libraryToolName").textContent = `Manage: ${item.name}`;
+  $("libraryMoveTo").value = "";
+  $("libraryMoveTo").placeholder = `Move into Media/${item.folder || "…"}`;
+  $("libraryTools").classList.add("open");
+  $("libraryTools").scrollIntoView({ behavior:"smooth", block:"nearest" });
+}
+async function libraryFileAction(action) {
+  if (!managedLibraryFile) return;
+  const destination = $("libraryMoveTo").value.trim();
+  if (action === "move" && !destination) return toast("Choose a folder inside Media first");
+  try {
+    const response = await fetch("/api/library-file", { method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ action, file:managedLibraryFile.file, destination }) });
+    const result = await response.json(); if (!response.ok || !result.ok) throw new Error(result.error || "library action failed");
+    const pruned = result.pruned?.length ? ` · removed ${result.pruned.length} empty folder${result.pruned.length === 1 ? "" : "s"}` : "";
+    toast(action === "move" ? "File moved" : `File deleted${pruned}`);
+    managedLibraryFile = null; $("libraryTools").classList.remove("open"); await loadLibrary();
+  } catch (e) { toast(`Couldn't ${action} file: ${e.message}`); }
+}
+$("libraryMove").onclick = () => libraryFileAction("move");
+function syncLibraryDelete() { $("libraryDelete").textContent = armed && managedLibraryFile && armed === `library:${managedLibraryFile.file}` ? "Delete?" : "🗑 Delete"; }
+$("libraryDelete").onclick = () => {
+  if (!managedLibraryFile) return;
+  armOrRun(`library:${managedLibraryFile.file}`, () => libraryFileAction("delete"), syncLibraryDelete);
+};
+$("libraryToolsClose").onclick = () => { managedLibraryFile = null; $("libraryTools").classList.remove("open"); };
+$("bulkClear").onclick = clearBulkSelection;
+$("bulkDelete").onclick = () => {
+  if (!bulkFiles.size) return;
+  armOrRun(bulkArmKey(), async () => {
+    const files = [...bulkFiles];
+    try {
+      const response = await fetch("/api/library-files", { method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ action:"delete-many", files }) });
+      const result = await response.json(); if (!response.ok || !result.ok) throw new Error(result.error || "bulk deletion failed");
+      const pruned = result.pruned?.length ? ` · removed ${result.pruned.length} empty folder${result.pruned.length === 1 ? "" : "s"}` : "";
+      toast(`Deleted ${result.deleted} file${result.deleted === 1 ? "" : "s"}${pruned}`);
+      clearBulkSelection(); await loadLibrary();
+    } catch (e) { toast(`Couldn't delete selected files: ${e.message}`); syncBulkSelection(); }
+  }, syncBulkSelection);
+};
 function isWatched(item) { const e = watchList.find((x) => x.type === "file" && x.file === item.file); return !!(e?.watched || (e?.duration && e.position >= e.duration * .95)); }
 async function setWatched(info, watched = true) {
   await fetch("/api/watch-mark", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...info, watched }) });
   await refreshWatch(); toast(watched ? "Marked watched" : "Marked unwatched");
+  await refreshDownloadedShelf();
 }
-async function loadLibrary() {
+let viewEpoch = 0;
+let viewAbort = null;
+function beginView() {
+  viewAbort?.abort();
+  viewAbort = new AbortController();
+  const epoch = ++viewEpoch;
+  return { epoch, signal: viewAbort.signal, current: () => epoch === viewEpoch };
+}
+async function loadLibrary({ query } = {}) {
+  const view = beginView();
+  clearBulkSelection();
   remember({ mode: "library", search: "" });
-  $("search").value = ""; $("rows").innerHTML = '<div class="spin">Scanning your media library…</div>';
+  setMobileNav("library");
+  $("libraryTools").classList.remove("open");
+  $("search").value = "";
+  // Opening Library *at* something (the ☰ on a downloaded season) is a filter,
+  // not a new mode: keep the search box and the rendered rows in agreement.
+  if (query != null) { libraryView.query = query; $("librarySearch").value = query; }
+  $("rows").innerHTML = '<div class="spin">Scanning your media library…</div>';
   $("discoverBtn").classList.remove("active"); $("libraryBtn").classList.add("active");
   try {
-    const items = await (await fetch("/api/library")).json(); await refreshWatch();
-    $("rows").innerHTML = "";
-    for (const [section, set] of [["Ready to watch", items.filter((x) => !isWatched(x))], ["Watched", items.filter(isWatched)]]) {
-      if (!set.length) continue;
-      $("rows").appendChild(renderRow(section, section === "Ready to watch" ? "your downloaded media" : "marked watched", []));
-      const groups = new Map();
-      for (const item of set) { const key = `${item.kind} · ${item.group}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(item); }
-      for (const [group, files] of groups) $("rows").appendChild(renderRow(group, `${files.length} file${files.length === 1 ? "" : "s"}`, files.map(libraryCard)));
-    }
-    if (!items.length) $("rows").innerHTML = '<div class="spin">No video files found in ~/Media.</div>';
-  } catch (e) { $("rows").innerHTML = `<div class="spin">Library unavailable: ${e.message}</div>`; }
+    const items = await (await fetch("/api/library", { signal:view.signal })).json(); await refreshWatch(view.signal);
+    if (!view.current()) return;
+    libraryItems = items;
+    $("libraryBar").hidden = !items.length;
+    document.body.classList.add("libraryMode");
+    renderLibraryRows();
+  } catch (e) { if (view.current() && e.name !== "AbortError") $("rows").innerHTML = `<div class="spin">Library unavailable: ${e.message}</div>`; }
 }
 
+const libraryView = { query: "", kind: "all", sort: "folder" };
+function libraryMatches(item) {
+  if (libraryView.kind === "movies" && item.kind === "TV") return false;
+  if (libraryView.kind === "tv" && item.kind !== "TV") return false;
+  if (libraryView.kind === "unwatched" && isWatched(item)) return false;
+  if (libraryView.kind === "watched" && !isWatched(item)) return false;
+  // Every word has to appear somewhere in the path or title, so "morty s09"
+  // and "s09 morty" both work without needing to remember the file name.
+  const hay = `${item.file} ${item.name} ${item.group || ""}`.toLowerCase();
+  return libraryView.query.toLowerCase().split(/\s+/).filter(Boolean).every((term) => hay.includes(term));
+}
+function renderLibraryRows() {
+  const items = libraryItems.filter(libraryMatches);
+  $("libraryCount").textContent = libraryItems.length
+    ? `${items.length} of ${libraryItems.length} file${libraryItems.length === 1 ? "" : "s"}`
+    : "";
+  $("rows").innerHTML = "";
+  if (!libraryItems.length) return void ($("rows").innerHTML = '<div class="spin">No video files found in ~/Media.</div>');
+  if (!items.length) return void ($("rows").innerHTML = '<div class="spin">Nothing in your library matches that. Clear the search or pick “All”.</div>');
+  const searching = !!libraryView.query.trim() || libraryView.sort !== "folder" || libraryView.kind !== "all";
+  if (searching) {
+    // A filtered library is one answer to one question: show it as a single
+    // grid in the chosen order rather than scattering matches across folder
+    // shelves the user then has to scan.
+    const sorted = [...items].sort({
+      recent: (a, b) => b.updated - a.updated,
+      name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric:true, sensitivity:"base" }),
+      size: (a, b) => b.size - a.size,
+      rating: (a, b) => (b.rating || 0) - (a.rating || 0),
+      folder: (a, b) => a.file.localeCompare(b.file, undefined, { numeric:true, sensitivity:"base" }),
+    }[libraryView.sort]);
+    const label = { all:"Matches", movies:"Movies", tv:"TV", unwatched:"Unwatched", watched:"Watched" }[libraryView.kind];
+    const order = { folder:"folder order", recent:"newest first", name:"A–Z", size:"largest first", rating:"best rated" }[libraryView.sort];
+    $("rows").appendChild(renderRow(libraryView.query.trim() ? `“${libraryView.query.trim()}”` : label,
+      `${sorted.length} file${sorted.length === 1 ? "" : "s"} · ${order}`, sorted.map((item) => libraryCard(item, true)), sorted, true));
+    return;
+  }
+  renderLibraryFolders(items);
+}
+function renderLibraryFolders(items) {
+  {
+    // Keep raw folder collections intact. A watched checkbox on one lesson
+    // must not pull that single file out of "03. Proof" and make the course
+    // tree look random. Recognised movies/series still get the useful
+    // Ready-to-watch / Watched split.
+    const rawFiles = items.filter((x) => !["movie", "series"].includes(x.type));
+    const managedMedia = items.filter((x) => ["movie", "series"].includes(x.type));
+    for (const [section, set] of [
+      ["Library folders", rawFiles],
+      ["Ready to watch", managedMedia.filter((x) => !isWatched(x))],
+      ["Watched", managedMedia.filter(isWatched)],
+    ]) {
+      if (!set.length) continue;
+      const subtitle = section === "Library folders" ? "ordered like ~/Media" : section === "Ready to watch" ? "your downloaded media" : "marked watched";
+      $("rows").appendChild(renderRow(section, subtitle, []));
+      const groups = new Map();
+      // Keep the Library faithful to the filesystem: each physical folder is
+      // a row, in the natural path order returned by the backend. This makes a
+      // course's "02. Awareness" material appear together before "03. Proof".
+      for (const item of set) {
+        const key = item.folder;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
+      }
+      for (const [folder, files] of groups) {
+        const label = folder.split("/").join(" / ");
+        $("rows").appendChild(renderRow(label, `${files.length} file${files.length === 1 ? "" : "s"}`, files.map(libraryCard), files));
+      }
+    }
+  }
+}
+let librarySearchDebounce;
+$("librarySearch").oninput = (e) => {
+  libraryView.query = e.target.value;
+  clearTimeout(librarySearchDebounce);
+  librarySearchDebounce = setTimeout(renderLibraryRows, 160);
+};
+$("librarySort").onchange = (e) => { libraryView.sort = e.target.value; renderLibraryRows(); };
+for (const chip of document.querySelectorAll(".libChips .chip")) chip.onclick = () => {
+  libraryView.kind = chip.dataset.kind;
+  document.querySelectorAll(".libChips .chip").forEach((c) => c.classList.toggle("active", c === chip));
+  renderLibraryRows();
+};
+
 async function loadHome() {
+  const view = beginView();
   remember({ mode: "discover" });
+  setMobileNav("browse");
+  $("libraryTools").classList.remove("open");
+  $("libraryBar").hidden = true; document.body.classList.remove("libraryMode");
   $("rows").innerHTML = '<div class="spin">Loading catalogs…</div>';
   $("rows").innerHTML = "";
   // Render personal state before any remote addon request.  This makes Continue
   // Watching immediate even when an addon is slow or temporarily unavailable.
-  await refreshWatch();
-  const cont = watchList.filter(unfinished);
-  if (cont.length) $("rows").appendChild(renderRow("Continue Watching", "pick up where you left off", cont.map(watchCard)));
-  if (watchList.length) $("rows").appendChild(renderRow("History", "everything you've watched, most recent first", watchList.map(watchCard)));
-  const rows = await fetch("/api/rows").then((r) => r.json());
-  // Load catalog shelves concurrently; one sick addon must not hold the rest hostage.
-  const shelves = await Promise.all(rows.map(async (r) => ({ r, metas: await fetch(`/api/catalog?addon=${encodeURIComponent(r.addonBase)}&type=${r.type}&id=${r.id}`).then((x) => x.json()).catch(() => []) })));
-  for (const { r, metas } of shelves) {
-    if (Array.isArray(metas) && metas.length)
-      $("rows").appendChild(renderRow(`${r.name} — ${r.type === "movie" ? "Movies" : "Series"}`, r.addonName, metas.map(card)));
+  await refreshWatch(view.signal);
+  if (!view.current()) return;
+  await loadDownloaded(view.signal);
+  if (!view.current()) return;
+  const shelf = downloadedShelf(); if (shelf) $("rows").appendChild(shelf);
+  // Progress is recorded per episode, but a show belongs on this rail once.
+  // Prefer an unfinished episode when one exists, otherwise retain the newest
+  // entry for the series. This keeps an active episode visible even if a newer
+  // episode was later marked watched.
+  const seriesEntry = new Map();
+  for (const entry of watchList) {
+    if (entry.type !== "series") continue;
+    const previous = seriesEntry.get(entry.imdbId);
+    if (!previous || (!unfinished(previous) && unfinished(entry))) seriesEntry.set(entry.imdbId, entry);
   }
+  const compactHistory = watchList.filter((entry) => entry.type !== "series" || seriesEntry.get(entry.imdbId) === entry);
+  const continueWatching = compactHistory.filter(unfinished);
+  const history = compactHistory.filter((entry) => !unfinished(entry));
+  const viewing = [...continueWatching, ...history];
+  if (viewing.length) $("rows").appendChild(renderRow("Watching history", continueWatching.length ? "resume items first" : "most recent first", viewing.map(watchCard)));
+  const renderShelves = (shelves) => {
+    $("homeShelves")?.remove();
+    const host = document.createElement("div"); host.id = "homeShelves";
+    for (const { r, metas } of shelves) if (Array.isArray(metas) && metas.length)
+      host.appendChild(renderRow(`${r.name} — ${r.type === "movie" ? "Movies" : "Series"}`, r.addonName, metas.map(card)));
+    $("rows").appendChild(host);
+  };
+  const cached = cachedData("home");
+  if (cached?.shelves?.length) renderShelves(cached.shelves);
+  else { const loading = document.createElement("div"); loading.id = "homeShelves"; loading.className = "spin"; loading.textContent = "Loading catalogs…"; $("rows").appendChild(loading); }
+  try {
+    const rows = await fetch("/api/rows", { signal:view.signal }).then((r) => r.json());
+    // Load catalog shelves concurrently; one sick addon must not hold the rest hostage.
+    const shelves = await Promise.all(rows.map(async (r) => ({ r, metas: await fetch(`/api/catalog?addon=${encodeURIComponent(r.addonBase)}&type=${r.type}&id=${r.id}`, { signal:view.signal }).then((x) => x.json()).catch(() => []) })));
+    if (!view.current()) return;
+    saveCachedData("home", { shelves }); renderShelves(shelves);
+  } catch { if (view.current() && !cached?.shelves?.length) $("homeShelves").textContent = "Catalogs are temporarily unavailable."; }
 }
 
-async function refreshWatch() {
-  try { watchList = await (await fetch("/api/watch")).json(); } catch { watchList = []; }
+async function refreshWatch(signal) {
+  try { watchList = await (await fetch("/api/watch", signal ? { signal } : undefined)).json(); } catch (e) { if (e.name !== "AbortError") watchList = []; }
 }
 
 async function doSearch(q) {
   remember({ mode: "discover", search: q });
+  setMobileNav("browse");
+  $("libraryBar").hidden = true; document.body.classList.remove("libraryMode");
   if (!q) return loadHome();
-  $("rows").innerHTML = '<div class="spin">Searching…</div>';
-  const [movies, series] = await Promise.all(
-    ["movie", "series"].map((t) =>
-      fetch(`/api/catalog?addon=${encodeURIComponent(CINE)}&type=${t}&id=top&search=${encodeURIComponent(q)}`).then((r) => r.json())));
-  $("rows").innerHTML = "";
-  if (movies.length) $("rows").appendChild(renderRow("Movies", `results for “${q}”`, movies.map(card)));
-  if (series.length) $("rows").appendChild(renderRow("Series", `results for “${q}”`, series.map(card)));
-  if (!movies.length && !series.length) $("rows").innerHTML = '<div class="spin">Nothing found.</div>';
+  const view = beginView();
+  const key = `search:${q.toLowerCase()}`;
+  const renderResults = (movies, series) => {
+    $("rows").innerHTML = "";
+    if (movies.length) $("rows").appendChild(renderRow("Movies", `results for “${q}”`, movies.map(card)));
+    if (series.length) $("rows").appendChild(renderRow("Series", `results for “${q}”`, series.map(card)));
+    if (!movies.length && !series.length) $("rows").innerHTML = '<div class="spin">Nothing found.</div>';
+  };
+  const cached = cachedData(key);
+  if (cached) renderResults(cached.movies || [], cached.series || []);
+  else $("rows").innerHTML = '<div class="spin">Searching…</div>';
+  try {
+    const [movies, series] = await Promise.all(
+      ["movie", "series"].map((t) =>
+        fetch(`/api/catalog?addon=${encodeURIComponent(CINE)}&type=${t}&id=top&search=${encodeURIComponent(q)}`, { signal:view.signal }).then((r) => r.json())));
+    if (!view.current()) return;
+    saveCachedData(key, { movies, series }); renderResults(movies, series);
+  } catch { if (view.current() && !cached) $("rows").innerHTML = '<div class="spin">Search is temporarily unavailable.</div>'; }
 }
 
 // ---------- detail modal ----------
 async function openModal(m, fromHistory = false) {
   current = m; epState = {};
+  clearArmed(); // never carry a pending "sure?" onto a different title
+  // Do not leave the previous title's source panel/mode visible while this
+  // detail page loads. This is especially important after viewing a season.
+  sourceContext = null;
+  $("sources").classList.remove("open");
   const stored = uiStore.getState().detail;
   curSeason = stored?.imdbId === m.imdbId ? uiStore.getState().season : null;
   remember({ detail: { imdbId:m.imdbId, type:m.type, name:m.name, poster:m.poster, year:m.year, rating:m.rating, description:m.description, genres:m.genres }, sources:null });
@@ -387,12 +1150,17 @@ async function openModal(m, fromHistory = false) {
     .filter(Boolean).join("  ·  ");
   $("mDesc").textContent = m.description || "";
   $("modal").classList.add("open");
+  document.body.classList.add("detail-open");
+  // A routed title always starts at its own top, where the explicit Browse
+  // control lives; it must not inherit the scroll position of a shelf.
+  requestAnimationFrame(() => window.scrollTo({ top:0, behavior:"instant" }));
   if (m.type === "series") {
     $("movieActions").style.display = "none";
-    $("seasons").innerHTML = ""; $("episodes").innerHTML = '<div class="spin">Loading episodes…</div>';
+    $("seasons").innerHTML = ""; $("seasonActions").innerHTML = ""; $("episodes").innerHTML = '<div class="spin">Loading episodes…</div>';
     const [meta] = await Promise.all([
       fetch(`/api/meta?addon=${encodeURIComponent(CINE)}&type=series&id=${m.imdbId}`).then((r) => r.json()),
       refreshEpState(),
+      refreshWatch(),
     ]);
     if (current !== m) return;
     current.videos = meta.videos || [];
@@ -401,7 +1169,7 @@ async function openModal(m, fromHistory = false) {
     clearInterval(epPoll);
     epPoll = setInterval(async () => { await refreshEpState(); renderEpisodes(); }, 6000);
   } else {
-    $("seasons").innerHTML = ""; $("episodes").innerHTML = "";
+    $("seasons").innerHTML = ""; $("seasonActions").innerHTML = ""; $("episodes").innerHTML = "";
     $("movieActions").style.display = "flex";
     syncMovieBtns();
     // A poster click means “I want to watch this”, not “show me another
@@ -412,8 +1180,15 @@ async function openModal(m, fromHistory = false) {
 
 function closeModal(fromHistory = false) {
   if (!fromHistory && history.state?.tvDetail) return history.back();
-  $("modal").classList.remove("open"); clearInterval(epPoll); current = null; remember({ detail:null, season:null, sources:null });
+  // A detail opened from a shared/refreshed URL has no in-app history entry
+  // to pop. Clear that route explicitly so Browse does not reopen it on the
+  // next refresh.
+  if (!fromHistory && /^#(?:movie|series)\/tt\d+$/.test(location.hash))
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  $("modal").classList.remove("open"); clearInterval(epPoll); current = null; clearArmed(); remember({ detail:null, season:null, sources:null });
+  document.body.classList.remove("detail-open");
   $("sources").classList.remove("open");
+  requestAnimationFrame(() => window.scrollTo({ top:uiStore.getState().scroll[uiStore.getState().mode] || 0, behavior:"instant" }));
 }
 
 async function refreshEpState() {
@@ -439,23 +1214,62 @@ function renderSeasons() {
     b.onclick = () => { curSeason = s; remember({ season:s }); renderSeasons(); };
     $("seasons").appendChild(b);
   }
+  const actions = $("seasonActions"); actions.innerHTML = "";
+  if (curSeason > 0) {
+    const pack = document.createElement("button"); pack.className = "btn small seasonPack";
+    pack.textContent = `↓ Download Season ${curSeason}`;
+    pack.title = "Find complete-season torrents; these download all episodes together";
+    pack.onclick = () => openSources(curSeason, null, "season");
+    actions.appendChild(pack);
+    const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "All episodes together · choose by quality, size and seeds"; actions.appendChild(hint);
+  }
   renderEpisodes();
 }
-
 function epButton(v) {
   const s = epState[`${v.season}x${v.episode}`];
+  const resume = current && watchList.find((entry) => entry.type === "series" && entry.imdbId === current.imdbId
+    && +entry.season === +v.season && +entry.episode === +v.episode && unfinished(entry));
   const aired = !v.released || v.released <= new Date().toISOString().slice(0, 10);
   if (s?.status === "library")
-    return `<button class="btn play small" title="Play on TV" onclick="playEpisode(${v.season},${v.episode})">▶ TV</button>
-      <button class="btn small" style="background:${armed === `file:${v.season}x${v.episode}` ? "#e05b5b" : "#3a3f52"}"
+    return `<button class="btn play small" title="${resume ? `Resume on TV from ${fmtT(resume.position)}` : "Play on TV"}" onclick="playEpisode(${v.season},${v.episode})">${resume ? `▶ Resume ${fmtT(resume.position)}` : "▶ TV"}</button>
+      <button class="btn small" title="Add this episode to the current VLC playlist" onclick="queueEpisode(${v.season},${v.episode})">＋ Queue</button>
+      <button class="btn small" style="background:${armed === `file:${current.imdbId}:${v.season}x${v.episode}` ? "#e05b5b" : "#3a3f52"}"
         title="Delete the file to free space"
-        onclick="deleteFile(${v.season},${v.episode})">${armed === `file:${v.season}x${v.episode}` ? "sure?" : "🗑"}</button>`;
+        onclick="deleteFile(${v.season},${v.episode})">${armed === `file:${current.imdbId}:${v.season}x${v.episode}` ? "sure?" : "🗑"}</button>`;
   if (s?.status === "downloading")
-    return `<button class="btn small" disabled>↓ ${s.progress != null ? pct(s.progress) : "…"}</button>
-      <button class="btn play small" title="Play on TV while downloading (sequential — ${s.progress != null ? pct(s.progress) : "the start"} is ready)"
-        onclick="playEpisode(${v.season},${v.episode})">▶ TV</button>`;
+    return `<span class="epDownload" title="Total downloaded and gap-free data available from the start"><span>↓ ${s.progress != null ? pct(s.progress) : "…"}</span><small>${pct(s.buffered || 0)} continuous</small></span>
+      ${s.playable ? `<button class="btn play small" title="Play on TV — the first ${pct(s.buffered || 0)} is continuously downloaded"
+        onclick="playEpisode(${v.season},${v.episode})">▶ TV</button>` : `<button class="btn small" disabled title="Waiting for the first 5% to download without gaps">Buffering ${pct(s.buffered || 0)}</button>`}`;
   if (!aired) return `<button class="btn small" disabled>${v.released}</button>`;
-  return `<span style="color:var(--accent);font-size:13px;white-space:nowrap">Sources ›</span>`;
+  return `<button class="btn small" title="Find a torrent for this episode only" onclick="openSources(${v.season},${v.episode},'episode')">Episode sources</button>`;
+}
+
+async function queueEpisode(season, episode) {
+  await queueItem({ type:"series", imdbId:current.imdbId, season, episode,
+    name:`${current.name} · S${season}E${episode}`, seriesName:current.name, poster:current.poster });
+}
+async function queueItem(info) {
+  try {
+    const r = await fetch("/api/queue", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(info) });
+    const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || "VLC is not ready");
+    toast("Added to VLC queue"); pollPlayer();
+  } catch (e) { toast(`Can't add to queue: ${e.message}`); }
+}
+
+function episodeIsWatched(v) {
+  const entry = watchList.find((x) => x.type === "series" && x.imdbId === current?.imdbId && +x.season === +v.season && +x.episode === +v.episode);
+  return !!(entry?.watched || (entry?.duration && entry.position >= entry.duration * .95));
+}
+function episodeWatchButton(v) {
+  const watched = episodeIsWatched(v);
+  return `<button class="btn small" style="background:${watched ? "var(--ok)" : "#3a3f52"}" title="${watched ? "Mark unwatched" : "Mark watched"}" onclick="markEpisodeWatched(${v.season},${v.episode})">${watched ? "✓" : "○"}</button>`;
+}
+async function markEpisodeWatched(season, episode) {
+  const video = current?.videos?.find((v) => +v.season === +season && +v.episode === +episode);
+  if (!video) return;
+  const watched = !episodeIsWatched(video);
+  await setWatched({ type:"series", imdbId:current.imdbId, season, episode, name:`${current.name} · S${season}E${episode}`, seriesName:current.name, poster:current.poster }, watched);
+  renderEpisodes(); // update only this list; preserve the detail page and scroll position.
 }
 
 function renderEpisodes() {
@@ -471,7 +1285,7 @@ function renderEpisodes() {
     row.className = "ep";
     row.innerHTML = `<div class="num">E${v.episode}</div>
       <div class="info"><div class="en">${name}</div><div class="ed">${released}</div></div>
-      ${epButton({ ...v, released })}`;
+      ${epButton({ ...v, released })}${episodeWatchButton(v)}`;
     // For episodes not yet present locally, the whole row is the source
     // chooser. Existing action buttons retain their precise play/delete jobs.
     if (!st || !["library", "downloading"].includes(st.status)) {
@@ -485,7 +1299,10 @@ function renderEpisodes() {
 // two-step confirm, then delete the media file (frees disk; title stays re-downloadable)
 function deleteFile(season, episode) {
   const isMovie = current.type === "movie";
-  const key = isMovie ? "file:movie" : `file:${season}x${episode}`;
+  // Scope the confirmation to this exact title: "file:movie" or a bare S/E
+  // number matched the *next* title you opened, so an armed delete could carry
+  // over and destroy the wrong file.
+  const key = isMovie ? `file:${current.imdbId}` : `file:${current.imdbId}:${season}x${episode}`;
   armOrRun(key, () => {
     const body = isMovie
       ? { type: "movie", imdbId: current.imdbId }
@@ -494,7 +1311,8 @@ function deleteFile(season, episode) {
       body: JSON.stringify(body) })
       .then((r) => r.json())
       .then(async (r) => {
-        toast(r.ok ? "File deleted — space freed" : `Failed: ${r.error}`);
+        const pruned = r.pruned?.length ? ` · removed ${r.pruned.length} empty folder${r.pruned.length === 1 ? "" : "s"}` : "";
+        toast(r.ok ? `File deleted — space freed${pruned}` : `Failed: ${r.error}`);
         await refreshEpState(); renderEpisodes(); pollState(); pollSpace();
       });
   }, isMovie ? syncMovieBtns : renderEpisodes);
@@ -509,19 +1327,36 @@ async function pollSpace() {
 
 function playEpisode(season, episode) {
   const info = { type: "series", imdbId: current.imdbId, season, episode,
-                 name: `${current.name} · S${season}E${episode}`, poster: current.poster };
+                 name: `${current.name} · S${season}E${episode}`, seriesName: current.name, poster: current.poster };
   playLaptop(info);
 }
 
 const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 // Default playback: on the LAPTOP (HDMI → TV), resumed. Browser stream is the fallback.
-async function playLaptop(info) {
+async function playLaptop(info, { takeOver = false } = {}) {
+  // Starting a new title replaces whatever is on the TV.  When something is
+  // actually playing, make that a deliberate second tap rather than a stray
+  // one — the same arm/confirm pattern the destructive actions use.
+  const key = `play:${info.file || info.imdbId}:${info.season ?? ""}:${info.episode ?? ""}`;
+  // On a freshly loaded page the first poll may not have answered yet; ask the
+  // player directly rather than taking over a TV because we simply did not
+  // know anything was on it.
+  if (!takeOver && !desktopPlayer) {
+    try { desktopPlayer = await (await fetch("/api/player")).json(); } catch {}
+  }
+  if (!takeOver && desktopPlayer?.playing && !desktopPlayer.paused && armed !== key) {
+    armed = key;
+    toast(`${prettyTitle(desktopPlayer.item?.name) || "Something"} is playing — tap again to switch the TV`);
+    setTimeout(() => { if (armed === key) armed = null; }, 3500);
+    return;
+  }
+  armed = null;
   try {
     const r = await (await fetch("/api/play", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(info),
     })).json();
     if (!r.ok) throw new Error(r.error);
-    toast(`▶ Playing on the laptop (${r.player})${r.start ? " from " + fmtT(r.start) : ""}`);
+    toast(`▶ Playing on the laptop (${r.player})${r.queued ? ` · ${r.queued} more queued` : ""}`);
   } catch (e) {
     toast(`TV player unavailable: ${e.message}`);
   }
@@ -542,7 +1377,7 @@ function syncMovieBtns() {
   const playMovie = () => s?.torrentHash ? playDownload(s.torrentHash, current.name) : playLaptop(mInfo());
   if (s?.status === "library") {
     btn("▶ Play on TV", "play", playMovie);
-    const armedM = armed === "file:movie";
+    const armedM = armed === `file:${current.imdbId}`;
     const del = document.createElement("button");
     del.className = "btn"; del.textContent = armedM ? "sure?" : "🗑 Delete file";
     del.style.background = armedM ? "#e05b5b" : "#3a3f52";
@@ -556,15 +1391,35 @@ function syncMovieBtns() {
 }
 
 // ---------- source picker ----------
-async function openSources(season, episode) {
+async function openSources(season, episode, scope = "episode") {
   const item = current, isMovie = item.type === "movie";
-  $("srcTitle").textContent = `Sources — ${item.name}${isMovie ? "" : ` S${season}E${episode}`}`;
-  $("srcList").innerHTML = '<div class="spin">Loading Torrentio sources…</div>';
+  // Movies have no season or episode. Normalise a stale restored scope before
+  // it reaches the labels or the season-pack branch.
+  if (isMovie) { season = undefined; episode = undefined; scope = "movie"; }
+  const request = ++sourceRequest;
+  sourceContext = { season, episode, scope, request };
+  $("sourceBack").textContent = isMovie ? "← Back to details" : "← Back to episodes";
+  const seasonPack = !isMovie && scope === "season";
+  $("srcTitle").textContent = seasonPack ? `Season ${season} packs — ${item.name}` : `Sources — ${item.name}${isMovie ? "" : ` S${season}E${episode}`}`;
+  $("sourceIntent").innerHTML = seasonPack
+    ? `<strong>Download the whole season</strong><span>Each choice contains multiple episodes. Compare quality, total size, and seeders before adding one.</span>`
+    : isMovie
+      ? `<strong>Download this movie</strong><span>Compare quality, total size, and seeders, then choose one source.</span>`
+      : `<strong>Download only S${season}E${episode}</strong><span>Use this when you only want this episode. Season packs are listed separately and never mixed in here.</span>${season > 0 ? '<button class="btn" id="switchToSeason">↓ Show season packs instead</button>' : ""}`;
+  $("switchToSeason")?.addEventListener("click", () => openSources(season, null, "season"));
+  $("srcStatus").textContent = ""; $("srcStatus").className = "";
+  $("srcList").innerHTML = `<div class="spin">${seasonPack ? "Finding complete season packs…" : "Loading Torrentio sources…"}</div>`;
   $("sources").classList.add("open");
-  remember({ sources: { season, episode } });
+  $("sources").scrollIntoView({ behavior:"smooth", block:"start" });
+  remember({ sources: { season, episode, scope } });
   const qs = isMovie
     ? `type=movie&imdbId=${item.imdbId}`
-    : `type=series&imdbId=${item.imdbId}&season=${season}&episode=${episode}`;
+    : `type=series&imdbId=${item.imdbId}&season=${season}${seasonPack ? "&scope=season" : `&episode=${episode}`}`;
+  if (seasonPack) {
+    try { const d = await (await fetch(`/api/sources?${qs}`)).json(); if (sourceContext?.request === request) renderSources(d, { scope, request }); }
+    catch (e) { $("srcList").innerHTML = `<div class="spin">Failed: ${e.message}</div>`; }
+    return;
+  }
   // Start the slower Arr/Prowlarr search immediately. Previously it started
   // only after Torrentio returned, and then its better-ranked results were
   // appended below the initial list instead of becoming the actual ranking.
@@ -574,22 +1429,30 @@ async function openSources(season, episode) {
   let torrentio = { releases: [] };
   try { torrentio = await (await fetch(`/api/sources?${qs}&provider=torrentio`)).json(); }
   catch (e) { torrentio = { error: e.message, releases: [] }; }
-  if (!$("sources").classList.contains("open")) return;
-  renderSources(torrentio, { loadingArr: true });
+  if (!$("sources").classList.contains("open") || sourceContext?.request !== request) return;
+  renderSources(torrentio, { loadingArr: true, scope, request });
   try {
     const arr = await allSources;
-    if (!$("sources").classList.contains("open")) return;
+    if (!$("sources").classList.contains("open") || sourceContext?.request !== request) return;
     // The full endpoint already contains Torrentio and is sorted server-side
     // by the freshest, highest seed count. Replace rather than append so the
     // best available source is genuinely first.
-    renderSources(arr);
+    renderSources(arr, { scope, request });
   } catch (e) {
     if (!torrentio.releases?.length) $("srcList").innerHTML = `<div class="spin">Failed: ${e.message}</div>`;
   }
 }
 
-function renderSources(d, { loadingArr = false } = {}) {
-  if (d.error && !d.releases?.length) return void ($("srcList").innerHTML = `<div class="spin">Failed: ${d.error}</div>`);
+function renderSources(d, { loadingArr = false, scope = "episode", request } = {}) {
+  if (request != null && sourceContext?.request !== request) return;
+  const { season, episode } = sourceContext || {};
+  if (!current || !sourceContext) return;
+  const item = current;
+  if (d.error && !d.releases?.length) return void ($("srcList").innerHTML = loadingArr
+    // A raw JSON parser error is meaningless here; what matters is that the
+    // other source is still being searched.
+    ? '<div class="spin">Torrentio is unavailable right now. Searching your indexers…</div>'
+    : `<div class="spin">No sources could be loaded. ${d.error}</div>`);
   if (!d.releases?.length) return void ($("srcList").innerHTML = loadingArr
     ? '<div class="spin">Torrentio had no matches. Searching your indexers…</div>' : '<div class="spin">No sources found.</div>');
   $("srcList").innerHTML = "";
@@ -612,114 +1475,153 @@ function renderSources(d, { loadingArr = false } = {}) {
     $("srcList").appendChild(note);
   }
   for (const r of visible) {
+    const quality = sourceQuality(r, scope);
     const row = document.createElement("div");
     row.className = "src" + (r.rejected ? " rej" : "");
     if (r.rejected) row.title = (r.rejections || []).join("; ");
-    row.innerHTML = `<div class="q">${r.quality || "?"}</div><div class="rt">${r.title}</div>
-      <div class="sz">${r.sizeText || fmtSize(r.size)}</div>
-      <div class="se">${r.seeders != null ? "▲ " + r.seeders : "—"}</div>
+    row.innerHTML = `<div class="q">${quality}</div><div class="rt" title="${r.title}">${r.title}</div>
+      <div class="sz" title="Total download size">${r.sizeText || fmtSize(r.size)} <small>size</small></div>
+      <div class="se" title="Current seeders">${r.seeders != null ? r.seeders + " seeds" : "seeds —"}</div>
       <div class="ix" title="${(r.indexers || []).join(", ")}">${
-        r.indexers?.length > 1 ? `${r.indexer} +${r.indexers.length - 1}` : (r.indexer || "")}</div>`;
-    if (r.rejected) { row.onclick = () => toast(`Unavailable: ${(r.rejections || ["not accepted by your quality/profile rules"]).join("; ")}`); $("srcList").appendChild(row); continue; }
-    row.onclick = async () => {
-      row.style.pointerEvents = "none"; row.querySelector(".q").textContent = "…";
-      const g = await (await fetch("/api/grab", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(r.torrentio
-          ? { torrentioHash: r.infoHash, torrentioFileIdx: r.fileIdx, type:item.type, imdbId:item.imdbId, season, episode, name:item.name, poster:item.poster }
-          : { type: item.type, guid: r.guid, indexerId: r.indexerId }),
-      })).json();
-      if (g.ok) {
-        toast(r.torrentio ? "Torrentio source added — the requested episode file is prioritized" : "Grabbed — downloading sequentially; ▶ lets you watch while it downloads");
+        r.indexers?.length > 1 ? `${r.indexer} +${r.indexers.length - 1}` : (r.indexer || "")}</div><button class="srcAdd" title="Add this release to qBittorrent">↓ Add</button>`;
+    if (r.rejected) { row.querySelector(".srcAdd").remove(); row.onclick = () => toast(`Unavailable: ${(r.rejections || ["not accepted by your quality/profile rules"]).join("; ")}`); $("srcList").appendChild(row); continue; }
+    const addRelease = async () => {
+      if (row.dataset.adding === "true") return;
+      row.dataset.adding = "true"; row.classList.add("adding"); row.style.pointerEvents = "none";
+      row.querySelector(".q").textContent = "Adding…";
+      $("srcStatus").className = "adding";
+      $("srcStatus").textContent = "Adding this release to qBittorrent…";
+      try {
+        const response = await fetch("/api/grab", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(r.torrentio
+            ? { torrentioHash: r.infoHash, torrentioFileIdx: r.fileIdx, type:item.type, imdbId:item.imdbId, season, episode, name:item.name, poster:item.poster }
+            : { type: item.type, guid: r.guid, indexerId: r.indexerId, seasonPack:scope === "season", imdbId:item.imdbId, season, name:item.name, poster:item.poster }),
+        });
+        const raw = await response.text();
+        let g; try { g = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`server returned ${response.status}`); }
+        if (!response.ok || !g.ok) throw new Error(g.error || `server returned ${response.status}`);
+        $("srcStatus").className = "";
+        const adopted = g.download?.adopted;
+        $("srcStatus").textContent = adopted
+          ? "You already have this torrent — pick the episodes you want from it below."
+          : scope === "season" ? "Season pack added. Downloading sequentially…" : "Download added. Preparing the first playable pieces…";
+        toast(adopted ? "Already in qBittorrent — choose which episodes to pull"
+          : scope === "season" ? `Season ${season} pack added — downloading sequentially`
+          : (r.torrentio ? `Download added — S${season}E${episode} is now downloading` : "Grabbed — downloading sequentially"));
+        // A pack (or a torrent we just adopted) is exactly the case where the
+        // next question is "which episodes?", so answer it immediately.
+        if (g.download?.hash && (adopted || scope === "season")) revealTorrentFiles(g.download.hash);
+        await Promise.all([refreshEpState(), pollDownloads(), pollState()]);
+        renderEpisodes();
+        // Return to the episode page only after its state has been refreshed,
+        // so the user sees a real download badge instead of another Sources link.
         $("sources").classList.remove("open");
-        await refreshEpState(); renderEpisodes(); pollState();
-      } else { toast(`Grab failed: ${g.error}`); row.style.pointerEvents = ""; }
+        remember({ sources:null });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        $("srcStatus").className = "error";
+        $("srcStatus").textContent = `Could not add this release: ${message}. Try another source.`;
+        toast(`Grab failed: ${message}`);
+        row.dataset.adding = "false"; row.classList.remove("adding"); row.style.pointerEvents = "";
+        row.querySelector(".q").textContent = quality;
+      }
     };
+    // Tapping the row itself used to grab the torrent — one stray thumb on a
+    // list of 60 near-identical releases cost gigabytes.  The button is the
+    // only commit target now.
+    row.querySelector(".srcAdd").onclick = (event) => { event.stopPropagation(); addRelease(); };
     $("srcList").appendChild(row);
   }
 }
-$("sources").onclick = (e) => { if (e.target === $("sources")) $("sources").classList.remove("open"); };
+function sourceQuality(r, scope) {
+  const title = `${r.quality || ""} ${r.title || ""}`;
+  const res = title.match(/\b(2160p|4k|1080p|720p|480p)\b/i)?.[1]?.toUpperCase().replace("2160P", "4K") || "Unknown quality";
+  const codec = title.match(/\b(HEVC|H\.?265|X265|H\.?264|X264|AV1)\b/i)?.[1]?.replace(/\./g, "").toUpperCase() || "";
+  return `${res}${codec ? ` · ${codec}` : ""}${scope === "season" ? " · season" : ""}`;
+}
 $("detailBack").onclick = () => closeModal();
-$("sourceBack").onclick = () => $("sources").classList.remove("open");
-
-// ---------- player: resume, progress reporting, subtitles ----------
-let playing = null, lastReport = 0;
-const streamUrl = (i) => i.type === "movie"
-  ? `/api/stream?type=movie&imdbId=${i.imdbId}`
-  : i.type === "file" ? `/api/stream?type=file&file=${encodeURIComponent(i.file)}`
-  : `/api/stream?type=series&imdbId=${i.imdbId}&season=${i.season}&episode=${i.episode}`;
-
-async function play(info) {
-  playing = info;
-  const v = $("video");
-  $("playerErr").style.display = "none";
-  $("jellyLink").href = `http://${location.hostname}:8096/`;
-  [...v.querySelectorAll("track")].forEach((t) => t.remove());
-  v.src = streamUrl(info);
-  $("player").classList.add("open");
-  // resume where you left off
-  const e = watchList.find((x) => x.key === keyOf(info));
-  if (e && unfinished(e)) {
-    const seekTo = Math.max(e.position - 5, 0);
-    v.addEventListener("loadedmetadata", () => { v.currentTime = seekTo; }, { once: true });
-    toast(`Resuming from ${Math.floor(seekTo / 60)}:${String(Math.floor(seekTo % 60)).padStart(2, "0")}`);
-  }
-  // subtitles (Bazarr's .srt served as VTT)
-  try {
-    const qs = streamUrl(info).split("?")[1];
-    for (const s of await (await fetch(`/api/subs?${qs}`)).json()) {
-      const t = document.createElement("track");
-      t.kind = "subtitles"; t.label = s.name; t.src = s.url;
-      v.appendChild(t);
-    }
-  } catch {}
-}
-
-function report() {
-  const v = $("video");
-  // Chrome reports duration=Infinity for streamed MKVs — still save the position
-  // (the server merge keeps any previously-known duration).
-  if (!playing || !v.currentTime) return;
-  const body = { ...playing, position: v.currentTime };
-  if (isFinite(v.duration) && v.duration > 0) body.duration = v.duration;
-  fetch("/api/progress", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  }).then(refreshWatch).catch(() => {});
-}
-$("video").addEventListener("timeupdate", () => {
-  if (Date.now() - lastReport > 10000) { lastReport = Date.now(); report(); }
-});
-$("video").addEventListener("pause", report);
-$("video").addEventListener("ended", () => { const v = $("video"); v.currentTime = v.duration; report(); });
-$("video").addEventListener("error", () => {
-  if ($("player").classList.contains("open") && $("video").src) $("playerErr").style.display = "flex";
-});
-function closePlayer() {
-  report();
-  const v = $("video"); v.pause(); v.removeAttribute("src"); v.load();
-  $("player").classList.remove("open"); playing = null;
-}
+$("sourceBack").onclick = () => { $("sources").classList.remove("open"); remember({ sources:null }); };
 
 // ---------- laptop / VLC player state ----------
 let desktopPlayer = null;
+let bufferWarningShown = false;
+let lastPlayerItemKey = "";
+function prettyTitle(name) {
+  // Release filenames put the episode title first and the technical soup after
+  // it; on a phone the ellipsis eats exactly the part worth reading.
+  if (!name) return "";
+  const base = name.replace(/\.(mkv|mp4|avi|webm|m4v)$/i, "");
+  const cut = base.search(/[ ._-](?:\d{3,4}p|WEB[ ._-]?DL|WEBRip|BluRay|BRRip|HDTV|x26[45]|h[ .]?26[45]|HEVC|AMZN|NF|DSNP|HMAX|DDP\d|AAC|REPACK|PROPER)\b/i);
+  return ((cut > 0 ? base.slice(0, cut) : base).replace(/[._]+/g, " ").trim()) || base;
+}
+function cardLabel(item, withContext) {
+  const title = prettyTitle(item.name).replace(/[\s·]+$/, "");
+  const context = withContext ? libraryContext(item) : "";
+  return context && context !== title ? `${context} · ${title}` : (title || context || item.base || "");
+}
 function playerLabel(p) {
-  if (!p?.playing) return "Nothing is playing on the laptop";
-  const title = p.item?.name || "Playing";
-  const pos = p.position != null ? fmtT(p.position) : "…";
-  const dur = p.duration != null ? fmtT(p.duration) : "…";
-  return `${title} · ${pos} / ${dur}`;
+  // The timecode lives under the seek bar; repeating it here only pushed the
+  // title — the part you actually read — out through the ellipsis.
+  return p?.playing ? (prettyTitle(p.item?.name) || "Playing") : "Nothing is playing on the laptop";
+}
+function renderMiniPlayer(p) {
+  // A standing entry point: when something is playing, the remote is one tap
+  // away from anywhere in the app instead of a button you must remember.
+  const open = $("playerHub").classList.contains("open");
+  // The bulk-selection toolbar occupies the same fixed corner; two overlapping
+  // fixed bars means one of them is simply unreachable, so the transient one
+  // (a selection you are acting on) wins.
+  const busy = $("libraryBulkTools").classList.contains("open");
+  const show = !!p?.playing && !open && !busy;
+  $("miniPlayer").hidden = !show;
+  // Reserve the bar's footprint so the last row of cards stays reachable.
+  document.body.classList.toggle("miniOn", show);
+  if (!show) return;
+  $("miniTitle").textContent = prettyTitle(p.item?.name) || "Playing on the TV";
+  $("miniPlayer").title = p.item?.name || "";
+  $("miniSub").textContent = `${p.paused ? "Paused" : "Playing"} · ${fmtT(p.position || 0)} / ${p.duration != null ? fmtT(p.duration) : "—"}`;
+  $("miniToggle").textContent = p.paused ? "▶" : "⏸";
+  $("miniProgress").firstElementChild.style.width = p.duration ? `${Math.min(100, (p.position || 0) / p.duration * 100)}%` : "0";
 }
 async function pollPlayer() {
   try {
     desktopPlayer = await (await fetch("/api/player")).json();
+    // The agent, not this browser, owns progress. When VLC moves to another
+    // episode, pull that persisted identity once so an already-open episode
+    // list immediately marks the exact episode as resumable too.
+    const playerKey = desktopPlayer.playing && desktopPlayer.item ? keyOf(desktopPlayer.item) : "";
+    if (playerKey !== lastPlayerItemKey) {
+      lastPlayerItemKey = playerKey;
+      await refreshWatch();
+      if (current?.type === "series") renderEpisodes();
+      // VLC moving on means an episode just finished: the rail's counts, its
+      // resume marks and its order are all stale now.
+      await refreshDownloadedShelf();
+    } else if (desktopPlayer.playing && !desktopPlayer.paused) {
+      // Same episode, further along: keep the rail's resume time honest without
+      // rebuilding it on every five-second poll.
+      await refreshDownloadedShelf({ throttle: 30_000 });
+    }
     $("playerInd").textContent = desktopPlayer.playing ? "● Playing" : "▣ Player";
     $("playerInd").classList.toggle("active", !!desktopPlayer.playing);
     $("playerDot").style.color = desktopPlayer.playing ? "var(--ok)" : "var(--muted)";
+    $("sleepStatus").textContent = desktopPlayer.noSleep ? "☕ Sleep prevented" : "☾ Sleep can occur";
+    $("sleepStatus").classList.toggle("on", !!desktopPlayer.noSleep);
+    // Keep the action unambiguous on mobile. The coffee mark is an indicator,
+    // not a different destination: this button always opens the VLC remote.
+    $("mobilePlayer").innerHTML = `<span>${desktopPlayer.noSleep ? "▣☕" : "▣"}</span>Player`;
+    $("mobilePlayer").title = desktopPlayer.noSleep ? "Open VLC remote — sleep is prevented" : "Open VLC remote";
+    $("mobilePlayer").setAttribute("aria-label", $("mobilePlayer").title);
     $("playerNow").textContent = playerLabel(desktopPlayer);
+    $("playerNow").title = desktopPlayer.item?.name || "";
     $("playerDetail").textContent = desktopPlayer.playing
-      ? `${desktopPlayer.external ? "Detected desktop VLC" : "VLC launched by TV"}${desktopPlayer.paused ? " · paused" : ""}${desktopPlayer.external ? "." : ". Playback is saved every 10 seconds."}`
+      ? desktopPlayer.bufferWarning
+        ? `Approaching an un-downloaded gap · ${pct(desktopPlayer.buffered || 0)} is continuous. Pause now to avoid an abrupt stop.`
+        : `${desktopPlayer.recovered ? "Recovered VLC session" : desktopPlayer.external ? "Detected desktop VLC" : "VLC launched by TV"}${desktopPlayer.paused ? " · paused" : ""}${desktopPlayer.buffered != null ? ` · ${pct(desktopPlayer.buffered)} continuous` : ""}${desktopPlayer.external ? "." : ". Playback is saved every 2 seconds."}`
       : "Open VLC or start an episode with ▶ TV. It will resume from its saved position.";
+    if (desktopPlayer.bufferWarning && !bufferWarningShown) toast("Buffer gap ahead — pause VLC to avoid an abrupt stop", { background: true });
+    bufferWarningShown = !!desktopPlayer.bufferWarning;
     const seekable = desktopPlayer.playing && desktopPlayer.duration != null;
     $("seek").disabled = !seekable;
     $("seek").max = desktopPlayer.duration || 100;
@@ -730,52 +1632,161 @@ async function pollPlayer() {
     $("systemVolume").disabled = !systemVolume?.available;
     if (systemVolume?.available && !$("systemVolume").matches(":active")) $("systemVolume").value = systemVolume.percent ?? 0;
     $("volumeValue").textContent = systemVolume?.available ? `${systemVolume.percent ?? 0}%` : "—";
+    // One glyph that states the current state, rather than an ambiguous ⏯.
+    $("playerToggle").textContent = desktopPlayer.paused ? "▶" : "⏸";
+    $("playerToggle").title = desktopPlayer.paused ? "Resume" : "Pause";
     $("playerToggle").disabled = !desktopPlayer.playing;
     $("playerStop").disabled = !desktopPlayer.playing;
+    renderMiniPlayer(desktopPlayer);
     ["playerPrev", "playerBack", "playerForward", "playerFullscreen", "playerNext"].forEach((id) => $(id).disabled = !desktopPlayer.playing);
     if (desktopPlayer.playing) {
-      const [p, subs] = await Promise.all([
+      const [p, subs, audio, displays] = await Promise.all([
         fetch("/api/player?playlist=1").then(r => r.json()),
-        fetch("/api/player?subtitles=1").then(r => r.json())
+        fetch("/api/player?subtitles=1").then(r => r.json()),
+        fetch("/api/player?audio=1").then(r => r.json()),
+        fetch("/api/player?displays=1").then(r => r.json())
       ]);
       const entries = (p.items || []).filter((x) => !["Playlist", "Media Library"].includes(x.name));
       $("playlistItems").innerHTML = entries.length
         ? entries.map((x) => `<div class="playlistItem${x.current ? " current" : ""}" title="${x.name}">${x.current ? "▶ " : ""}${x.name}</div>`).join("")
         : `<div class="playlistItem">${p.message || "Playlist contains the current file."}</div>`;
-      const tracks = subs.items || [];
-      const sel = $("subtitleSelect");
-      const old = sel.value;
-      sel.innerHTML = tracks.length ? tracks.map((s) => `<option value="${s.id}"${s.current ? " selected" : ""}>${s.name}${s.current ? " ✓" : ""}</option>`).join("") : '<option value="">No selectable subtitle tracks</option>';
-      if (old && [...sel.options].some(o => o.value === old) && !tracks.some(s => s.current)) sel.value = old;
-      sel.disabled = !tracks.length || !!desktopPlayer.external;
-      $("subtitleHint").textContent = subs.message || (tracks.length ? "English is selected automatically when available." : "No subtitle tracks are loaded.");
+      // A generic desktop VLC has no safe track API, but a recovered TV session
+      // still exposes VLC RC and remains fully selectable.
+      const locked = desktopPlayer.external && !desktopPlayer.recovered;
+      renderTracks("subtitleSelect", "subtitleHint", subs, locked, "No selectable subtitle tracks",
+                   "English is selected automatically when available.");
+      renderTracks("audioSelect", "audioHint", audio, locked, "No selectable audio tracks",
+                   "The file’s default audio track is used.");
+      renderDisplays(displays);
     } else $("playlistItems").innerHTML = '<div class="playlistItem">No VLC playlist is active.</div>';
-    if (!desktopPlayer.playing) { $("subtitleSelect").innerHTML = '<option>No player active</option>'; $("subtitleSelect").disabled = true; $("subtitleHint").textContent = "English is selected automatically when available."; }
+    if (!desktopPlayer.playing) {
+      for (const [id, hint, text] of [["subtitleSelect", "subtitleHint", "English is selected automatically when available."],
+                                      ["audioSelect", "audioHint", "The file’s default audio track is used."]]) {
+        $(id).innerHTML = "<option>No player active</option>"; $(id).disabled = true; $(hint).textContent = text;
+      }
+      $("displayRow").hidden = true; $("displayHint").hidden = true;
+    }
+    // Sound output and Bluetooth are laptop-level, so they stay usable even
+    // with nothing playing — that is when you set the room up.
+    await refreshSoundDevices();
   } catch {
+    desktopPlayer = null; renderMiniPlayer(null);
     $("playerNow").textContent = "Laptop player is unavailable";
     $("playerDetail").textContent = "Check that play-agent.service is running.";
     $("playlistItems").innerHTML = '<div class="playlistItem">Player service unavailable.</div>';
   }
 }
+function renderTracks(selectId, hintId, data, locked, emptyLabel, defaultHint) {
+  const tracks = data?.items || [];
+  const sel = $(selectId), old = sel.value;
+  // An open native picker on a phone counts as focus: rebuilding the options
+  // under it collapses the list mid-choice.
+  if (sel.matches(":focus")) { sel.disabled = !tracks.length || locked; return; }
+  sel.innerHTML = tracks.length
+    ? tracks.map((t) => `<option value="${t.id}"${t.current ? " selected" : ""}>${t.name}${t.current ? " ✓" : ""}</option>`).join("")
+    : `<option value="">${emptyLabel}</option>`;
+  // Keep a just-made choice visible while VLC is still reporting the old track.
+  if (old && [...sel.options].some((o) => o.value === old) && !tracks.some((t) => t.current)) sel.value = old;
+  sel.disabled = !tracks.length || locked;
+  $(hintId).textContent = data?.message || (tracks.length ? defaultHint : emptyLabel);
+}
+let lastBluetoothAt = 0;
+async function refreshSoundDevices(force = false) {
+  // Only while the remote is on screen: bluetoothctl and pactl are host
+  // processes, not something to spawn every five seconds in the background.
+  if (!$("playerHub").classList.contains("open")) return;
+  try {
+    const outputs = await (await fetch("/api/player?audioOutputs=1")).json();
+    renderOutputs(outputs);
+  } catch { $("outputHint").textContent = "Audio outputs are unavailable."; }
+  if (!force && Date.now() - lastBluetoothAt < 15_000) return;
+  lastBluetoothAt = Date.now();
+  try { renderBluetooth(await (await fetch("/api/player?bluetooth=1")).json()); }
+  catch { $("btList").innerHTML = '<div class="btEmpty">Bluetooth is unavailable.</div>'; }
+}
+function renderOutputs(data) {
+  const items = data?.items || [];
+  const sel = $("outputSelect");
+  if (!sel.matches(":focus")) {
+    sel.innerHTML = items.length
+      ? items.map((o) => `<option value="${o.id}"${o.current ? " selected" : ""} title="${o.detail || o.name}">${o.name}${o.current ? " ✓" : ""}</option>`).join("")
+      : '<option value="">No audio outputs</option>';
+  }
+  sel.disabled = !items.length;
+  $("outputHint").textContent = data?.message || "Volume above follows whichever output is selected.";
+}
+function renderBluetooth(data) {
+  const items = data?.items || [];
+  if (!items.length) {
+    $("btList").innerHTML = `<div class="btEmpty">${data?.message || "No paired Bluetooth devices."}</div>`;
+    return;
+  }
+  // Connecting takes seconds, so the row states what it is doing rather than
+  // looking unresponsive until the next poll lands.
+  $("btList").innerHTML = items.map((d) => `<div class="btDevice${d.connected ? " on" : ""}" data-mac="${d.mac}">
+      <span class="btName">${d.connected ? "🎧 " : ""}${d.name}<small>${d.connected ? "Connected" : "Paired"}</small></span>
+      <button class="btn small btToggle" data-mac="${d.mac}" data-connected="${d.connected ? 1 : 0}">${d.connected ? "Disconnect" : "Connect"}</button>
+    </div>`).join("");
+  $("btList").querySelectorAll(".btToggle").forEach((b) => b.onclick = async () => {
+    const connect = b.dataset.connected !== "1";
+    b.disabled = true; b.textContent = connect ? "Connecting…" : "Disconnecting…";
+    await playerAction(connect ? "bt-connect" : "bt-disconnect", null, b.dataset.mac);
+    await refreshSoundDevices(true);
+  });
+}
+function renderDisplays(data) {
+  // One monitor means there is nothing to choose: keep the remote uncluttered.
+  const items = data?.items || [];
+  $("displayRow").hidden = items.length < 2;
+  $("displayHint").hidden = items.length < 2;
+  if (items.length < 2) return;
+  const sel = $("displaySelect");
+  if (!sel.matches(":focus")) {
+    sel.innerHTML = items.map((d) => `<option value="${d.output}"${d.current ? " selected" : ""}>${d.label}${d.current ? " ✓" : ""}</option>`).join("");
+  }
+  $("displayHint").textContent = data.message || (data.current
+    ? "The player window moves to the display you pick."
+    : "The player window is not on a recognised display.");
+}
 async function playerAction(action, file, value) {
   const labels = { toggle: "Play / pause sent", back: "Back 10 seconds", forward: "Forward 10 seconds", fullscreen: "Toggling fullscreen",
-                   prev: "Previous file", next: "Next file", stop: "Stopping player", add: "Adding to playlist", seek: "Seeking", "subtitle-select": "Subtitle changed" };
+                   prev: "Previous file", next: "Next file", stop: "Stopping player", "kill-vlc": "Force-closing VLC", add: "Adding to playlist", seek: "Seeking",
+                   "subtitle-select": "Subtitle changed", "audio-select": "Audio track changed", "display-select": "Moving the player window",
+                   "audio-output": "Switching audio output", "bt-connect": "Connecting Bluetooth device", "bt-disconnect": "Disconnecting Bluetooth device" };
   // Give touch users feedback on pointer-up, not after an RC round trip.
   toast(labels[action] || "Player command sent");
   try {
     const url = `/api/player?action=${action}${file ? `&file=${encodeURIComponent(file)}` : ""}${value != null ? `&value=${encodeURIComponent(value)}` : ""}`;
     const d = await (await fetch(url, { method: "POST" })).json();
     if (!d.ok) throw new Error(d.error || "player refused");
+    // Some commands know more than the optimistic label did — "closed 2 player
+    // processes (1 had frozen)" is worth seeing.
+    if (d.message) toast(d.message);
   } catch (e) { toast(`Player control failed: ${e.message}`); }
   pollPlayer(); refreshWatch();
 }
-$("playerInd").onclick = () => { $("playerHub").scrollIntoView({ behavior: "smooth", block: "start" }); pollPlayer(); };
+function setPlayerPanel(open, scroll = false) {
+  $("playerHub").classList.toggle("open", open);
+  remember({ playerPanel: open });
+  renderMiniPlayer(desktopPlayer);
+  // On a phone the panel is a fixed sheet, so scrolling the page to it would
+  // only move the content behind it.
+  const sheet = window.matchMedia("(max-width: 700px)").matches;
+  if (open) { pollPlayer(); refreshSoundDevices(true); if (scroll && !sheet) $("playerHub").scrollIntoView({ behavior:"smooth", block:"start" }); }
+}
+$("playerInd").onclick = () => setPlayerPanel(!$("playerHub").classList.contains("open"), true);
+$("hidePlayerPanel").onclick = () => setPlayerPanel(false);
 $("playerToggle").onclick = () => playerAction("toggle");
 $("playerStop").onclick = () => playerAction("stop");
 $("playerPrev").onclick = () => playerAction("prev");
 $("playerBack").onclick = () => playerAction("back");
 $("playerForward").onclick = () => playerAction("forward");
 $("playerFullscreen").onclick = () => playerAction("fullscreen");
+// Killing VLC mid-film is the worst thing this remote can do by accident, so it
+// arms first like every other destructive action in the app.
+const renderKillVlc = () => $("killVlc").textContent = armed === "kill-vlc" ? "⏻ Tap again to force-close" : "⏻ Force-close VLC";
+$("killVlc").onclick = () => armOrRun("kill-vlc", () => { renderKillVlc(); playerAction("kill-vlc"); }, renderKillVlc);
+$("resetColors").onclick = () => $("redshift").click();
 let volumeDeb;
 $("systemVolume").oninput = () => {
   $("volumeValue").textContent = `${$("systemVolume").value}%`;
@@ -783,43 +1794,565 @@ $("systemVolume").oninput = () => {
 };
 $("playerNext").onclick = () => playerAction("next");
 $("subtitleSelect").onchange = () => playerAction("subtitle-select", null, $("subtitleSelect").value);
-$("seek").onchange = () => playerAction("seek", null, $("seek").value);
-$("closePlayer").onclick = () => closePlayer();
+$("audioSelect").onchange = () => playerAction("audio-select", null, $("audioSelect").value);
 
+// ---------- better subtitles (OpenSubtitles, applied to the playing file) ----------
+const SUB_LANG_DEFAULT = "eng";
+let subResults = [];
+function subtitleGuess() {
+  // Prefill from what is on screen: the episode code is what actually finds a
+  // matching subtitle, and the release soup after it only hurts the search.
+  const media = desktopPlayer?.item || {};
+  const raw = media.name || (desktopPlayer?.path || "").split("/").pop() || "";
+  const episode = (raw.match(/S\d{1,2}E\d{1,2}/i) || [])[0];
+  // Everything after the episode code is release soup that only narrows the
+  // search to nothing: "Rick and Morty S09E08" finds subtitles, the full
+  // filename does not.
+  const base = raw.replace(/\.(mkv|mp4|avi|webm|m4v)$/i, "").replace(/[._]+/g, " ");
+  const show = (media.seriesName || (episode ? base.slice(0, base.search(new RegExp(episode, "i"))) : prettyTitle(base))).trim();
+  return [show, episode].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+function renderSubResults(message) {
+  const host = $("subResults");
+  const hideHi = $("subHideHi").checked;
+  const items = subResults.filter((x) => !hideHi || !x.hearingImpaired);
+  if (message) return void (host.innerHTML = `<div class="subHint">${message}</div>`);
+  if (!items.length) return void (host.innerHTML = `<div class="subHint">${subResults.length
+    ? "Only hearing-impaired subtitles were found. Untick the box above to see them."
+    : "No subtitles matched. Try a different title or language."}</div>`);
+  host.innerHTML = "";
+  for (const sub of items.slice(0, 25)) {
+    const row = document.createElement("div"); row.className = "subRow";
+    row.innerHTML = `<div class="subName"><b title="${sub.name}">${sub.name}</b><small>${
+      sub.downloads.toLocaleString()} downloads${sub.release ? ` · ${sub.release}` : ""}</small></div>
+      ${sub.matchedByHash ? '<span class="subTag match" title="Matched to this exact file">exact</span>' : ""}
+      ${sub.hearingImpaired ? '<span class="subTag hi" title="Hearing impaired / SDH">SDH</span>' : ""}
+      <button class="btn small">Use</button>`;
+    row.querySelector("button").onclick = (event) => installSubtitle(sub, event.currentTarget);
+    host.appendChild(row);
+  }
+}
+async function searchSubtitles() {
+  const query = $("subQuery").value.trim();
+  const path = desktopPlayer?.path || desktopPlayer?.item?.path || "";
+  if (!query && !path) return toast("Type what you are watching first");
+  $("subResults").innerHTML = '<div class="subHint">Searching OpenSubtitles…</div>';
+  try {
+    const url = `/api/subtitle-search?query=${encodeURIComponent(query)}&lang=${encodeURIComponent($("subLang").value)}${
+      path ? `&path=${encodeURIComponent(path)}` : ""}`;
+    const d = await (await fetch(url)).json();
+    if (d.error) throw new Error(d.error);
+    subResults = d.items || [];
+    renderSubResults();
+  } catch (e) { $("subResults").innerHTML = `<div class="subHint">Subtitle search failed: ${e.message}</div>`; }
+}
+async function installSubtitle(sub, button) {
+  const path = desktopPlayer?.path || desktopPlayer?.item?.path || "";
+  if (!path) return toast("Start something on the TV first — subtitles attach to the playing file");
+  button.disabled = true; button.textContent = "…";
+  toast("Downloading subtitle…");
+  try {
+    const r = await fetch("/api/subtitle-install", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ url: sub.url, path, name: sub.name, lang: sub.lang, format: sub.format }) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || "the player refused this subtitle");
+    // Relaunching is how VLC picks up an external subtitle; say so, because the
+    // picture visibly restarts.
+    toast(d.reloaded ? "Subtitle added — VLC restarted where you left off" : "Subtitle saved next to the file");
+    button.textContent = "✓ Added";
+    setTimeout(pollPlayer, 1200);
+  } catch (e) { toast(`Couldn't apply that subtitle: ${e.message}`); button.disabled = false; button.textContent = "Use"; }
+}
+$("subFinderToggle").onclick = async () => {
+  const panel = $("subFinderPanel");
+  panel.hidden = !panel.hidden;
+  $("subFinderToggle").textContent = panel.hidden ? "⌕ Find better subtitles" : "⌕ Hide subtitle search";
+  if (panel.hidden) return;
+  if (!$("subLang").options.length) {
+    const languages = { eng:"English", spa:"Spanish", fre:"French", ger:"German", dut:"Dutch", ita:"Italian",
+      por:"Portuguese", pob:"Portuguese (BR)", swe:"Swedish", dan:"Danish", nor:"Norwegian", fin:"Finnish",
+      pol:"Polish", tur:"Turkish", rus:"Russian", ara:"Arabic", heb:"Hebrew", gre:"Greek", cze:"Czech",
+      hun:"Hungarian", rum:"Romanian", per:"Persian", chi:"Chinese", jpn:"Japanese", kor:"Korean" };
+    $("subLang").innerHTML = Object.entries(languages)
+      .map(([code, name]) => `<option value="${code}"${code === SUB_LANG_DEFAULT ? " selected" : ""}>${name}</option>`).join("");
+  }
+  if (!$("subQuery").value) $("subQuery").value = subtitleGuess();
+  if (!$("subQuery").value) {
+    // Nothing is playing, so there is nothing to guess from — searching still
+    // works, but say plainly what applying one will need.
+    $("subResults").innerHTML = '<div class="subHint">Start something on the TV to attach subtitles to it, or type a title to see what exists.</div>';
+    return;
+  }
+  if (!subResults.length) searchSubtitles();
+};
+// ---------- web on the TV ----------
+// Nothing here knows what YouTube or Netflix can do.  The agent answers with the
+// site's control surface — ids, labels, kinds — and this renders it.  Teaching the
+// remote a new site means editing .drive/plugins/tv.plugin.ts, not this file.
+const WEB_EXTRA_TILES = [
+  { label: "Disney+", url: "https://www.disneyplus.com" },
+  { label: "Prime Video", url: "https://www.primevideo.com" },
+  { label: "iPlayer", url: "https://www.bbc.co.uk/iplayer" },
+  { label: "Reddit", url: "https://www.reddit.com" },
+];
+// One row per meaning: what to watch, how to move through it, how loud, then the
+// odds and ends.  "screen" and "extra" share a row — alone they each look orphaned.
+const WEB_GROUP_ORDER = ["find", "transport", "seek", "sound", "screen"];
+const WEB_GROUP_MERGE = { extra: "screen" };
+let webState = null, webResults = [], webSurface = "", webPoll = null, webListedUrl = null;
+
+const webTime = (seconds) => {
+  if (!(seconds >= 0)) return "–:––";
+  const whole = Math.floor(seconds), h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60), s = whole % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`;
+};
+// A control can declare that it only makes sense in some states: "Skip ad" while
+// an ad runs, no scrub bar on a live stream.
+const webVisible = (state) => (state?.controls || []).filter((c) =>
+  (!c.whenState || state[c.whenState]) && (!c.unlessState || !state[c.unlessState]));
+
+function renderWebTiles() {
+  const sites = (webState?.sites || []).filter((s) => s.home);
+  $("webTiles").innerHTML = "";
+  for (const tile of [...sites.map((s) => ({ label: `${s.icon || ""} ${s.label}`.trim(), url: s.home, site: s.id })), ...WEB_EXTRA_TILES]) {
+    const button = document.createElement("button");
+    button.className = "webTile"; button.textContent = tile.label;
+    button.title = `Open ${tile.url} on the TV`;
+    button.onclick = () => openWebPage(tile.url, tile.label);
+    $("webTiles").appendChild(button);
+  }
+  const scope = $("webSite");
+  const searchable = (webState?.sites || []).filter((s) => s.searchable);
+  if (!scope.matches(":focus")) {
+    const keep = scope.value;
+    scope.innerHTML = [...searchable.map((s) => `<option value="${s.id}">${s.label}</option>`),
+      '<option value="">Web search</option>'].join("");
+    // Follow the site that is open, but only if you can search it.
+    const following = searchable.some((x) => x.id === webState?.site) ? webState.site : "";
+    scope.value = keep || following || (searchable[0]?.id ?? "");
+  }
+  $("webUrl").placeholder = scope.value
+    ? `Search ${searchable.find((s) => s.id === scope.value)?.label || scope.value}, or paste a link…`
+    : "Search the web, or paste a link…";
+}
+
+// The control DOM is rebuilt only when the surface itself changes; a poll that
+// merely moves the playhead must not steal a slider from under your thumb.
+function buildWebControls(state) {
+  const groups = {};
+  for (const control of webVisible(state)) (groups[WEB_GROUP_MERGE[control.group] || control.group] ||= []).push(control);
+  const host = $("webControls");
+  host.innerHTML = "";
+  for (const name of WEB_GROUP_ORDER) {
+    const controls = groups[name];
+    if (!controls) continue;
+    const row = document.createElement("div");
+    row.className = name === "seek" ? "webScrub" : "webGroup";
+    if (name === "seek") row.innerHTML = '<span class="time" data-time="position">–:––</span>';
+    for (const control of controls) {
+      if (control.kind === "button") {
+        const button = document.createElement("button");
+        button.className = "btn"; button.dataset.ctl = control.id;
+        button.title = control.label;
+        button.setAttribute("aria-label", control.label);
+        button.textContent = control.icon || control.label;
+        row.appendChild(button);
+      } else if (control.kind === "range" && control.id === "seek") {
+        const input = document.createElement("input");
+        input.type = "range"; input.dataset.ctl = "seek";
+        input.min = 0; input.max = 100; input.step = 1; input.value = 0;
+        input.setAttribute("aria-label", control.label);
+        row.appendChild(input);
+      } else if (control.kind === "range") {
+        const wrap = document.createElement("div");
+        wrap.className = "webVol";
+        wrap.innerHTML = `<span title="${control.label}">🔊</span>`;
+        const input = document.createElement("input");
+        input.type = "range"; input.dataset.ctl = control.id;
+        input.min = control.min ?? 0; input.max = control.max ?? 100; input.step = control.step ?? 1;
+        input.setAttribute("aria-label", control.label);
+        wrap.appendChild(input); row.appendChild(wrap);
+      } else if (control.kind === "select") {
+        const label = document.createElement("label");
+        label.textContent = control.label;
+        const select = document.createElement("select");
+        select.dataset.ctl = control.id;
+        label.appendChild(select); row.appendChild(label);
+      } else if (control.kind === "text") {
+        const wrap = document.createElement("div");
+        wrap.className = "webFind";
+        wrap.innerHTML = `<input type="search" data-find="${control.id}" placeholder="${control.placeholder || control.label}" aria-label="${control.label}">`;
+        const button = document.createElement("button");
+        button.className = "btn"; button.dataset.ctl = control.id; button.textContent = "Search";
+        wrap.appendChild(button); row.appendChild(wrap);
+      }
+    }
+    if (name === "seek") row.insertAdjacentHTML("beforeend", '<span class="time" data-time="duration">–:––</span>');
+    host.appendChild(row);
+  }
+  // Window controls are ours, not the site's — always last, always the same.
+  const footer = document.createElement("div");
+  footer.className = "webGroup";
+  footer.innerHTML = '<button class="btn" data-win="focus" title="Bring the page to the front">▣</button>'
+    + '<button class="btn" data-win="reload" title="Reload the page">↻</button>'
+    + '<button class="btn" data-win="close" title="Leave the TV blank — the browser stays ready" style="background:#3a3f52">✕ Close</button>';
+  host.appendChild(footer);
+
+  for (const element of host.querySelectorAll("[data-ctl]")) {
+    if (element.tagName === "BUTTON") element.onclick = () => {
+      const find = host.querySelector(`[data-find="${element.dataset.ctl}"]`);
+      webRun(element.dataset.ctl, find ? find.value.trim() : undefined);
+    };
+    else if (element.tagName === "SELECT") element.onchange = () => webRun(element.dataset.ctl, element.value);
+    else element.onchange = () => webRun(element.dataset.ctl,
+      element.dataset.ctl === "seek" ? (Number(element.value) / 100) * (webState?.duration || 0) : Number(element.value));
+  }
+  for (const input of host.querySelectorAll("[data-find]"))
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); webRun(input.dataset.find, input.value.trim()); } };
+  for (const button of host.querySelectorAll("[data-win]")) button.onclick = () => webWindow(button.dataset.win);
+}
+
+function updateWebControls(state) {
+  const host = $("webControls");
+  const playing = host.querySelector('[data-ctl="playpause"]');
+  if (playing) { playing.textContent = state.playing ? "⏸" : "▶"; playing.title = state.playing ? "Pause" : "Play"; }
+  const mute = host.querySelector('[data-ctl="mute"]');
+  if (mute) { mute.textContent = state.muted ? "🔇" : "🔊"; mute.title = state.muted ? "Unmute the page" : "Mute the page"; }
+  const scrub = host.querySelector('[data-ctl="seek"]');
+  if (scrub && !scrub.matches(":active")) scrub.value = state.duration ? Math.round((state.position / state.duration) * 100) : 0;
+  const position = host.querySelector('[data-time="position"]'), duration = host.querySelector('[data-time="duration"]');
+  if (position) position.textContent = webTime(state.position);
+  if (duration) duration.textContent = state.live ? "live" : webTime(state.duration);
+  const volume = host.querySelector('[data-ctl="volume"]');
+  if (volume && !volume.matches(":active")) volume.value = state.volume ?? 100;
+  for (const select of host.querySelectorAll("select[data-ctl]")) {
+    if (select.matches(":focus")) continue;
+    const options = (state.options || {})[select.dataset.ctl] || [];
+    const current = String(state[select.dataset.ctl] ?? "");
+    const signature = options.join("|") + "@" + current;
+    if (select.dataset.sig === signature) continue;
+    select.dataset.sig = signature;
+    select.innerHTML = options.map((o) => `<option value="${o}"${String(o) === current ? " selected" : ""}>${o}</option>`).join("")
+      || '<option value="">—</option>';
+  }
+}
+
+function renderWebResults() {
+  const host = $("webResults");
+  host.innerHTML = "";
+  if (!webResults.length) return;
+  const title = document.createElement("div");
+  title.className = "webRecentTitle"; title.textContent = "Tap one to play it on the TV";
+  host.appendChild(title);
+  for (const result of webResults.slice(0, 20)) {
+    const row = document.createElement("div");
+    row.className = "webResult"; row.tabIndex = 0; row.setAttribute("role", "button");
+    row.innerHTML = `${result.thumb ? `<img src="${result.thumb}" alt="" loading="lazy">` : '<img alt="">'}<div>`
+      + `<b>${result.title}</b><small>${[result.channel, result.length, result.meta].filter(Boolean).join(" · ")}</small></div>`;
+    const open = () => openWebPage(result.url, result.title);
+    row.onclick = open;
+    row.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+    host.appendChild(row);
+  }
+}
+
+function renderWeb() {
+  renderWebTiles();
+  const state = webState || {};
+  const open = !!state.open;
+  $("webNow").hidden = !open;
+  $("webStatus").textContent = !webState ? "Checking the laptop browser…"
+    : state.available === false ? "The scriptable browser is not set up on the laptop."
+    : state.error ? `The page did not answer: ${state.error}`
+    : open ? `${state.label || "Page"} on ${(state.displays || []).find((d) => d.output === state.display)?.label || "an unknown screen"}`
+    : "Nothing on the TV — open something below.";
+  if (open) {
+    $("webNowTitle").textContent = state.video || state.title || state.url || "";
+    $("webNowSub").textContent = [state.channel, state.ad ? "advert playing" : null,
+      state.live ? "live" : null].filter(Boolean).join(" · ");
+    const surface = `${state.site}:${webVisible(state).map((c) => c.id).join(",")}`;
+    if (surface !== webSurface) { webSurface = surface; buildWebControls(state); }
+    updateWebControls(state);
+  } else webSurface = "";
+  const displays = state.displays || [];
+  const select = $("webDisplay");
+  if (!select.matches(":focus")) {
+    select.hidden = displays.length < 2;   // one screen is not a choice worth making
+    // While a page is open the box says where it IS, so moving it is one change,
+    // not a change back and forth.
+    const wanted = (open && state.display) || displays.find((d) => d.output.startsWith("HDMI"))?.output;
+    select.innerHTML = displays.map((d) => `<option value="${d.output}"${
+      d.output === wanted ? " selected" : ""}>${d.label}</option>`).join("");
+  }
+  // A results/feed page has a list worth showing; read it once per page, not on
+  // every poll (it is a real DOM scrape on the laptop).
+  if (state.list && webListedUrl !== state.url) {
+    webListedUrl = state.url;
+    webPost({ action: "results" }, "").then(applyWebState).catch(() => {});
+  } else if (!state.list && webListedUrl && webListedUrl !== state.url) {
+    webListedUrl = null; webResults = [];
+  }
+  const recent = state.history || [];
+  $("webRecent").innerHTML = recent.length ? "" : '<div class="webRecentItem"><span>Pages you open will be listed here.</span></div>';
+  for (const entry of recent) {
+    const row = document.createElement("div"); row.className = "webRecentItem";
+    row.innerHTML = `<span title="${entry.url}">${entry.title || entry.url.replace(/^https?:\/\//, "")}</span><button class="btn small">Open</button>`;
+    row.querySelector("button").onclick = () => openWebPage(entry.url, entry.title);
+    $("webRecent").appendChild(row);
+  }
+  renderWebResults();
+}
+
+// A control answers with the state that followed it, so one round trip both acts
+// and refreshes — no "did it work?" second poll.
+function applyWebState(data) {
+  webState = { ...(webState || {}), ...data };
+  if (Array.isArray(data.results)) webResults = data.results;
+  renderWeb();
+}
+
+async function pollWeb() {
+  try { applyWebState(await (await fetch("/api/web")).json()); }
+  catch { webState = { ...(webState || {}), available: false }; renderWeb(); }
+}
+
+async function webPost(body, failure) {
+  const r = await fetch("/api/web", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!r.ok || d.ok === false) throw new Error(d.error || failure);
+  return d;
+}
+
+async function openWebPage(url, title) {
+  const text = String(url ?? "").trim();
+  if (!text) return;
+  const looksLikeAddress = /^https?:\/\//i.test(text) || /^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(text);
+  const site = $("webSite").value;
+  toast(looksLikeAddress ? "Opening on the TV…" : `Searching ${site || "the web"}…`);
+  try {
+    const display = $("webDisplay").value || undefined;
+    const d = await webPost(looksLikeAddress || !site
+      ? { action: "open", url: text, title, display }
+      : { action: "open", site, search: text, title, display }, "the laptop refused to open that");
+    $("webUrl").value = "";
+    webResults = [];
+    applyWebState(d);
+    if (d.message) toast(d.message);
+    // A search lands on a results page; show what is there to pick from.
+    if (!looksLikeAddress && site) webPost({ action: "results" }, "").then(applyWebState).catch(() => {});
+  } catch (e) { toast(`Couldn't open that: ${e.message}`); }
+}
+
+async function webRun(control, value) {
+  try { applyWebState(await webPost({ action: control, value }, "the page did not respond")); }
+  catch (e) { toast(e.message); }
+}
+
+async function webWindow(action, value) {
+  try {
+    const d = await webPost({ action, value }, "the page did not respond");
+    if (action === "close") { webResults = []; webState = { ...(webState || {}), open: false }; renderWeb(); }
+    if (d.message) toast(d.message);
+    pollWeb();
+  } catch (e) { toast(e.message); }
+}
+
+function showWeb(open) {
+  $("webHub").hidden = !open;
+  $("rows").style.display = open ? "none" : "";
+  $("libraryBar").hidden = open ? true : $("libraryBar").hidden;
+  clearInterval(webPoll); webPoll = null;
+  if (open) {
+    setMobileNav("web"); pollWeb();
+    // Only while the tab is on screen.  A poll with nothing open never touches the
+    // browser at all, so it stays cheap — and it notices a page opened elsewhere.
+    webPoll = setInterval(() => { if (!$("webHub").hidden) pollWeb(); }, 3000);
+    $("webHub").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+$("webOpen").onclick = () => openWebPage($("webUrl").value.trim());
+$("webUrl").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("webOpen").click(); } };
+$("webSite").onchange = () => renderWebTiles();
+$("webDisplay").onchange = () => { if (webState?.open) webWindow("display", $("webDisplay").value); };
+$("webBtn").onclick = () => { leaveOverlays(); showWeb(true); };
+$("mobileWeb").onclick = () => { leaveOverlays(); showWeb(true); scrollTopSoon(); };
+
+$("subSearch").onclick = searchSubtitles;
+$("subQuery").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); searchSubtitles(); } };
+$("subHideHi").onchange = () => renderSubResults();
+$("outputSelect").onchange = async () => { await playerAction("audio-output", null, $("outputSelect").value); refreshSoundDevices(true); };
+$("btRefresh").onclick = () => refreshSoundDevices(true);
+$("miniOpen").onclick = () => setPlayerPanel(true, true);
+$("miniToggle").onclick = (e) => { e.stopPropagation(); playerAction("toggle"); };
+$("displaySelect").onchange = () => playerAction("display-select", null, $("displaySelect").value);
+// Show the target time while dragging; the seek itself still fires on release.
+$("seek").oninput = () => $("seekPos").textContent = fmtT(Number($("seek").value));
+$("seek").onchange = () => playerAction("seek", null, $("seek").value);
 // ---------- downloads drawer ----------
+function downloadStatus(t) {
+  const paused = /paused|stopped/i.test(t.state) && t.progress < 1;
+  // A download whose file already sits in ~/Media is finished, whatever
+  // qBittorrent thinks: Radarr/Sonarr simply moved it out from under the
+  // torrent.  Showing that as a stalled 0% bar is the confusing part.
+  if (t.inLibrary) return { group: "done", chip: "In your library", tone: "ok",
+    note: `Already saved as “${prettyTitle(t.inLibrary.name)}” — you can watch it now. This leftover download entry is safe to remove; the file stays.` };
+  if (/missing/i.test(t.state)) return { group: "attention", chip: "Files missing", tone: "warn",
+    note: "qBittorrent cannot find this download's files, and they are not in your library either." };
+  if (/error/i.test(t.state)) return { group: "attention", chip: "Error", tone: "warn",
+    note: "qBittorrent reported an error for this download." };
+  if (t.progress >= 1) return { group: "done", chip: "Complete", tone: "ok" };
+  if (paused) return { group: "active", chip: "Paused", tone: "" };
+  if (/metaDL/i.test(t.state)) return { group: "active", chip: "Finding metadata", tone: "live" };
+  if (/stalled/i.test(t.state)) return { group: "active", chip: "Stalled", tone: "",
+    note: "No seeds are answering right now. It resumes on its own if one appears." };
+  return { group: "active", chip: pct(t.progress), tone: "live" };
+}
 async function pollDownloads() {
   try {
     const list = await (await fetch("/api/downloads")).json();
     const speed = list.reduce((a, t) => a + t.dlspeed, 0);
-    $("dlInd").textContent = `↓ ${list.length}${speed ? " · " + (speed / 2 ** 20).toFixed(1) + " MB/s" : ""}`;
-    $("dlInd").classList.toggle("active", list.length > 0);
+    const running = list.filter((t) => downloadStatus(t).group === "active" && t.progress < 1);
+    const attention = list.filter((t) => downloadStatus(t).group === "attention");
+    $("dlInd").textContent = `↓ ${running.length}${speed ? " · " + (speed / 2 ** 20).toFixed(1) + " MB/s" : ""}`;
+    $("dlInd").classList.toggle("active", running.length > 0);
     if (!$("dlPanel").classList.contains("open")) return;
+    const remaining = running.reduce((total, t) => total + t.size * (1 - t.progress), 0);
+    $("dlSummary").textContent = !list.length ? ""
+      : running.length ? `${running.length} downloading · ${(speed / 2 ** 20).toFixed(1)} MB/s · ${fmtSize(remaining)} left`
+      : attention.length ? `${attention.length} need${attention.length === 1 ? "s" : ""} attention` : `${list.length} finished`;
+    // Rebuilding the list would destroy an open file/priority panel mid-edit.
+    if ($("dlList").querySelector(".torrentFiles")) return;
     $("dlList").innerHTML = list.length ? "" : '<div class="spin" style="padding:8px 0">qBittorrent is empty.</div>';
-    for (const t of list) {
-      const paused = /paused|stopped/i.test(t.state);
-      const eta = t.eta > 0 && t.eta < 8640000 ? `· ${Math.ceil(t.eta / 60)} min left` : "";
-      const right = paused ? "paused"
-        : t.progress === 1 ? `seeding · ratio ${t.ratio}`
-        : `▲ ${t.seeds}/${t.seedsTotal ?? "?"} seeds · ${(t.dlspeed / 2 ** 20).toFixed(1)} MB/s ${eta}`;
-      const d = document.createElement("div");
-      d.className = "dlItem";
-      const armedT = armed === `torrent:${t.hash}`;
-      d.innerHTML = `<div class="top"><div class="n" title="${t.name}">${t.name}</div>
-          ${t.playable ? '<button class="dlbtn playDl" title="Play on laptop / TV while downloading">▶ TV</button>' : ''}
-          <button class="dlbtn" title="${paused ? "Resume" : "Pause"}">${paused ? "▶" : "⏸"}</button>
-          <button class="dlbtn del" title="Delete torrent + files"
-            ${armedT ? 'style="color:#e05b5b;font-weight:700"' : ""}>${armedT ? "sure?" : "✕"}</button></div>
-        <div class="bar"><i style="width:${t.progress * 100}%${paused ? ";background:#5a6172" : ""}"></i></div>
-        <div class="s"><span>${pct(t.progress)} of ${fmtSize(t.size)}</span><span>${right}</span></div>`;
-      const playBtn = d.querySelector(".playDl");
-      const [pauseBtn, delBtn] = [...d.querySelectorAll("button")].filter((b) => b !== playBtn);
-      if (playBtn) playBtn.onclick = () => playDownload(t.hash, t.name);
-      pauseBtn.onclick = () => torrentAction(t.hash, paused ? "resume" : "pause");
-      delBtn.onclick = () =>
-        armOrRun(`torrent:${t.hash}`, () => torrentAction(t.hash, "delete"), pollDownloads);
-      $("dlList").appendChild(d);
+    for (const [group, label] of [["active", "In progress"], ["attention", "Needs attention"], ["done", "Finished"]]) {
+      const rows = list.filter((t) => downloadStatus(t).group === group);
+      if (!rows.length) continue;
+      const heading = document.createElement("div");
+      heading.className = "dlGroup"; heading.textContent = `${label} · ${rows.length}`;
+      $("dlList").appendChild(heading);
+      for (const t of rows) $("dlList").appendChild(downloadRow(t));
     }
   } catch {}
+}
+function downloadRow(t) {
+  const status = downloadStatus(t);
+  const paused = /paused|stopped/i.test(t.state) && t.progress < 1;
+  const eta = t.eta > 0 && t.eta < 8640000 ? ` · ${Math.ceil(t.eta / 60)} min left` : "";
+  const right = status.group === "done" ? (t.inLibrary ? (t.inLibrary.file.split("/").slice(0, -1).join(" / ") || "Media") : `seeding · ratio ${t.ratio}`)
+    : paused ? "paused"
+    : `${eta ? eta.replace(" · ", "") + " · " : ""}${(t.dlspeed / 2 ** 20).toFixed(1)} MB/s · ▲ ${t.seeds}/${t.seedsTotal ?? "?"} seeds`;
+  const d = document.createElement("div");
+  d.className = `dlItem${status.group === "attention" ? " attention" : ""}`;
+  d.dataset.hash = t.hash;
+  const armedT = armed === `torrent:${t.hash}`;
+  const showBar = status.group === "active";
+  d.innerHTML = `<div class="top"><div class="n" title="${t.name}">${prettyTitle(t.name)}</div><span class="dlChip ${status.tone}">${status.chip}</span></div>
+    ${showBar ? `<div class="bar"><i style="width:${Math.max(t.progress * 100, t.progress ? 1.5 : 0)}%${paused ? ";background:#5a6172" : ""}"></i></div>` : ""}
+    <div class="s"><span>${showBar ? `${pct(t.progress)} of ${fmtSize(t.size)} · ${pct(t.buffered || 0)} continuous` : fmtSize(t.size)}</span><span>${right}</span></div>
+    ${status.note ? `<div class="dlNote">${status.note}</div>` : ""}
+    <div class="dlActions"></div>`;
+  const actions = d.querySelector(".dlActions");
+  const button = (label, title, handler, className = "") => {
+    const b = document.createElement("button");
+    b.className = `dlbtn ${className}`.trim(); b.textContent = label; b.title = title; b.onclick = handler;
+    actions.appendChild(b); return b;
+  };
+  if (t.inLibrary) {
+    button("▶ TV", "Play the library copy on the TV", () => playLaptop({ type:"file", file:t.inLibrary.file, name:t.inLibrary.name }), "primary");
+    button(armedT ? "Remove from list?" : "Remove from list", "Remove this leftover download entry; the file in your library is kept",
+      () => armOrRun(`torrent:${t.hash}`, () => torrentAction(t.hash, "forget"), pollDownloads), armedT ? "del" : "");
+    return d;
+  }
+  if (t.playable) button("▶ TV", "Play on the TV while it downloads", () => playDownload(t.hash, t.name), "primary");
+  if (status.group !== "attention") button("Files", "Choose which files download, and their priority", (e) => toggleTorrentFiles(t.hash, d, e.currentTarget));
+  if (t.progress < 1) button(paused ? "▶ Resume" : "⏸ Pause", paused ? "Resume this download" : "Pause this download",
+    () => torrentAction(t.hash, paused ? "resume" : "pause"));
+  button(armedT ? "Delete files?" : "🗑 Delete", "Delete this torrent and its files",
+    () => armOrRun(`torrent:${t.hash}`, () => torrentAction(t.hash, "delete"), pollDownloads), "del");
+  return d;
+}
+function episodeRangePicker(hash, files, episodes, panel, container) {
+  // A season pack is normally wanted a few episodes at a time; setting that
+  // file by file is the tedious part, and forgetting to switch the rest off
+  // means downloading the whole season anyway.
+  const known = episodes.filter(Boolean);
+  const row = document.createElement("div"); row.className = "episodeRange";
+  row.innerHTML = `<span>Episodes</span>
+    <input type="number" class="epFrom" min="1" max="999" value="${Math.min(...known)}" aria-label="First episode to download">
+    <span>to</span>
+    <input type="number" class="epTo" min="1" max="999" value="${Math.max(...known)}" aria-label="Last episode to download">
+    <button class="dlbtn primary">Download these</button>
+    <small>Everything else in the pack is switched off.</small>`;
+  row.querySelector("button").onclick = async (event) => {
+    const from = +row.querySelector(".epFrom").value, to = +row.querySelector(".epTo").value;
+    const [low, high] = from <= to ? [from, to] : [to, from];
+    const select = files.filter((_, i) => episodes[i] >= low && episodes[i] <= high).map((f) => f.index);
+    const skip = files.filter((_, i) => !(episodes[i] >= low && episodes[i] <= high)).map((f) => f.index);
+    if (!select.length) return toast(`This pack has no episodes between ${low} and ${high}`);
+    const button = event.currentTarget; button.disabled = true; button.textContent = "Applying…";
+    try {
+      const r = await fetch("/api/torrent-file-bulk", { method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ hash, select, skip }) });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "qBittorrent refused the selection");
+      toast(`Downloading ${select.length} episode${select.length === 1 ? "" : "s"} · ${skip.length} skipped`);
+      panel.remove();
+      const filesBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Hide");
+      if (filesBtn) filesBtn.textContent = "Files";
+      pollDownloads();
+    } catch (e) { toast(`Couldn't apply that range: ${e.message}`); button.disabled = false; button.textContent = "Download these"; }
+  };
+  return row;
+}
+async function revealTorrentFiles(hash, tries = 12) {
+  // qBittorrent needs a moment to publish a magnet's file list; keep looking
+  // until the row exists rather than opening an empty drawer.
+  openDownloads();
+  await pollDownloads();
+  const row = $("dlList").querySelector(`.dlItem[data-hash="${hash}"]`);
+  if (!row) return tries ? setTimeout(() => revealTorrentFiles(hash, tries - 1), 1500) : undefined;
+  const filesButton = [...row.querySelectorAll("button")].find((b) => b.textContent === "Files");
+  if (filesButton && !row.querySelector(".torrentFiles")) toggleTorrentFiles(hash, row, filesButton);
+  row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function toggleTorrentFiles(hash, container, button) {
+  const existing = container.querySelector(".torrentFiles");
+  if (existing) { existing.remove(); button.textContent = "Files"; return; }
+  button.textContent = "Hide";
+  const panel = document.createElement("div"); panel.className = "torrentFiles";
+  panel.innerHTML = '<div class="spin">Loading torrent files…</div>';
+  container.appendChild(panel);
+  try {
+    const files = await (await fetch(`/api/torrent-files?hash=${encodeURIComponent(hash)}`)).json();
+    if (!Array.isArray(files)) throw new Error(files.error || "files unavailable");
+    panel.innerHTML = files.length ? "" : '<div class="spin">This torrent does not expose files yet.</div>';
+    const episodes = files.map((f) => +((f.name.match(/S\d{1,2}E(\d{1,3})/i) || [])[1] || 0));
+    if (episodes.some(Boolean)) panel.appendChild(episodeRangePicker(hash, files, episodes, panel, container));
+    for (const f of files) {
+      const row = document.createElement("div"); row.className = "torrentFile";
+      const selected = String(f.priority);
+      row.innerHTML = `<span class="fn" title="${f.name}">${f.name}</span><span>${pct(f.progress)}</span>
+        <select aria-label="Download priority for ${f.name}">
+          <option value="0" ${selected === "0" ? "selected" : ""}>Skip</option>
+          <option value="1" ${selected === "1" ? "selected" : ""}>Normal</option>
+          <option value="6" ${selected === "6" ? "selected" : ""}>High</option>
+          <option value="7" ${selected === "7" ? "selected" : ""}>First</option>
+        </select>`;
+      row.querySelector("select").onchange = async (e) => {
+        const select = e.currentTarget; select.disabled = true;
+        try {
+          const r = await fetch("/api/torrent-file", { method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({ hash, index:f.index, priority:+select.value }) });
+          const body = await r.json(); if (!r.ok || !body.ok) throw new Error(body.error || "qBittorrent refused");
+          toast(select.value === "0" ? "File skipped" : "File priority updated");
+        } catch (err) { toast(`Couldn't update file: ${err.message}`); }
+        finally { select.disabled = false; }
+      };
+      panel.appendChild(row);
+    }
+  } catch (e) {
+    panel.innerHTML = `<div class="spin">Couldn't load files: ${e.message}</div>`;
+  }
 }
 async function playDownload(hash, name) {
   toast("Opening the available part in VLC…");
@@ -830,35 +2363,91 @@ async function playDownload(hash, name) {
     pollPlayer();
   } catch (e) { toast(`Can't play this download yet: ${e.message}`); }
 }
-$("dlInd").onclick = () => { $("dlPanel").classList.toggle("open"); pollDownloads(); };
+function setMobileNav(active) {
+  // Any destination other than Web closes the web panel and restores the rows.
+  if (active !== "web" && !$("webHub").hidden) { $("webHub").hidden = true; $("rows").style.display = ""; }
+  for (const [name, id] of Object.entries({ browse:"mobileDiscover", library:"mobileLibrary", web:"mobileWeb", player:"mobilePlayer", downloads:"mobileDownloads" }))
+    $(id)?.classList.toggle("active", name === active);
+}
+function openDownloads() {
+  // Downloads and the remote are both sheets in the same corner: opening one
+  // replaces the other rather than burying it half-visible.
+  setPlayerPanel(false);
+  $("dlPanel").classList.add("open"); $("dlInd").setAttribute("aria-expanded", "true");
+  setMobileNav("downloads"); pollDownloads();
+}
+function closeDownloads() {
+  $("dlPanel").classList.remove("open"); $("dlInd").setAttribute("aria-expanded", "false");
+  setMobileNav(uiStore.getState().mode === "library" ? "library" : "browse");
+}
+$("dlInd").onclick = () => $("dlPanel").classList.contains("open") ? closeDownloads() : openDownloads();
+$("dlClose").onclick = closeDownloads;
 async function torrentAction(hash, action) {
   try {
     const r = await (await fetch("/api/torrent", { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hash, action }) })).json();
     if (!r.ok) throw new Error(r.error || "qBittorrent refused");
-    toast(action === "delete" ? "Deleted torrent + files" : `${action}d`);
+    toast({ delete: "Deleted torrent + files", forget: "Removed the entry · library file kept",
+            pause: "Paused", resume: "Resumed" }[action] || "Done");
   } catch (e) { toast(`${action} failed: ${e.message}`); }
   pollDownloads(); pollState();
 }
 
 // ---------- wiring ----------
-$("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
 window.addEventListener("popstate", () => {
   // Back is the canonical close action for a detail view. Do not call
   // history.back() again here: this event already represents that navigation.
   if ($("modal").classList.contains("open")) closeModal(true);
 });
+$("homeBack").onclick = () => {
+  // Match the browser Back affordance while giving in-app state (which does
+  // not always create a history entry) the expected visible step backwards.
+  if ($("modal").classList.contains("open")) {
+    if ($("sources").classList.contains("open")) { $("sources").classList.remove("open"); remember({ sources:null }); return; }
+    return closeModal();
+  }
+  if ($("dlPanel").classList.contains("open")) return closeDownloads();
+  if ($("playerHub").classList.contains("open")) return setPlayerPanel(false);
+  // Never send a TV Catalogs user away to an unrelated prior website.  Only
+  // history entries this app explicitly created are safe to pop.
+  if (history.state?.tvDetail) return history.back();
+  loadHome();
+};
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("player").classList.contains("open")) closePlayer();
-  else if ($("sources").classList.contains("open")) $("sources").classList.remove("open");
+  if ($("sources").classList.contains("open")) { $("sources").classList.remove("open"); remember({ sources:null }); }
+  else if ($("dlPanel").classList.contains("open")) closeDownloads();
+  else if ($("playerHub").classList.contains("open")) setPlayerPanel(false);
   else closeModal();
 });
 
 let deb;
-$("search").oninput = (e) => { clearTimeout(deb); const q = e.target.value.trim(); remember({ search:q, mode:"discover" }); deb = setTimeout(() => doSearch(q), 450); };
-$("discoverBtn").onclick = () => { $("discoverBtn").classList.add("active"); $("libraryBtn").classList.remove("active"); remember({mode:"discover",search:""}); loadHome(); };
-$("libraryBtn").onclick = loadLibrary;
+$("search").oninput = (e) => {
+  clearTimeout(deb);
+  // Results render into #rows, which the open detail page hides — so a search
+  // started from a title page must close that page first.
+  if ($("modal").classList.contains("open")) closeModal();
+  const q = e.target.value.trim(); remember({ search:q, mode:"discover" });
+  deb = setTimeout(() => doSearch(q), 450);
+};
+$("discoverBtn").onclick = () => { leaveOverlays(); $("discoverBtn").classList.add("active"); $("libraryBtn").classList.remove("active"); remember({mode:"discover",search:""}); loadHome(); };
+$("libraryBtn").onclick = () => { leaveOverlays(); loadLibrary(); };
+function leaveOverlays() {
+  // A destination in the bottom bar is a destination: whatever is layered on
+  // top — a series/movie detail, the sources list, a sheet — closes first, so
+  // "Library" always lands on the library instead of on the page you were
+  // already staring at.
+  closeDownloads();
+  setPlayerPanel(false);
+  if ($("modal").classList.contains("open")) closeModal();
+}
+// Closing a detail restores its saved scroll position on the next frame, so
+// the jump to the top of the new view has to come after that.
+const scrollTopSoon = () => requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top:0, behavior:"smooth" })));
+$("mobileDiscover").onclick = () => { leaveOverlays(); $("discoverBtn").click(); scrollTopSoon(); };
+$("mobileLibrary").onclick = () => { leaveOverlays(); loadLibrary(); scrollTopSoon(); };
+$("mobilePlayer").onclick = () => { closeDownloads(); if ($("modal").classList.contains("open")) closeModal(); const open = !$("playerHub").classList.contains("open"); setPlayerPanel(open, open); setMobileNav(open ? "player" : (uiStore.getState().mode === "library" ? "library" : "browse")); };
+$("mobileDownloads").onclick = () => $("dlPanel").classList.contains("open") ? closeDownloads() : openDownloads();
 
 $("redshift").onclick = async () => {
   try {
@@ -877,7 +2466,9 @@ $("addonBtn").onclick = async () => {
 
 function refreshBadges() {
   document.querySelectorAll(".card[data-imdb]").forEach((el) => {
-    const old = el.querySelector(".badge"); if (old) old.remove();
+    // Only the download/library state badge is ours to replace: a library card
+    // also carries its own queue, manage and watched controls.
+    const old = el.querySelector(".badge.state"); if (old) old.remove();
     const b = badge(state[el.dataset.imdb]);
     if (b) el.insertAdjacentHTML("afterbegin", b);
   });
@@ -897,6 +2488,9 @@ let scrollTimer;
 window.addEventListener("scroll", () => {
   clearTimeout(scrollTimer);
   scrollTimer = setTimeout(() => {
+    // A detail page scrolls the same window; recording it here would replace
+    // the shelf position we restore when that page closes.
+    if (document.body.classList.contains("detail-open")) return;
     const mode = uiStore.getState().mode;
     const scroll = { ...uiStore.getState().scroll, [mode]: window.scrollY };
     remember({ scroll });
@@ -905,6 +2499,7 @@ window.addEventListener("scroll", () => {
 
 async function restoreSession() {
   const ui = uiStore.getState();
+  setPlayerPanel(false);
   $("search").value = ui.search;
   if (ui.mode === "library") {
     await loadLibrary();
@@ -912,13 +2507,25 @@ async function restoreSession() {
     $("discoverBtn").classList.add("active"); $("libraryBtn").classList.remove("active");
     await doSearch(ui.search);
   } else await loadHome();
-  const detail = ui.detail;
+  // A URL is the portable source of truth for the open title. Local storage
+  // restores browse context, but a copied URL or a hard refresh must still
+  // open the same routed detail screen.
+  let detail = ui.detail;
+  const route = location.hash.match(/^#(movie|series)\/(tt\d+)$/);
+  if (route) {
+    try { detail = await (await fetch(`/api/meta?addon=${encodeURIComponent(CINE)}&type=${route[1]}&id=${route[2]}`)).json(); }
+    catch { /* local persisted detail remains a useful offline fallback */ }
+  }
   if (detail) await openModal(detail, true);
-  if (detail && ui.sources) await openSources(ui.sources.season, ui.sources.episode);
-  requestAnimationFrame(() => window.scrollTo({ top: uiStore.getState().scroll[uiStore.getState().mode] || 0, behavior:"instant" }));
+  if (detail && ui.sources) await openSources(ui.sources.season, ui.sources.episode, ui.sources.scope || "episode");
+  if (!detail) requestAnimationFrame(() => window.scrollTo({ top: uiStore.getState().scroll[uiStore.getState().mode] || 0, behavior:"instant" }));
 }
 // Inline handlers in dynamically-rendered episode controls need module exports.
-Object.assign(window, { playEpisode, deleteFile, closePlayer });
+// This script is a module, so its functions are not globals: anything an inline
+// onerror/onclick in generated markup calls has to be published here. retryThumb
+// was silently unreachable, which is why a not-yet-generated Library thumbnail
+// never came back on its own.
+Object.assign(window, { playEpisode, deleteFile, queueEpisode, markEpisodeWatched, openSources, retryThumb, posterFallback });
 pollState().then(restoreSession);
 pollDownloads(); pollSpace(); pollPlayer();
 setInterval(pollState, 10000);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PlayerState, RpcRequest, type PlayerCommand } from "../core/contracts.js";
+import { DisplayList, PlayerState, RpcRequest, TrackList, type PlayerCommand } from "../core/contracts.js";
 import { UpstreamError, fetchJson } from "../core/http.js";
 
 type RpcResponse = { jsonrpc: "2.0"; id: string; result?: unknown; error?: { code: number; message: string; data?: unknown } };
@@ -18,6 +18,9 @@ export class PlayerRpc {
   }
 
   async state() { return PlayerState.parse(await this.call("player.getState")); }
+  async subtitles() { return TrackList.parse(await this.call("player.getSubtitles")); }
+  async audioTracks() { return TrackList.parse(await this.call("player.getAudioTracks")); }
+  async displays() { return DisplayList.parse(await this.call("player.getDisplays")); }
   async command(command: PlayerCommand, value?: string | number) {
     return this.call("player.command", { command, ...(value !== undefined ? { value } : {}) });
   }

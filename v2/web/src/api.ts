@@ -6,8 +6,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) { const data = await response.json().catch(() => null); throw new Error(data?.error?.message ?? `Request failed (${response.status})`); }
   return response.json() as Promise<T>;
 }
+export type TrackList = { items: Array<{ id: string; name: string; current: boolean }>; external?: boolean; message?: string | null };
+export type DisplayList = { items: Array<{ output: string; label: string; primary: boolean; current: boolean }>; current?: string | null; message?: string | null };
+export type PlayerTracks = { subtitles: TrackList; audio: TrackList; displays: DisplayList };
+
 export const api = {
   health: () => request<Health>("/api/v2/health"),
   player: () => request<Player>("/api/v2/player"),
+  tracks: () => request<PlayerTracks>("/api/v2/player/tracks"),
   command: (command: string, value?: string | number) => request("/api/v2/player/commands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command, value }) }),
 };

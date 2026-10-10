@@ -12,19 +12,42 @@ v2/data/
 catalog/node_modules/
 # poster cache, regenerated on demand
 catalog/thumbs/
-# personal watch history / resume positions
+# personal watch history / resume positions, and the append-only session log
 catalog/watch.json
+catalog/watch-log.json
+# what's in the library, what was played/queued/browsed, personal ratings
+catalog/direct-downloads.json
+catalog/library-matches.json
+catalog/player-session.json
+catalog/playlists.json
+catalog/ratings.json
+catalog/web-history.json
+catalog/web-window.json
 
 # --- vendored upstream reference, kept on disk only ---
 # github.com/AdrienPoupa/docker-compose-nas — the patterns this stack was built from
 reference/
 
 # --- local tooling ---
-# browser-automation profile + screenshots (~/web/browser)
-.drive/
+# browser-automation runtime (~/web/browser).  The plugins and skills under
+# .drive/ are app source now — the Web-on-the-TV remote is written there — so
+# only the generated state is ignored.
+.drive/artifacts/
+.drive/.chrome-profile/
+.drive/.tab-claims.json
+# holds this app's local credentials
+.drive/config.json
+.drive/.responses/
+.drive/.usage-logs/
+.drive/.daemon.log
+.drive/agent-workspace/
 .claude/settings.local.json
 __pycache__/
 *.pyc
 node_modules/
 dist/
 *.log
+# Pi install scripts hold Wi-Fi passphrases; the 4 GB Arch tarball they unpack
+.pi-image/
+ArchLinuxARM-*.tar.gz
+.drive/play-agent.service

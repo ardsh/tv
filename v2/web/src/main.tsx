@@ -2,7 +2,7 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { NavLink, BrowserRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Player } from "./api";
+import { api, type Player, type TrackList } from "./api";
 import { usePreferences } from "./store";
 import "./styles.css";
 
@@ -23,6 +23,33 @@ function LiveEvents() {
   return null;
 }
 
+type Run = (command: string, value?: string | number) => void;
+
+function TrackSelect({ label, list, onSelect, empty }: { label: string; list?: TrackList; onSelect: (id: string) => void; empty: string }) {
+  const items = list?.items ?? [];
+  return <label className="track"><span>{label}</span>
+    <select value={items.find((t) => t.current)?.id ?? ""} disabled={!items.length} onChange={(e) => onSelect(e.target.value)}>
+      {items.length ? items.map((t) => <option key={t.id} value={t.id}>{t.name}</option>) : <option value="">{empty}</option>}
+    </select>
+    {list?.message && <small>{list.message}</small>}
+  </label>;
+}
+
+function Tracks({ playing, run }: { playing: boolean; run: Run }) {
+  const tracks = useQuery({ queryKey: ["tracks"], queryFn: api.tracks, enabled: playing, refetchInterval: 15_000 });
+  const displays = tracks.data?.displays.items ?? [];
+  return <div className="tracks">
+    <TrackSelect label="Subtitles" list={tracks.data?.subtitles} empty="No subtitle tracks" onSelect={(id) => run("subtitle.select", id)}/>
+    <TrackSelect label="Audio track" list={tracks.data?.audio} empty="No audio tracks" onSelect={(id) => run("audio.select", id)}/>
+    {/* One monitor means there is nothing to choose. */}
+    {displays.length > 1 && <label className="track"><span>Display</span>
+      <select value={displays.find((d) => d.current)?.output ?? ""} onChange={(e) => run("display.select", e.target.value)}>
+        {displays.map((d) => <option key={d.output} value={d.output}>{d.label}</option>)}
+      </select>
+    </label>}
+  </div>;
+}
+
 function PlayerPanel() {
   const expanded = usePreferences((s) => s.playerExpanded);
   const setExpanded = usePreferences((s) => s.setPlayerExpanded);
@@ -36,6 +63,7 @@ function PlayerPanel() {
       <div className="seek"><span>{clock(state?.position)}</span><input type="range" min="0" max={state?.duration ?? 100} value={state?.position ?? 0} disabled={!state?.playing || !state?.duration} onChange={(e) => command.mutate({ command: "seek", value: Number(e.target.value) })}/><span>{clock(state?.duration)}</span></div>
       <div className="controls"><button title="Back 10 seconds" onClick={() => command.mutate({ command: "back" })}>↺</button><button title="Play or pause" onClick={() => command.mutate({ command: "toggle" })}>{state?.paused ? "▶" : "⏸"}</button><button title="Forward 10 seconds" onClick={() => command.mutate({ command: "forward" })}>↻</button><button title="Toggle fullscreen" onClick={() => command.mutate({ command: "fullscreen" })}>⛶</button><span/><button title="Previous track" onClick={() => command.mutate({ command: "prev" })}>⏮</button><button title="Stop" onClick={() => command.mutate({ command: "stop" })}>■</button><button title="Next track" onClick={() => command.mutate({ command: "next" })}>⏭</button></div>
       <label className="volume">🔊 <input type="range" min="0" max="100" value={state?.systemVolume?.percent ?? 0} disabled={!state?.systemVolume?.available} onChange={(e) => command.mutate({ command: "system.volume.set", value: Number(e.target.value) })}/><span>{state?.systemVolume?.percent ?? "—"}%</span></label>
+      <Tracks playing={!!state?.playing} run={(name, value) => command.mutate({ command: name, value })}/>
       {command.error && <p className="error">{command.error.message}</p>}
     </div>}
   </section>;

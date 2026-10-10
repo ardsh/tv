@@ -28,7 +28,14 @@ app.get("/api/v2/health", async () => ({
 
 app.get("/api/v2/player", async () => player.state());
 
-const commandSchema = z.object({ command: z.enum(["toggle", "pause", "resume", "stop", "back", "forward", "prev", "next", "seek", "fullscreen", "subtitle.select", "playlist.add", "system.volume.set"]), value: z.union([z.string(), z.number()]).optional() });
+// Tracks and displays change only when the user opens the remote, so they are
+// deliberately a separate call rather than weighing down every state poll.
+app.get("/api/v2/player/tracks", async () => {
+  const [subtitles, audio, displays] = await Promise.all([player.subtitles(), player.audioTracks(), player.displays()]);
+  return { subtitles, audio, displays };
+});
+
+const commandSchema = z.object({ command: z.enum(["toggle", "pause", "resume", "stop", "back", "forward", "prev", "next", "seek", "fullscreen", "subtitle.select", "audio.select", "display.select", "playlist.add", "system.volume.set"]), value: z.union([z.string(), z.number()]).optional() });
 app.post("/api/v2/player/commands", async (request, reply) => {
   const body = commandSchema.parse(request.body);
   const result = await player.command(body.command as PlayerCommand, body.value);
