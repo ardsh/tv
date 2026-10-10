@@ -19,7 +19,7 @@ journalctl -u tvd -u mpv -n 50
 |---|---|---|
 | mpv | `mpv.service`, `/usr/local/bin/mpv`, config `/opt/tv/mpv/mpv.conf` | Idle player, black screen, IPC `/run/tv/mpv.sock`. **Built locally against `ffmpeg-rpi`** (repo mpv can't reach the HEVC decoder) |
 | tvd | `tvd.service`, `/opt/tv/tvd.py` (one file, stdlib) | API on :7676 (loopback + LAN only), CEC remote, marks |
-| page | `/opt/tv/index.html` | Phone remote at `http://<pi>:7676/` |
+| page | `/opt/tv/index.html` | Phone remote at `http://<pi>:7676/`: tabs Home / Find / Library, a mini player on every view (tap → full player: seek, subtitle + audio chips, timing), Stremio-style show pages (Continue/Next button, episode thumbnails, ✓ watched). Library = `GET /shows` (shows grouped by folder with what's next, films); a library folder/film is matched to its catalog id once in the background (`state/library-ids.json`) so title pages see files that weren't grabbed here. `POST /mark/<key> {watched}`; `GET /tracks` |
 | sound | PipeWire + WirePlumber (alarm's user session, lingering) | mpv and Spotify → TV HDMI or a Bluetooth speaker; `tv audio`, `tv bt scan` → `tv pair <mac>`, `wpctl status`. Bluetooth audio needs `~/.config/wireplumber/wireplumber.conf.d/80-headless-bluetooth.conf` (seat monitoring off) |
 | Spotify | `librespot.service` | Spotify Connect device "Pi TV" (Premium); logs in from the phone |
 | links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon). Downloads live in `/media/tv/subs/<sha1(key)[:16]>/`; the subtitle choice (track/off + timing) is kept in the item's mark (`sub`, `sub_delay`, `sub_at`) and restored on every play (`Player._attach_subs`); an unset episode inherits the show's last choice; no track in the preferred language → the best match is downloaded and switched on, and the next episode's is fetched ahead (`config.json` `auto_subs: false` turns that off). Ranking: OpenSubtitles file hash, release group, source, fps, words. mpv prefers English (`slang`) |
@@ -55,7 +55,7 @@ journalctl -u tvd -u mpv -n 50
   H.264 is software-decoded.
 - Remote keys that reach the Pi: arrows, OK, back, play, pause, stop, rewind,
   fast-forward. Every press is logged as `remote.key` in the event log.
-  Keys only come while the TV considers us the *active source*; if the TV says
+  Keys only come while the TV considers us the *active source*; tvd started while the TV was off finds no adapter and keeps looking (`cec.found_late`); if the TV says
   "Not Available", check `tv events --event cec.` and the follower (Cec._follow).
   Don't run `cec-ctl --playback …` by hand: re-registering makes the TV drop us.
 - The TV keeps volume/mute/channel for itself. What reaches us and what it does:

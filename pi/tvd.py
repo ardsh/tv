@@ -480,7 +480,9 @@ class Player:
             want_file = files[-1]
         try:
             for path in files:
-                m.cmd("sub-add", path, "select" if path == want_file else "auto")
+                lang = sub_file_lang(path)
+                m.cmd("sub-add", path, "select" if path == want_file else "auto",
+                      f"{LANG_NAMES.get(lang, lang)} (downloaded)", lang)
             if want_file and want_file not in files and os.path.exists(want_file):
                 m.cmd("sub-add", want_file, "select")      # a sidecar next to the file
             if pick == "off":
@@ -726,11 +728,34 @@ class Player:
                 continue
             items.append({"key": key, "name": m.get("name") or item_name(key), "position": m.get("position"),
                           "duration": m.get("duration"), "updatedAt": m.get("updatedAt")})
+        have = {i["key"] for i in items}
+        try:
+            shows, _ = library_groups(self.marks)
+        except OSError:
+            shows = []
+        for sh in shows:               # finished an episode: the show stays, with its next one
+            n = sh["next"]
+            if n and n["kind"] == "next" and n["key"] not in have:
+                items.append({"key": n["key"], "name": item_name(n["key"]), "position": 0, "duration": None,
+                              "updatedAt": sh["updatedAt"], "next": True})
         items.sort(key=lambda i: i["updatedAt"] or "", reverse=True)
         return items[:12]
 
+    def set_watched(self, key, watched):
+        with self.lock:
+            m = self.marks.setdefault(key, {})
+            if watched:
+                m.update(finished=True, position=m.get("duration") or m.get("position") or 0, updatedAt=now())
+            else:
+                m.update(finished=False, position=0, updatedAt=now())
+            self._save_marks()
+        event("mark.watched" if watched else "mark.unwatched", key=key)
+        return {"ok": True, "key": key, "finished": bool(watched)}
+
     def status(self):
         s = dict(self.session)
+        if s.get("queue"):
+            s["next_name"] = item_name(s["queue"][0])
         for k in ("position", "duration"):
             if s.get(k) is not None:
                 s[k] = round(s[k], 1)
@@ -1009,6 +1034,18 @@ class Catalog:
             ident = v.get("identity") or {}
             if ident.get("id") == tid:
                 mine[ident_id(ident)] = v
+        for ref in lib_refs_for(tid):          # files we have that weren't grabbed here
+            for i in library():
+                key = i["key"]
+                if i.get("fetching"):
+                    continue
+                ep = EPISODE_RE.search(os.path.basename(key))
+                if ep and show_dir(key) == ref:
+                    mine.setdefault(f"{tid}:{int(ep[1])}:{int(ep[2])}", {"dest": key[5:], "hash": None, "keep": True,
+                                                                          "state": "done"})
+                elif key == ref:
+                    mine.setdefault(tid, {"dest": key[5:], "hash": None, "keep": True, "state": "done"})
+
         def local(vid):
             f = mine.get(vid)
             if not f:
@@ -1870,7 +1907,108 @@ def show_dir(key):
     d = os.path.dirname(key[5:])
     if re.fullmatch(r"(?i)(season|series|s)[ ._-]?\d+", os.path.basename(d)):
         d = os.path.dirname(d)
+    if "/" not in d:                   # 'Shows/Name.S01E02.mkv': no folder of its own, group by name
+        name = re.sub(r"\s*S\d+E\d+.*$", "", pretty_name(os.path.basename(key))).strip()
+        d = f"{d}/{name}" if d not in ("", ".") else name
     return d
+
+
+# ---------------------------------------------------------------- library as shows and films
+
+def library_groups(marks):
+    """The library the way a person thinks of it: shows (episodes in order, what's
+    next) and films. Still-fetching kept items are included, flagged."""
+    shows, films = {}, []
+    for i in library():
+        key, m = i["key"], marks.get(i["key"])
+        d = show_dir(key)
+        if d:
+            ep = EPISODE_RE.search(os.path.basename(key))
+            sh = shows.setdefault(d, {"dir": d, "name": os.path.basename(d), "episodes": []})
+            sh["episodes"].append({"key": key, "season": int(ep[1]), "episode": int(ep[2]), "name": i["name"],
+                                   "size": i["size"], "fetching": i.get("fetching"), "mark": m})
+        else:
+            films.append({**i, "mark": m})
+    for sh in shows.values():
+        sh["episodes"].sort(key=lambda e: (e["season"], e["episode"]))
+        sh["next"] = next_up(sh["episodes"])
+        sh["unwatched"] = sum(1 for e in sh["episodes"] if not (e["mark"] or {}).get("finished"))
+        sh["updatedAt"] = max(((e["mark"] or {}).get("updatedAt") or "") for e in sh["episodes"])
+    return list(shows.values()), films
+
+
+def next_up(eps):
+    """What to put on for a show: the episode in progress, else the one after the
+    last finished, else the first unwatched. None when every episode is watched."""
+    touched = [e for e in eps if (e["mark"] or {}).get("updatedAt")]
+    if touched:
+        last = max(touched, key=lambda e: e["mark"]["updatedAt"])
+        if not last["mark"].get("finished") and (last["mark"].get("position") or 0) > 30:
+            return {**_ep_ref(last), "kind": "resume", "position": last["mark"]["position"],
+                    "duration": last["mark"].get("duration")}
+        after = eps[eps.index(last) + 1:]
+        nxt = next((e for e in after if not (e["mark"] or {}).get("finished")), None)
+        if nxt:
+            return {**_ep_ref(nxt), "kind": "next"}
+    first = next((e for e in eps if not (e["mark"] or {}).get("finished")), None)
+    return {**_ep_ref(first), "kind": "start"} if first else None
+
+
+def _ep_ref(e):
+    return {"key": e["key"], "season": e["season"], "episode": e["episode"]}
+
+
+_lib_ids = None
+_lib_pending = {}
+_lib_lock = threading.Lock()
+
+
+def lib_id(ref, key):
+    """Catalog id for a show folder or a film key, so a library poster opens the full
+    title page. Grabs know it; anything else is looked up once in the background
+    (cached in state/library-ids.json; None = looked, no match)."""
+    global _lib_ids
+    with _lib_lock:
+        if _lib_ids is None:
+            _lib_ids = read_json("library-ids.json", {})
+        if ref in _lib_ids:
+            return _lib_ids[ref]
+        v = FETCHER.by_key(key) if FETCHER else None
+        if v and (v.get("identity") or {}).get("id"):
+            _lib_ids[ref] = v["identity"]["id"]
+            write_json("library-ids.json", _lib_ids)
+            return _lib_ids[ref]
+        if not _lib_pending:
+            threading.Thread(target=_lib_lookup, daemon=True).start()
+        _lib_pending[ref] = key
+    return None
+
+
+def _lib_lookup():
+    time.sleep(0.5)                    # let a page's worth of refs queue up
+    while True:
+        with _lib_lock:
+            if not _lib_pending:
+                return
+            ref, key = next(iter(_lib_pending.items()))
+        try:
+            found = identity_for(key)[0]["id"]
+        except FileNotFoundError:
+            found = None               # no catalog match: don't ask again
+        except Exception:  # noqa: BLE001 — offline or catalog down: ask again next time
+            with _lib_lock:
+                _lib_pending.clear()
+            return
+        with _lib_lock:
+            _lib_pending.pop(ref, None)
+            _lib_ids[ref] = found
+            write_json("library-ids.json", _lib_ids)
+
+
+def lib_refs_for(tid):
+    """Library show folders / film keys known to be catalog id tid."""
+    with _lib_lock:
+        return [r for r, i in (_lib_ids or read_json("library-ids.json", {})).items() if i == tid]
 
 
 def os_hash(path):
@@ -1926,6 +2064,18 @@ def sub_tracks(player, key):
     return [{"id": t["id"], "lang": t.get("lang"), "title": t.get("title"), "selected": bool(t.get("selected")),
              "external": bool(t.get("external")), "forced": bool(t.get("forced"))}
             for t in tracks if t.get("type") == "sub"]
+
+
+def track_view(player):
+    """What's playing's subtitle and audio tracks, and subtitle timing: no network."""
+    s = player.session
+    if not s.get("key") or s.get("state") == "stopped":
+        return {"sub": [], "audio": [], "sub_delay": 0}
+    tracks = player.mpv.get("track-list", []) or []
+    return {"sub": sub_tracks(player, s["key"]),
+            "audio": [{"id": t["id"], "lang": t.get("lang"), "title": t.get("title"), "selected": bool(t.get("selected")),
+                       "channels": t.get("demux-channel-count")} for t in tracks if t.get("type") == "audio"],
+            "sub_delay": player.mpv.get("sub-delay", 0) or 0}
 
 
 def subs_answer(key, cfg, player, lang=None):
@@ -2879,6 +3029,20 @@ class Cec:
         self.last_logged = {}          # code -> last time it was logged
         if self.dev:
             threading.Thread(target=self._run, daemon=True, name="cec").start()
+        elif cfg.get("cec", "auto") == "auto":
+            threading.Thread(target=self._wait_for_tv, daemon=True, name="cec-wait").start()
+
+    def _wait_for_tv(self):
+        """tvd started while the TV was off (its HDMI port reads disconnected, so no
+        adapter is found): keep looking, and start the remote once the TV is on —
+        else the remote stays dead until the next restart (2026-10-10)."""
+        while not self.dev:
+            time.sleep(5)
+            dev, idx = self._find_adapter("auto")
+            if dev:
+                self.dev, self.idx = dev, idx
+                event("cec.found_late", dev=dev)
+                threading.Thread(target=self._run, daemon=True, name="cec").start()
 
     @staticmethod
     def _find_adapter(choice):
@@ -3253,6 +3417,15 @@ class Api(BaseHTTPRequestHandler):
         elif u.path == "/library":
             marks = p.marks
             self._send(200, [{**i, "mark": marks.get(i["key"])} for i in library()])
+        elif u.path == "/shows":
+            shows, films = library_groups(p.marks)
+            for sh in shows:
+                sh["id"] = lib_id(sh["dir"], sh["episodes"][0]["key"])
+            for f in films:
+                f["id"] = lib_id(f["key"], f["key"]) if not f.get("fetching") else None
+            self._send(200, {"shows": shows, "films": films})
+        elif u.path == "/tracks":
+            self._send(200, track_view(p))
         elif u.path == "/shelves":
             lib = [i for i in library() if not i.get("fetching")]   # those live under Downloads
             shelves = [{"shelf": "Continue watching", "items": p.continue_list()}]
@@ -3453,6 +3626,8 @@ class Api(BaseHTTPRequestHandler):
                 self._send(200, install_sub(last["key"], pick[0], p))
             else:
                 self._send(200, install_sub(b.get("key") or p.session.get("key"), b, p))
+        elif u.path.startswith("/mark/"):
+            self._send(200, p.set_watched(unquote(u.path[6:]), bool(b.get("watched", True))))
         elif re.fullmatch(r"/fetch/[0-9a-f]{40}/keep", u.path):
             self._send(200, FETCHER.keep(u.path.split("/")[2]))
         else:
