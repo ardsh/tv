@@ -1,0 +1,16 @@
+[Unit]
+Description=mpv — the TV output (idle player, IPC at /run/tv/mpv.sock)
+After=systemd-tmpfiles-setup.service sound.target
+
+[Service]
+User=alarm
+Group=alarm
+SupplementaryGroups=video render audio
+Slice=tv.slice
+ExecStart=/usr/local/bin/mpv --config-dir=/opt/tv/mpv
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

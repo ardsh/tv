@@ -1,0 +1,21 @@
+[Unit]
+Description=Spotify Connect — the box shows up as "Pi TV" in the Spotify app (Premium)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=alarm
+Group=alarm
+SupplementaryGroups=audio
+Slice=tv.slice
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+# Login happens from the phone via zeroconf (pick "Pi TV" in Spotify); credentials
+# are cached so it stays signed in. Audio goes through PipeWire: TV or the JBL.
+ExecStart=/usr/bin/librespot --name "Pi TV" --device-type tv --backend alsa --device pipewire \
+  --bitrate 320 --initial-volume 70 --cache /home/alarm/.cache/librespot --disable-audio-cache
+Restart=always
+RestartSec=5
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

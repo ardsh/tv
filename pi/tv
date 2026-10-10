@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""tv — CLI over tvd's API. Every command prints JSON; exit code 1 on failure.
+
+  tv status                      the whole world
+  tv ls                          library with marks
+
+  tv find <words>                search titles (Cinemeta)        -> [{id, type, name, year}]
+  tv title <tt…>                 meta, episodes, what we hold
+  tv sources <tt…> [-s 2 -e 3]   ranked sources, numbered; saved to state/last-sources.json
+  tv sources <tt…> -s 2 --pack   whole-season packs (then `tv grab N` downloads the season)
+  tv grab <n> [--play] [--no-wake] [--why "…"]
+                                 download source #n from the last list (kept in the library);
+                                 --play starts it on the TV as soon as ~5 % is in
+  tv stream <n> [--no-wake]      Play without keeping: temporary, deleted after it's watched
+  tv grab <magnet|infohash>      a pasted magnet always works
+  tv fetches                     what's downloading (progress, buffer, playable, rate)
+  tv keep <hash>                 a Play-only fetch becomes a library item
+  tv unfetch <hash>              stop + delete the data and its library name
+  tv play <key|name words>       e.g. `tv play enola` (unique match) — resumes automatically
+  tv play <https://…>            a YouTube/Twitch/any yt-dlp link, straight to the TV
+  tv play                        resume Continue Watching #1
+  tv play --no-wake ...          don't turn the TV on / switch input (agent testing)
+  tv pause | tv resume | tv toggle
+  tv seek +30 | -10 | 3600       relative or absolute seconds
+  tv next | tv prev | tv stop
+  tv vol +5 | -5 | 80
+  tv sub [next|<id>|no] | tv aud [next|<id>]     cycle/select tracks already there
+  tv subs [lang] [--key K]       find subtitles for what's playing (your languages first), numbered
+  tv subs get <n>                download #n and switch to it live
+  tv audio                       outputs (TV, Bluetooth speaker) and known speakers
+  tv audio <id>                  send sound there
+  tv bt scan                     look for devices in pairing mode (~20 s), then `tv audio` lists them
+  tv pair <mac>                  pair + trust + connect one of them
+  tv bt connect|disconnect <mac>
+  tv events [--since 2d] [--event play.]
+  tv forget <key>                drop the remembered position
+  tv rm <key>                    delete the file (confined to the library)
+"""
+import json, os, sys, urllib.request, urllib.error
+from urllib.parse import quote
+
+API = os.environ.get("TV_API", "http://127.0.0.1:7676")
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(API + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        return json.load(e)
+    except urllib.error.URLError as e:
+        return {"ok": False, "error": f"tvd unreachable at {API}: {e.reason}"}
+
+
+def find_key(words):
+    if words[0].startswith(("file:", "url:")):
+        return words[0]
+    lib = call("GET", "/library")
+    q = " ".join(words).lower()
+    hits = [i for i in lib if q in i["name"].lower() or q in i["key"].lower()]
+    if len(hits) == 1:
+        return hits[0]["key"]
+    out({"ok": False, "error": f"{len(hits)} matches for '{q}'", "matches": [h["key"] for h in hits[:20]]})
+
+
+def out(obj):
+    print(json.dumps(obj, indent=2, ensure_ascii=False))
+    sys.exit(1 if isinstance(obj, dict) and obj.get("ok") is False else 0)
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    cmd, rest = a[0], a[1:]
+    ctl = lambda c, v=None: out(call("POST", "/ctl", {"cmd": c, "value": v}))
+    if cmd == "status":
+        out(call("GET", "/status"))
+    elif cmd == "ls":
+        out(call("GET", "/library"))
+    elif cmd == "play":
+        wake = "--no-wake" not in rest
+        rest = [r for r in rest if r != "--no-wake"]
+        if rest and rest[0].startswith(("http://", "https://")):
+            out(call("POST", "/play", {"url": rest[0], "why": "cli", "wake": wake}))
+        out(call("POST", "/play", {"key": find_key(rest), "why": "cli", "wake": wake} if rest else {}))
+    elif cmd == "pause":
+        ctl("pause", True)
+    elif cmd == "resume":
+        ctl("pause", False)
+    elif cmd == "toggle":
+        ctl("pause", "toggle")
+    elif cmd in ("seek", "vol"):
+        ctl(cmd, rest[0])
+    elif cmd in ("next", "prev", "stop"):
+        ctl(cmd)
+    elif cmd in ("sub", "aud"):
+        ctl(cmd, rest[0] if rest else "next")
+    elif cmd == "find":
+        out(call("GET", "/find?q=" + quote(" ".join(rest))))
+    elif cmd == "title":
+        out(call("GET", "/title/" + rest[0]))
+    elif cmd == "sources":
+        q = []
+        for flag, name in (("-s", "s"), ("-e", "e")):
+            if flag in rest:
+                q.append(f"{name}={rest[rest.index(flag) + 1]}")
+        if "--pack" in rest:
+            q.append("pack=1")
+        res = call("GET", f"/sources/{rest[0]}" + ("?" + "&".join(q) if q else ""))
+        if "-j" not in rest and isinstance(res, dict) and "sources" in res:
+            print(f"{res['identity'].get('name')}  {res['identity'].get('episode_name') or ''}")
+            for x in res["sources"]:
+                size = f"{x['size'] / 1e9:.1f} GB" if x.get("size") else "?"
+                print(f"{x['n']:>3}  {x['score']:>6}  {' '.join(x['tags']):<22} {size:>8}  "
+                      f"👤{x.get('seeders') if x.get('seeders') is not None else '-':<5} {x['release'][:70]}")
+            return
+        out(res)
+    elif cmd in ("grab", "stream"):
+        why = rest[rest.index("--why") + 1] if "--why" in rest else "cli"
+        args = [r for i, r in enumerate(rest) if not r.startswith("--") and (i == 0 or rest[i - 1] != "--why")]
+        body = {"why": why, "wake": "--no-wake" not in rest,
+                "play": cmd == "stream" or "--play" in rest, "keep": cmd == "grab"}
+        target = args[0]
+        if target.isdigit():
+            body["n"] = int(target)
+        elif target.startswith("magnet:"):
+            body["magnet"] = target
+        else:
+            body["hash"] = target
+        out(call("POST", "/fetch", body))
+    elif cmd == "fetches":
+        out(call("GET", "/fetches"))
+    elif cmd == "keep":
+        out(call("POST", f"/fetch/{rest[0]}/keep", {}))
+    elif cmd == "unfetch":
+        out(call("DELETE", f"/fetch/{rest[0]}"))
+    elif cmd == "subs":
+        if rest[:1] == ["get"]:
+            out(call("POST", "/subs", {"n": int(rest[1])}))
+        q = []
+        if "--key" in rest:
+            q.append("key=" + quote(rest[rest.index("--key") + 1]))
+        langs = [r for i, r in enumerate(rest) if not r.startswith("--") and (i == 0 or rest[i - 1] != "--key")]
+        if langs:
+            q.append("lang=" + langs[0])
+        out(call("GET", "/subs" + ("?" + "&".join(q) if q else "")))
+    elif cmd == "audio":
+        out(call("POST", "/audio", {"output": int(rest[0])}) if rest else call("GET", "/audio"))
+    elif cmd == "pair":
+        out(call("POST", "/bluetooth/pair", {"mac": rest[0].upper()}))
+    elif cmd == "bt":
+        out(call("POST", f"/bluetooth/{rest[0]}", {"mac": rest[1].upper()} if len(rest) > 1 else {}))
+    elif cmd == "events":
+        q = []
+        for flag in ("--since", "--event"):
+            if flag in rest:
+                q.append(f"{flag[2:]}={quote(rest[rest.index(flag) + 1])}")
+        out(call("GET", "/events" + ("?" + "&".join(q) if q else "")))
+    elif cmd == "forget":
+        out(call("DELETE", "/mark/" + quote(find_key(rest), safe="")))
+    elif cmd == "rm":
+        out(call("DELETE", "/item/" + quote(find_key(rest), safe="")))
+    else:
+        out({"ok": False, "error": f"unknown command {cmd}; try `tv help`"})
+
+
+main(sys.argv[1:])

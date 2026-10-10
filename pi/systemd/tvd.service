@@ -1,0 +1,19 @@
+[Unit]
+Description=tvd — the TV daemon (API :7676, CEC remote, marks)
+After=network-online.target mpv.service
+Wants=network-online.target mpv.service
+
+[Service]
+User=alarm
+Group=alarm
+SupplementaryGroups=video input
+Slice=tv.slice
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/bin/python3 /opt/tv/tvd.py
+Restart=always
+RestartSec=2
+# The one hard cap: in-process libtorrent (milestone 4) is the only plausible runaway.
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

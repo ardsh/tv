@@ -1,0 +1,68 @@
+# The TV box
+
+You are on a Raspberry Pi 5 (1 GB) behind a Samsung TV. It does one thing:
+*put something on*. The design lives in the laptop repo `web/tv/docs/pi/`;
+this file is what you need on the box.
+
+## See everything
+
+```
+tv status              # the whole world: session, continue, disk, health
+tv events --since 1d   # what happened (append-only log)
+cat /media/tv/state/*.json
+journalctl -u tvd -u mpv -n 50
+```
+
+## The parts
+
+| Part | Where | Notes |
+|---|---|---|
+| mpv | `mpv.service`, `/usr/local/bin/mpv`, config `/opt/tv/mpv/mpv.conf` | Idle player, black screen, IPC `/run/tv/mpv.sock`. **Built locally against `ffmpeg-rpi`** (repo mpv can't reach the HEVC decoder) |
+| tvd | `tvd.service`, `/opt/tv/tvd.py` (one file, stdlib) | API on :7676 (loopback + LAN only), CEC remote, marks |
+| page | `/opt/tv/index.html` | Phone remote at `http://<pi>:7676/` |
+| sound | PipeWire + WirePlumber (alarm's user session, lingering) | mpv and Spotify → TV HDMI or a Bluetooth speaker; `tv audio`, `tv bt scan` → `tv pair <mac>`, `wpctl status`. Bluetooth audio needs `~/.config/wireplumber/wireplumber.conf.d/80-headless-bluetooth.conf` (seat monitoring off) |
+| Spotify | `librespot.service` | Spotify Connect device "Pi TV" (Premium); logs in from the phone |
+| links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon) |
+| CLI | `tv` → `/opt/tv/tv` | Every command prints JSON; `tv help` |
+| fetch | in tvd (libtorrent), data in `/media/tv/fetch/<hash>/` | `tv find` → `tv sources` → `tv grab N` / `tv stream N`; `tv fetches`; finished Downloads are hardlinked into the library |
+| media | `/media/tv/library/` | Keys are `file:<path relative to library>`; a still-fetching item has its future library key and streams through `/stream/<key>?wait=1` |
+| state | `/media/tv/state/` | `marks.json`, `session.json`, `config.json` (addons, seeding caps), `fetches.json`, `last-sources.json`, `resume/*.fastresume`, `events.ndjson` |
+
+## House rules
+
+- Never turn the TV on or switch its input unless a person asked: test with
+  `tv play --no-wake …` and keep the volume where you found it.
+- Don't move the household's place in a movie; if a test does, put it back
+  (`POST /play {key, start, wake:false}` → stop).
+- Deletes only through `tv rm` (confined to the library). No torrent grabs
+  without a person's explicit pick, recorded in the event's `why`.
+- Pinned on purpose (`IgnorePkg`): `linux-rpi-16k`, `ffmpeg-rpi`. Upgrading
+  either means re-running the hwdec probe, and for `ffmpeg-rpi` rebuilding mpv
+  (`web/tv/docs/pi/scripts/build-mpv.sh`).
+
+## Facts of this box
+
+- HDMI: TV on HDMI-A-2 → display `/dev/dri/card1`, audio `hdmi:CARD=vc4hdmi1`,
+  CEC `/dev/cec1` (physical address 1.0.0.0). TV only offers stereo.
+- Hardware HEVC decode works (`hwdec=drm`, ~7 % of one core for 1080p 10-bit).
+  H.264 is software-decoded.
+- Remote keys that reach the Pi: arrows, OK, back, play, pause, stop, rewind,
+  fast-forward. Every press is logged as `remote.key` in the event log.
+  Keys only come while the TV considers us the *active source*; if the TV says
+  "Not Available", check `tv events --event cec.` and the follower (Cec._follow).
+  Don't run `cec-ctl --playback …` by hand: re-registering makes the TV drop us.
+- The TV keeps volume/mute/channel for itself. What reaches us and what it does:
+  arrows seek / prev-next episode, OK & play & pause toggle, back & stop stop;
+  green/yellow = speaker volume −/+ (PipeWire sink: the JBL's own volume when
+  connected), red = mute, blue = TV ↔ Bluetooth speaker. Numbers never move you
+  somewhere you can't come back from: playing → 0 back to where I was (toggles),
+  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitle timing; blank screen → any
+  number shows Continue Watching, a number while that list is up plays it.
+- Wi-Fi only: iwd joins **<home-wifi> (2.4 GHz)** / <backup-wifi> and does DHCP itself.
+  <home-wifi> 5G is known but `AutoConnect=false`: from behind the TV it ran at
+  27 kB/s with 300 ms+ pings; <home-wifi> 2.4 does 2.9 MB/s at 4 ms (2026-10-09)
+  (systemd-networkd's DHCP took 10+ min on this Wi-Fi — don't move it back).
+  Power save disabled. Journal is persistent, capped at 32 MB.
+  Each network file sends the hostname over DHCP, so the router serves
+  `tv.lan` / `tv`; mDNS gives `tv.local`. Phone page: http://tv.lan:7676
+- Deploys come from the laptop: `web/tv/pi/deploy.sh` (overwrites `/opt/tv`).

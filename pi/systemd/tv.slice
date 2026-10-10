@@ -1,0 +1,6 @@
+[Unit]
+Description=The TV (mpv + tvd)
+
+[Slice]
+# Throttle, don't kill: a stutter beats an OOM mid-movie (docs/pi/02-stack.md).
+MemoryHigh=640M
