@@ -3,6 +3,9 @@
 set -euxo pipefail
 V=v0.41.0
 sudo pacman -S --needed --noconfirm git meson ninja gcc pkgconf
+# mpv's libraries (luajit, libass, libplacebo, ...): the repo mpv's dependency list. The first
+# card had them only because the stock mpv was installed once; a fresh install has none (2026-10-10)
+sudo pacman -S --needed --noconfirm --asdeps luajit $(pacman -Si mpv | sed -n 's/^Depends On *: //p' | sed 's/[<>=][^ ]*//g')
 rm -rf /tmp/mpv && git clone -q --depth 1 --branch $V https://github.com/mpv-player/mpv /tmp/mpv
 cd /tmp/mpv
 export PKG_CONFIG_PATH=/usr/lib/ffmpeg-rpi/pkgconfig

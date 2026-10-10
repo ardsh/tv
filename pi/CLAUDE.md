@@ -36,12 +36,19 @@ journalctl -u tvd -u mpv -n 50
   (`POST /play {key, start, wake:false}` → stop).
 - Deletes only through `tv rm` (confined to the library). No torrent grabs
   without a person's explicit pick, recorded in the event's `why`.
-- Pinned on purpose (`IgnorePkg`): `linux-rpi-16k`, `ffmpeg-rpi`. Upgrading
+- Pinned on purpose (`IgnorePkg`): `linux-rpi`, `ffmpeg-rpi`. Upgrading
   either means re-running the hwdec probe, and for `ffmpeg-rpi` rebuilding mpv
   (`web/tv/docs/pi/scripts/build-mpv.sh`).
 
 ## Facts of this box
 
+- Boots from a USB stick (Lexar 128 GB, blue USB 3 port), no SD card: 512 MB FAT
+  `/boot` (label TVBOOT) + **F2FS** root (label tvroot) holding system and media
+  on one filesystem (Downloads are hardlinked into the library). Kernel is
+  `linux-rpi` (4K pages): F2FS blocks must match the page size, so
+  `linux-rpi-16k` cannot mount this root. Installed 2026-10-10 after the SD
+  card broke. A system snapshot (no films) lives on the laptop: `.pi-image/backup-pi.sh`
+  takes one, `.pi-image/restore-stick.sh` writes it to a new stick.
 - HDMI: TV on HDMI-A-2 → display `/dev/dri/card1`, audio `hdmi:CARD=vc4hdmi1`,
   CEC `/dev/cec1` (physical address 1.0.0.0). TV only offers stereo.
 - Hardware HEVC decode works (`hwdec=drm`, ~7 % of one core for 1080p 10-bit).
@@ -63,6 +70,8 @@ journalctl -u tvd -u mpv -n 50
   27 kB/s with 300 ms+ pings; <home-wifi> 2.4 does 2.9 MB/s at 4 ms (2026-10-09)
   (systemd-networkd's DHCP took 10+ min on this Wi-Fi — don't move it back).
   Power save disabled. Journal is persistent, capped at 32 MB.
+  The unplugged ethernet is `RequiredForOnline=no`, else networkd stays
+  "offline" and timesyncd never sets the clock (no RTC battery).
   Each network file sends the hostname over DHCP, so the router serves
   `tv.lan` / `tv`; mDNS gives `tv.local`. Phone page: http://tv.lan:7676
 - Deploys come from the laptop: `web/tv/pi/deploy.sh` (overwrites `/opt/tv`).
