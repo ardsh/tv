@@ -325,7 +325,9 @@ class Player:
                             "position": start, "duration": mark.get("duration"),
                             "paused": paused, "queue": following_episodes(key) if key.startswith("file:") else []}
             self._save_session()
-        self.mpv.cmd("loadfile", path, "replace", -1, f"start={start:.1f},pause={'yes' if paused else 'no'},aid=auto")
+        self.mpv.cmd("loadfile", path, "replace", -1, f"start={start:.1f},pause={'yes' if paused else 'no'},aid=auto,sid=auto,sub-delay=0")
+        # ^ every file starts clean: a track or timing picked on the last one must not carry
+        #   over (mpv keeps them otherwise); this file's own choice comes back in _attach_subs
         if wake:                       # TV power/input only on behalf of a person (04-agent.md)
             self.cec.wake()
         event("play.started", key=key, at_position=round(start), why=why)
@@ -491,8 +493,7 @@ class Player:
                 for t in tracks:
                     if not t.get("external") and t.get("ff-index") == pick["ff"]:
                         m.cmd("set", "sid", str(t["id"]))
-            if delay:
-                m.cmd("set", "sub-delay", str(delay))
+            m.cmd("set", "sub-delay", str(delay or 0))
             self.session["sub_delay"] = delay or 0
         except (RuntimeError, ConnectionError):
             return
@@ -1321,6 +1322,12 @@ class Fetcher:
         ident = dict(rec.get("identity") or {})
         if rec.get("pack") and f.get("episode") is not None:
             ident["episode"] = f["episode"]
+        ep = EPISODE_RE.search(os.path.basename(f.get("dest") or f.get("file") or ""))
+        if ident.get("type") == "series" and ep and (int(ep[1]), int(ep[2])) != (ident.get("season"), ident.get("episode")):
+            # The file's own name wins: a whole season grabbed for E08 still holds E09,
+            # and E09 must not borrow E08's subtitles (2026-10-10)
+            ident.update(season=int(ep[1]), episode=int(ep[2]))
+            ident.pop("episode_name", None)
         state = rec.get("state")
         if state == "fetching" and f.get("done"):
             state = "seeding"
@@ -2078,13 +2085,13 @@ def track_view(player):
             "sub_delay": player.mpv.get("sub-delay", 0) or 0}
 
 
-def subs_answer(key, cfg, player, lang=None):
+def subs_answer(key, cfg, player, lang=None, fix=None):
     """The sheet's whole answer: tracks we already have, plus a search that may fail
     on its own (no internet, no catalog match) without hiding the tracks."""
     out = {"key": key, "tracks": sub_tracks(player, key), "subs": [],
            "delay": player.mpv.get("sub-delay", 0) if player.session.get("key") == key else 0}
     try:
-        out.update(find_subs(key, cfg, lang, player=player))
+        out.update(find_subs(key, cfg, lang, player=player, fix=fix))
     except FileNotFoundError as e:
         out["search_error"] = f"Couldn't identify this video in the catalog ({e})."
     except ValueError as e:
@@ -2118,11 +2125,30 @@ def release_for(key):
     return " ".join(n for n in names if n)
 
 
-def find_subs(key, cfg, lang=None, save=True, player=None):
+def find_subs(key, cfg, lang=None, save=True, player=None, fix=None):
     """Subtitles for key, best first: the preferred language, then a hash match (timed
     for this exact file), the same release group, the same source (web / bluray /
-    hdtv), the same frame rate, and shared words in the release name."""
-    ident, release = identity_for(key)
+    hdtv), the same frame rate, and shared words in the release name.
+    fix = {"q": title, "season", "episode"}: the person's correction of what this is."""
+    fix = {k: v for k, v in (fix or {}).items() if v not in (None, "")}
+    try:
+        ident, release = identity_for(key)
+    except FileNotFoundError:
+        if not fix.get("q"):
+            raise
+        ident, release = {}, None
+    if fix:
+        ident = dict(ident)
+        if fix.get("q"):
+            want = "series" if fix.get("season") else None
+            hits = [h for h in CATALOG.find(fix["q"]) if not want or h["type"] == want]
+            if not hits:
+                raise FileNotFoundError(f"no catalog match for '{fix['q']}'")
+            ident = {"id": hits[0]["id"], "type": hits[0]["type"], "name": hits[0]["name"]}
+        if fix.get("season") and fix.get("episode"):
+            ident.update(type="series", season=int(fix["season"]), episode=int(fix["episode"]))
+        elif ident.get("type") == "movie":
+            ident.pop("season", None), ident.pop("episode", None)
     base = f"{cfg['addons']['subtitles'].rstrip('/')}/subtitles/{ident['type']}/{ident_id(ident)}"
     extra = {}
     try:
@@ -3474,7 +3500,8 @@ class Api(BaseHTTPRequestHandler):
             key = q.get("key") or p.session.get("key") or p.session.get("last")
             if not key:
                 raise ValueError("nothing playing; pass key=")
-            self._send(200, subs_answer(key, CATALOG.cfg, p, q.get("lang")))
+            fix = {"q": q.get("q"), "season": q.get("s"), "episode": q.get("e")}
+            self._send(200, subs_answer(key, CATALOG.cfg, p, q.get("lang"), fix))
         elif u.path.startswith("/thumb/"):
             key = unquote(u.path[7:])
             poster = poster_for(key)

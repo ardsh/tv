@@ -367,21 +367,41 @@ $("#sheet").addEventListener("click", async (e) => {
   if (b.dataset.c === "pause" || b.dataset.c === "next") setTimeout(() => playerOpen && playerSheet(), 400);
 });
 
-async function subsSheet() {
+// What it searched for is shown and can be corrected: a wrong match (another episode,
+// another show) must never be a dead end (2026-10-10).
+async function subsSheet(fix) {
   playerOpen = false;
   const el = openSheet(`${sheetHead("Find subtitles")}<div class="idle">Searching OpenSubtitles…</div>`);
-  const r = await fetch("/subs").then((x) => x.json()).catch(() => ({error: "The Pi didn't answer."}));
+  const qs = new URLSearchParams(Object.entries(fix || {}).filter(([, v]) => v !== "" && v != null)).toString();
+  const r = await fetch("/subs" + (qs ? "?" + qs : "")).then((x) => x.json()).catch(() => ({error: "The Pi didn't answer."}));
   if (el.hidden) return;
-  const subs = r.subs || [];
+  const subs = r.subs || [], id = r.identity || {};
+  const what = id.name ? `${id.name}${id.season != null ? ` · Season ${id.season} Episode ${id.episode}` : ""}` : "nothing (no match)";
   openSheet(`${sheetHead("Find subtitles")}
+    <div style="font-size:13px">Searched for: <b>${esc(what)}</b></div>
+    <form class="subfix" style="display:grid;grid-template-columns:1fr 64px 64px auto;gap:6px;align-items:end">
+      <label style="font-size:11px;color:var(--dim)">Name<input name="q" value="${esc(fix?.q ?? id.name ?? "")}" style="width:100%"></label>
+      <label style="font-size:11px;color:var(--dim)">Season<input name="s" inputmode="numeric" value="${esc(fix?.s ?? id.season ?? "")}" style="width:100%"></label>
+      <label style="font-size:11px;color:var(--dim)">Episode<input name="e" inputmode="numeric" value="${esc(fix?.e ?? id.episode ?? "")}" style="width:100%"></label>
+      <button style="padding:0 12px;min-height:42px">Search</button>
+    </form>
     ${r.error ? `<div class="danger">${esc(r.error)}</div>` : ""}
     ${r.search_error ? `<div class="idle" style="font-size:13px">${esc(r.search_error)}</div>` : ""}
-    <div class="idle" style="font-size:12px">Best match for this exact file first. Picked ones come back every time it plays.</div>
+    ${subs.length ? `<div class="idle" style="font-size:12px">Best match for this exact file first.</div>` : ""}
     ${subs.map((x) => `<button data-n="${x.n}" style="text-align:left;padding:10px 12px"><b>${esc(langName(x.lang))}</b>
       ${x.match ? ` <span style="color:var(--accent);font-size:12px">· ${esc(x.match)}</span>` : ""}
       <div style="color:var(--dim);font-size:12px;overflow-wrap:anywhere">${esc(x.release || "")}</div></button>`).join("")}
-    ${!subs.length && !r.search_error ? `<div class="idle" style="font-size:13px">No subtitles found online.</div>` : ""}
+    ${!subs.length && !r.search_error ? `<div class="idle" style="font-size:13px">No subtitles found online for that.</div>` : ""}
     <button data-backplayer>← Back to the player</button>`);
+  const form = $("#sheet .subfix");
+  form.querySelectorAll("input").forEach((i) => Object.assign(i.style, {color: "var(--text)", background: "var(--bg)",
+    border: "1px solid var(--line)", borderRadius: "8px", padding: "9px 8px", marginTop: "2px"}));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    if (f.q === (id.name ?? "")) delete f.q;      // only send the name if it was changed
+    subsSheet(f);
+  };
 }
 $("#sheet").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b || playerOpen) return;
