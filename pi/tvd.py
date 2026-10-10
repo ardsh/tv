@@ -2095,6 +2095,14 @@ CATALOG = None
 # blank screen, or hold OK ~2 s while playing. Back goes up a level; the menu takes only
 # arrows, OK, Back and numbers — colour and media keys keep their usual jobs.
 
+LANG_NAMES = {"eng": "English", "en": "English", "per": "Persian", "fas": "Persian", "fa": "Persian",
+              "fre": "French", "fra": "French", "fr": "French", "spa": "Spanish", "es": "Spanish",
+              "ger": "German", "deu": "German", "de": "German", "ita": "Italian", "it": "Italian",
+              "por": "Portuguese", "pob": "Portuguese (BR)", "pt": "Portuguese", "dut": "Dutch", "nld": "Dutch",
+              "rus": "Russian", "ru": "Russian", "ara": "Arabic", "ar": "Arabic", "tur": "Turkish", "tr": "Turkish",
+              "alb": "Albanian", "sqi": "Albanian", "sq": "Albanian", "jpn": "Japanese", "ja": "Japanese",
+              "kor": "Korean", "ko": "Korean", "chi": "Chinese", "zho": "Chinese", "zh": "Chinese"}
+
 KEYBOARDS = {
     "abc": ["abcdefghij", "klmnopqrst", "uvwxyz.-_@"],
     "ABC": ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ.-_@"],
@@ -2319,8 +2327,12 @@ class TvMenu:
     # -- pages
     def _main(self):
         p = self.player
-        return Screen("Pi TV", [
-            item("Continue watching", self.continue_page, right=str(len(p.continue_list())) or ""),
+        now = []
+        if p.session.get("state") in ("playing", "paused"):
+            now = [item("Subtitles", self.subs_page, right=self._current_sub()),
+                   item("Audio language", self.audio_page)]
+        return Screen("Pi TV", now + [
+            item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
             item("Search films and series", lambda: self.push(self.keyboard("Search", self.search))),
             item("Library", self.library_page),
             item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
@@ -2328,6 +2340,87 @@ class TvMenu:
             item("TV box", self.box_page),
             item("Close menu", self.close),
         ])
+
+    # subtitles + audio language for what's playing
+    def _tracks(self, kind):
+        return [t for t in self.player.mpv.get("track-list", []) or [] if t.get("type") == kind]
+
+    @staticmethod
+    def _track_name(t):
+        lang = LANG_NAMES.get((t.get("lang") or "").lower(), t.get("lang") or "")
+        bits = [lang, t.get("title") or "", "forced" if t.get("forced") else "", "downloaded" if t.get("external") else ""]
+        out, seen = [], set()
+        for b in bits:                           # "English · English" → "English"
+            if b and b.lower() not in seen:
+                out.append(b)
+                seen.add(b.lower())
+        return " · ".join(out) or f"Track {t['id']}"
+
+    def _current_sub(self):
+        try:
+            on = [t for t in self._tracks("sub") if t.get("selected")]
+        except Exception:  # noqa: BLE001
+            return ""
+        return self._track_name(on[0]) if on else "off"
+
+    def subs_page(self):
+        self.push(self._subs_screen())
+
+    def _subs_screen(self):
+        p = self.player
+        tracks = self._tracks("sub")
+        on = next((t for t in tracks if t.get("selected")), None)
+        delay = p.mpv.get("sub-delay", 0) or 0
+
+        def pick(value):
+            p.ctl("sub", value)
+            self.close()
+        items = [item("Off", lambda: pick("no"), right="" if on else "on")]
+        items += [item(self._track_name(t), lambda t=t: pick(str(t["id"])), right="on" if t is on else "") for t in tracks]
+
+        def timing(v):
+            p.ctl("subdelay", v)
+            s = self._subs_screen()
+            s.sel = self.stack[-1].sel
+            self.stack[-1] = s
+            self._draw()
+        items += [item("Timing: show earlier (−0.5 s)", lambda: timing("-0.5")),
+                  item("Timing: show later (+0.5 s)", lambda: timing("+0.5"))]
+        if delay:
+            items.append(item("Timing: reset", lambda: timing("0")))
+        items.append(item("Download subtitles…", self.subs_download))
+        note = f"Now: {self._track_name(on) if on else 'off'}" + (f"   ·   timing {delay:+.1f} s" if delay else "")
+        return Screen("Subtitles", items, note=note)
+
+    def subs_download(self):
+        key = self.player.session.get("key")
+
+        def page():
+            r = find_subs(key, CATALOG.cfg)
+            items = [item(f"{LANG_NAMES.get(x['lang'], x['lang'])} · {x.get('release') or ''}",
+                          lambda x=x: self._subs_install(key, x)) for x in r["subs"]]
+            return Screen("Download subtitles", items, hint="None found for this video",
+                          note="Best match for this release first")
+        self.load("Download subtitles", page, note="Searching…")
+
+    def _subs_install(self, key, sub):
+        def page():
+            install_sub(key, sub, self.player)
+            self.close()
+            self.cec._osd(f"Subtitles: {LANG_NAMES.get(sub['lang'], sub['lang'])}", 2500)
+            return Screen("Subtitles")
+        self.load("Download subtitles", page, note="Downloading…")
+
+    def audio_page(self):
+        p = self.player
+
+        def pick(t):
+            p.ctl("aud", str(t["id"]))
+            self.close()
+        tracks = self._tracks("audio")
+        items = [item(self._track_name(t) + (f" · {t['demux-channel-count']} ch" if t.get("demux-channel-count") else ""),
+                      lambda t=t: pick(t), right="on" if t.get("selected") else "") for t in tracks]
+        self.push(Screen("Audio language", items, note="Only one audio track" if len(tracks) == 1 else None))
 
     def keyboard(self, title, on_text, secret=False, note=None):
         return Screen(title, kind="keyboard", on_text=on_text, secret=secret, note=note)
