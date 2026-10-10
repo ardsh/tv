@@ -22,7 +22,7 @@ journalctl -u tvd -u mpv -n 50
 | page | `/opt/tv/index.html` | Phone remote at `http://<pi>:7676/` |
 | sound | PipeWire + WirePlumber (alarm's user session, lingering) | mpv and Spotify → TV HDMI or a Bluetooth speaker; `tv audio`, `tv bt scan` → `tv pair <mac>`, `wpctl status`. Bluetooth audio needs `~/.config/wireplumber/wireplumber.conf.d/80-headless-bluetooth.conf` (seat monitoring off) |
 | Spotify | `librespot.service` | Spotify Connect device "Pi TV" (Premium); logs in from the phone |
-| links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon). Downloads live in `/media/tv/subs/<sha1(key)[:16]>/`; the subtitle choice (track/off + timing) is kept in the item's mark (`sub`, `sub_delay`) and restored on every play; mpv prefers English (`slang`) |
+| links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon). Downloads live in `/media/tv/subs/<sha1(key)[:16]>/`; the subtitle choice (track/off + timing) is kept in the item's mark (`sub`, `sub_delay`, `sub_at`) and restored on every play (`Player._attach_subs`); an unset episode inherits the show's last choice; no track in the preferred language → the best match is downloaded and switched on, and the next episode's is fetched ahead (`config.json` `auto_subs: false` turns that off). Ranking: OpenSubtitles file hash, release group, source, fps, words. mpv prefers English (`slang`) |
 | CLI | `tv` → `/opt/tv/tv` | Every command prints JSON; `tv help` |
 | fetch | in tvd (libtorrent), data in `/media/tv/fetch/<hash>/` | `tv find` → `tv sources` → `tv grab N` / `tv stream N`; `tv fetches`; finished Downloads are hardlinked into the library |
 | media | `/media/tv/library/` | Keys are `file:<path relative to library>`; a still-fetching item has its future library key and streams through `/stream/<key>?wait=1` |
@@ -63,7 +63,7 @@ journalctl -u tvd -u mpv -n 50
   green/yellow = speaker volume −/+ (PipeWire sink: the JBL's own volume when
   connected), red = mute, blue = TV ↔ Bluetooth speaker. Numbers never move you
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
-  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitle timing, 5 menu; blank screen → any
+  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → any
   number shows Continue Watching, a number while that list is up plays it.
 - TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching, Search (on-screen keyboard → sources →
   Play/Download), Library, Wi-Fi (scan, join with a password), Sound, TV box

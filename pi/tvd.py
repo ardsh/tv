@@ -13,7 +13,7 @@ Verbs: find, fetch, play, remember (docs/pi/01-domain.md).
 Everything tvd knows is in GET /status or a file under state/.
 """
 import fcntl, hashlib, json, math, os, re, shutil, signal, socket, struct, subprocess, sys, threading, time
-import urllib.error, urllib.request
+import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -378,9 +378,13 @@ class Player:
         elif cmd == "subdelay":            # "+0.5" / "-0.5" seconds, or "0" to reset
             v = str(value)
             if v[:1] in "+-":
-                m.cmd("osd-msg", "add", "sub-delay", str(float(v)))
+                m.cmd("add", "sub-delay", str(float(v)))
             else:
-                m.cmd("osd-msg", "set", "sub-delay", str(float(v)))
+                m.cmd("set", "sub-delay", str(float(v)))
+            d = float(m.get("sub-delay", 0) or 0)
+            word = "" if v[:1] not in "+-" else "earlier" if float(v) < 0 else "later"
+            m.cmd("show-text", f"Subtitles {word}   ·   {d:+.1f} s" if word else
+                  f"Subtitle timing   ·   {d:+.1f} s", 1500)
         elif cmd == "aud" and value in (None, "next"):
             # Never cycle to "no": with one track, mpv's cycle goes 1 → off and the
             # film plays silent (2026-10-10, remote key 2 pressed twice).
@@ -408,7 +412,8 @@ class Player:
     # -- subtitles: what a person picked for an item comes back on every play
 
     def remember_subs(self):
-        """Save the subtitle choice (track or off, and timing) into the item's mark."""
+        """Save the subtitle choice (track or off, its language, and timing) into the
+        item's mark. sub_at lets the next episode of a show inherit it."""
         key = self.session.get("key")
         if not key or self.loading:
             return
@@ -416,44 +421,109 @@ class Player:
         if not t:
             pick = "off"
         elif t.get("external"):
-            pick = {"file": t.get("external-filename")}
+            pick = {"file": t.get("external-filename"), "lang": t.get("lang")}
         else:
             pick = {"ff": t.get("ff-index"), "lang": t.get("lang"), "title": t.get("title")}
+        delay = round(float(self.mpv.get("sub-delay", 0) or 0), 2)
         with self.lock:
             m = self.marks.setdefault(key, {})
-            m["sub"] = pick
-            m["sub_delay"] = round(float(self.mpv.get("sub-delay", 0) or 0), 2)
+            m.update(sub=pick, sub_delay=delay, sub_at=now())
+            self.session["sub_delay"] = delay
             self._save_marks()
 
+    def _inherited_subs(self, key):
+        """The choice made on the most recent other episode of the same show, if any."""
+        show = show_dir(key)
+        if not show:
+            return None
+        best = None
+        for k, m in self.marks.items():
+            if k != key and m.get("sub") and m.get("sub_at") and show_dir(k) == show:
+                if not best or m["sub_at"] > best["sub_at"]:
+                    best = m
+        return best
+
     def _attach_subs(self, key):
-        """Downloaded subtitles ride along (the file may be a stream), and the last
-        choice comes back: the track picked, or off, and its timing. Never chosen
-        anything here but downloaded one? The newest download is on."""
+        """On every file load. In order:
+        1. this item's own choice (track or off, timing) comes back;
+        2. else an episode inherits the show's last choice (language, or off);
+        3. else the newest downloaded subtitle is on;
+        4. else, with no track in the preferred language, the best match is
+           downloaded and switched on (cfg auto_subs, default on).
+        Then an episode's next one gets its subtitles fetched ahead of time."""
         m = self.mpv
         mark = self.marks.get(key) or {}
-        pick = mark.get("sub")
+        pick, delay = mark.get("sub"), mark.get("sub_delay")
+        inherited = self._inherited_subs(key) if pick is None else None
         files = sorted(subs_for(key), key=os.path.getmtime)
-        want = pick.get("file") if isinstance(pick, dict) else None
-        if pick is None and files:
-            want = files[-1]
-        for path in files:
-            try:
-                m.cmd("sub-add", path, "select" if path == want else "auto")
-            except (RuntimeError, ConnectionError):
-                pass
+        tracks = [t for t in (m.get("track-list", []) or []) if t.get("type") == "sub"]
+        langs = CATALOG.cfg.get("subtitle_langs", ["eng"]) if CATALOG else ["eng"]
+        want_file, want_lang = None, None
+        if isinstance(pick, dict) and pick.get("file"):
+            want_file = pick["file"]
+        elif pick is None and inherited:
+            ip = inherited["sub"]
+            if ip == "off":
+                pick = "off"
+            else:
+                want_lang = ip.get("lang") or langs[0]
+                kind = "file" if ip.get("file") else "ff"
+                mine = [f for f in files if same_lang(sub_file_lang(f), want_lang)]
+                emb = [t for t in tracks if not t.get("external") and same_lang(t.get("lang"), want_lang)]
+                if mine:
+                    want_file = mine[-1]
+                elif emb:
+                    pick = {"ff": emb[0].get("ff-index")}
+                if (kind == "file") == bool(want_file):  # a timing shift only fits the same kind of track
+                    delay = inherited.get("sub_delay")
+        elif pick is None and files:
+            want_file = files[-1]
         try:
-            if want and want not in files and os.path.exists(want):
-                m.cmd("sub-add", want, "select")      # a sidecar next to the file
+            for path in files:
+                m.cmd("sub-add", path, "select" if path == want_file else "auto")
+            if want_file and want_file not in files and os.path.exists(want_file):
+                m.cmd("sub-add", want_file, "select")      # a sidecar next to the file
             if pick == "off":
                 m.cmd("set", "sid", "no")
             elif isinstance(pick, dict) and "ff" in pick:
-                for t in m.get("track-list", []) or []:
-                    if t.get("type") == "sub" and not t.get("external") and t.get("ff-index") == pick["ff"]:
+                for t in tracks:
+                    if not t.get("external") and t.get("ff-index") == pick["ff"]:
                         m.cmd("set", "sid", str(t["id"]))
-            if mark.get("sub_delay"):
-                m.cmd("set", "sub-delay", str(mark["sub_delay"]))
+            if delay:
+                m.cmd("set", "sub-delay", str(delay))
+            self.session["sub_delay"] = delay or 0
         except (RuntimeError, ConnectionError):
-            pass
+            return
+        has = (pick == "off" or want_file or (isinstance(pick, dict) and "ff" in pick)
+               or any(same_lang(t.get("lang"), want_lang or langs[0]) for t in tracks))
+        auto = CATALOG and CATALOG.cfg.get("auto_subs", True) and key.startswith("file:")
+        if auto and not has:
+            self._auto_sub(key, want_lang or langs[0], delay=delay if inherited else None)
+        if auto and pick != "off":
+            nxt = (self.session.get("queue") or [None])[0] if self.session.get("key") == key else None
+            if nxt and not subs_for(nxt):
+                cur = self.mpv.get("current-tracks/sub") or {}
+                if cur.get("external"):              # this one needed a download: the next one will too
+                    self._auto_sub(nxt, cur.get("lang") or want_lang or langs[0], ahead=True)
+
+    def _auto_sub(self, key, lang, delay=None, ahead=False):
+        """Download the best subtitle in lang for key; switch it on if key is playing."""
+        name = LANG_NAMES.get(lang, lang)
+        try:
+            r = find_subs(key, CATALOG.cfg, lang, save=False, player=self)
+            if not r["subs"]:
+                raise FileNotFoundError(f"no {name} subtitles online")
+            best = r["subs"][0]
+            res = install_sub(key, best, self, why="ahead" if ahead else "auto")
+            if res.get("live"):
+                if delay:
+                    self.mpv.cmd("set", "sub-delay", str(delay))
+                    self.remember_subs()
+                self.mpv.cmd("show-text", f"{name} subtitles on" + (f" · {best['match']}" if best.get("match") else ""), 3000)
+        except Exception as e:  # noqa: BLE001 — best-effort, logged; the menu can still search
+            event("subs.auto_failed", key=key, lang=lang, ahead=ahead, error=str(e))
+            if not ahead and self.session.get("key") == key:
+                self.mpv.cmd("show-text", f"No {name} subtitles found", 2500)
 
     # -- "back to where I was": the remote's 0 key
 
@@ -1781,6 +1851,42 @@ def subs_for(key):
     return [os.path.join(d, f) for f in os.listdir(d)] if os.path.isdir(d) else []
 
 
+def sub_file_lang(path):
+    """Downloads are saved as <lang>-<id>.srt."""
+    return os.path.basename(path).split("-", 1)[0]
+
+
+def same_lang(a, b):
+    if not a or not b:
+        return False
+    return a == b or LANG_NAMES.get(a, a) == LANG_NAMES.get(b, b)
+
+
+def show_dir(key):
+    """An episode's show folder ('Shows/Name' for 'Shows/Name/Season 3/x.S03E05.mkv'),
+    or None for anything that isn't an episode."""
+    if not key.startswith("file:") or not EPISODE_RE.search(os.path.basename(key)):
+        return None
+    d = os.path.dirname(key[5:])
+    if re.fullmatch(r"(?i)(season|series|s)[ ._-]?\d+", os.path.basename(d)):
+        d = os.path.dirname(d)
+    return d
+
+
+def os_hash(path):
+    """OpenSubtitles' file hash: size + the 64-bit little-endian sum of the first
+    and last 64 KiB. A match means a subtitle timed for exactly this file."""
+    size = os.path.getsize(path)
+    if size < 2 * 65536:
+        return None, size
+    h = size
+    with open(path, "rb") as f:
+        for off in (0, size - 65536):
+            f.seek(off)
+            h += sum(struct.unpack("<8192Q", f.read(65536)))
+    return f"{h & 0xFFFFFFFFFFFFFFFF:016x}", size
+
+
 def identity_for(key):
     """What a key *is* (imdb id, season, episode), for subtitle lookup. Grabs recorded
     it; a plain library file is matched by its cleaned name (+ year) against Cinemeta."""
@@ -1828,7 +1934,7 @@ def subs_answer(key, cfg, player, lang=None):
     out = {"key": key, "tracks": sub_tracks(player, key), "subs": [],
            "delay": player.mpv.get("sub-delay", 0) if player.session.get("key") == key else 0}
     try:
-        out.update(find_subs(key, cfg, lang))
+        out.update(find_subs(key, cfg, lang, player=player))
     except FileNotFoundError as e:
         out["search_error"] = f"Couldn't identify this video in the catalog ({e})."
     except ValueError as e:
@@ -1838,21 +1944,85 @@ def subs_answer(key, cfg, player, lang=None):
     return out
 
 
-def find_subs(key, cfg, lang=None):
+RELEASE_SOURCES = {"bluray": "bluray", "bdrip": "bluray", "brrip": "bluray", "bdremux": "bluray", "remux": "bluray",
+                   "webdl": "web", "webrip": "web", "web": "web", "amzn": "web", "nf": "web", "dsnp": "web",
+                   "hdtv": "hdtv", "pdtv": "hdtv", "dvdrip": "dvd", "dvd": "dvd", "hdrip": "web"}
+
+
+def release_bits(name):
+    """Words, release group, and source family of a release name."""
+    n = os.path.splitext(name or "")[0] if re.search(r"\.\w{2,4}$", name or "") else (name or "")
+    words = set(re.split(r"[ ._\-\[\]()]+", n.lower())) - {""}
+    flat = re.sub(r"[^a-z0-9]", "", n.lower())
+    group = re.search(r"-([A-Za-z0-9]+)(?:\[[^\]]*\])?$", n.strip())
+    source = next((v for k, v in RELEASE_SOURCES.items() if k in words or (len(k) > 3 and k in flat)), None)
+    return words, (group[1].lower() if group else None), source
+
+
+def release_for(key):
+    """The most telling name we have for an item's release: the file's own name
+    inside the torrent (library files are renamed), else the torrent's name."""
+    v = FETCHER.by_key(key) if FETCHER and key.startswith("file:") else None
+    names = [os.path.basename(v["file"]) if v and v.get("file") else None, v and v.get("name"),
+             os.path.basename(key[5:]) if key.startswith("file:") else None]
+    return " ".join(n for n in names if n)
+
+
+def find_subs(key, cfg, lang=None, save=True, player=None):
+    """Subtitles for key, best first: the preferred language, then a hash match (timed
+    for this exact file), the same release group, the same source (web / bluray /
+    hdtv), the same frame rate, and shared words in the release name."""
     ident, release = identity_for(key)
-    url = f"{cfg['addons']['subtitles'].rstrip('/')}/subtitles/{ident['type']}/{ident_id(ident)}.json"
-    subs = http_json(url, ttl=3600).get("subtitles", [])
+    base = f"{cfg['addons']['subtitles'].rstrip('/')}/subtitles/{ident['type']}/{ident_id(ident)}"
+    extra = {}
+    try:
+        path = resolve(key)
+        v = FETCHER.by_key(key) if FETCHER else None
+        if not v or v.get("state") != "fetching":      # a half-fetched file hashes to nonsense
+            h, size = os_hash(path)
+            if h:
+                extra = {"videoHash": h, "videoSize": str(size)}
+    except (FileNotFoundError, ValueError, OSError):
+        pass
+    rel = release_for(key) or release or ""
+    if extra:
+        extra["filename"] = os.path.basename(rel.split(" ")[0]) or "video"
+    subs = None
+    if extra:
+        try:
+            subs = http_json(f"{base}/{urllib.parse.urlencode(extra, quote_via=urllib.parse.quote)}.json",
+                             ttl=3600).get("subtitles", [])
+        except (urllib.error.URLError, OSError, ValueError):
+            subs = None                        # extras are optional; ask again without them
+    if subs is None:
+        subs = http_json(f"{base}.json", ttl=3600).get("subtitles", [])
     langs = [lang] if lang else cfg.get("subtitle_langs", ["eng"])
-    words = set(re.split(r"[ ._\-\[\]()]+", (release or "").lower())) - {""}
+    words, group, source = release_bits(rel)
+    fps = player.mpv.get("container-fps") if player and player.session.get("key") == key else None
+
+    def facts(x):
+        xw, xg, xs = release_bits(x.get("movieReleaseName") or x.get("subtitleFileName") or "")
+        xg = (x.get("releaseGroup") or xg or "").lower() or None
+        return {"hash": x.get("m") == "h", "group": bool(group and xg == group),
+                "source": bool(source and xs == source),
+                "fps": bool(fps and x.get("fpsMilli") and abs(x["fpsMilli"] / 1000 - fps) < 0.05),
+                "same": len(words & xw)}
 
     def rank(x):
-        li = langs.index(x["lang"]) if x["lang"] in langs else len(langs)
-        same = len(words & set(re.split(r"[ ._\-\[\]()]+", (x.get("movieReleaseName") or "").lower())))
-        return (li, -same)
-    subs = sorted((x for x in subs if not lang or x["lang"] == lang), key=rank)[:30]
+        li = next((i for i, l in enumerate(langs) if same_lang(l, x["lang"])), len(langs))
+        f = x["_f"]
+        return (li, not f["hash"], not f["group"], not f["source"], not f["fps"], -f["same"])
+    for x in subs:
+        x["_f"] = facts(x)
+    subs = sorted((x for x in subs if not lang or same_lang(x["lang"], lang)), key=rank)[:30]
+
+    def label(f):
+        return ("exact match" if f["hash"] else "same release" if f["group"]
+                else "same source" if f["source"] else "")
     out = [{"n": i, "id": x["id"], "lang": x["lang"], "release": x.get("movieReleaseName") or x.get("subtitleFileName"),
-            "url": x["url"]} for i, x in enumerate(subs, 1)]
-    write_json("last-subs.json", {"key": key, "subs": out})
+            "url": x["url"], "match": label(x["_f"])} for i, x in enumerate(subs, 1)]
+    if save:
+        write_json("last-subs.json", {"key": key, "subs": out})
     return {"key": key, "identity": ident, "subs": out}
 
 
@@ -1896,7 +2066,7 @@ def frame_for(key):
     return out
 
 
-def install_sub(key, sub, player):
+def install_sub(key, sub, player, why="picked"):
     """Download one subtitle next to the item's other subs and switch to it now."""
     if not re.match(r"https://([a-z0-9-]+\.)*strem\.io/", sub["url"]):
         raise ValueError("subtitle url must come from the subtitles addon")
@@ -1912,7 +2082,7 @@ def install_sub(key, sub, player):
     if live:
         player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
         player.remember_subs()
-    event("subs.added", key=key, lang=sub["lang"], id=sub["id"], live=live)
+    event("subs.added", key=key, lang=sub["lang"], id=sub["id"], live=live, why=why, match=sub.get("match"))
     return {"ok": True, "path": path, "live": live}
 
 
@@ -2173,6 +2343,7 @@ class Screen:
         self.kind, self.on_text, self.text, self.secret = kind, on_text, text, secret
         self.sel, self.top = 0, 0
         self.kb, self.row, self.col = "abc", 0, 0
+        self.on_lr = None                       # left/right do this instead of paging
 
 
 def item(label, action=None, right=""):
@@ -2321,6 +2492,8 @@ class TvMenu:
                 return True
             elif name in ("up", "down") and s.items:
                 s.sel = (s.sel + (1 if name == "down" else -1)) % len(s.items)
+            elif name in ("left", "right") and s.on_lr:
+                s.on_lr(name)
             elif name in ("left", "right") and s.items:      # page through long lists
                 s.sel = max(0, min(len(s.items) - 1, s.sel + (self.ROWS if name == "right" else -self.ROWS)))
             elif name.isdigit() and s.items:
@@ -2432,21 +2605,22 @@ class TvMenu:
             s.sel = self.stack[-1].sel
             self.stack[-1] = s
             self._draw()
-        items += [item("Timing: show earlier (−0.5 s)", lambda: timing("-0.5")),
-                  item("Timing: show later (+0.5 s)", lambda: timing("+0.5"))]
         if delay:
-            items.append(item("Timing: reset", lambda: timing("0")))
+            items.append(item(f"Timing: reset ({delay:+.1f} s → 0)", lambda: timing("0")))
         items.append(item("Download subtitles…", self.subs_download))
-        note = f"Now: {self._track_name(on) if on else 'off'}" + (f"   ·   timing {delay:+.1f} s" if delay else "")
-        return Screen("Subtitles", items, note=note)
+        note = (f"Now: {self._track_name(on) if on else 'off'}" + (f"   ·   timing {delay:+.1f} s" if delay else "")
+                + "\n◀ ▶  subtitles earlier / later")
+        scr = Screen("Subtitles", items, note=note)
+        scr.on_lr = lambda name: timing("-0.5" if name == "left" else "+0.5")
+        return scr
 
     def subs_download(self):
         key = self.player.session.get("key")
 
         def page():
-            r = find_subs(key, CATALOG.cfg)
+            r = find_subs(key, CATALOG.cfg, player=self.player)
             items = [item(f"{LANG_NAMES.get(x['lang'], x['lang'])} · {x.get('release') or ''}",
-                          lambda x=x: self._subs_install(key, x)) for x in r["subs"]]
+                          lambda x=x: self._subs_install(key, x), right=x.get("match") or "") for x in r["subs"]]
             return Screen("Download subtitles", items, hint="None found for this video",
                           note="Best match for this release first")
         self.load("Download subtitles", page, note="Searching…")

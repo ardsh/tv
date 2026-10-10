@@ -206,6 +206,11 @@ function renderNow() {
       <button data-soundsheet>Sound…</button>
       <button data-c="stop">Stop</button>
     </div>
+    <div class="controls small" style="grid-template-columns:1fr 0.8fr 1fr">
+      <button data-c="subdelay" data-v="-0.5">⟲ Subs earlier</button>
+      <button data-c="subdelay" data-v="0" title="Reset subtitle timing">${s.sub_delay ? `${s.sub_delay > 0 ? "+" : ""}${s.sub_delay.toFixed(1)} s` : "Sync 0"}</button>
+      <button data-c="subdelay" data-v="+0.5">Subs later ⟳</button>
+    </div>
     ${s.queue?.length ? `<div class="controls small"><button data-c="prev">⏮ Prev</button><button data-c="next" style="grid-column: span 4">Next ⏭</button></div>` : ""}`;
   const bar = $("#bar");
   const seekTo = (e) => {
@@ -322,11 +327,10 @@ async function subsSheet() {
       ${tracks.length ? `<div class="chips"><button data-sid="no" class="${none ? "on" : ""}">Off</button>
         ${tracks.map((t) => `<button data-sid="${t.id}" class="${t.selected ? "on" : ""}" title="${esc(t.title || "")}">
           ${esc(LANG[t.lang] || t.lang || "Unknown")}${t.forced ? " · forced" : ""}${t.external ? " · added" : ""}</button>`).join("")}</div>` : ""}
-      ${tracks.length ? `<div class="controls small" style="grid-template-columns:1fr 1fr 1fr;margin-top:4px">
-        <button data-delay="-0.5">⟲ Earlier</button><button data-delay="0">Sync ${r.delay ? `${r.delay > 0 ? "+" : ""}${r.delay.toFixed(1)} s` : "0"}</button><button data-delay="+0.5">Later ⟳</button></div>` : ""}
       <h2 style="margin:10px 0 2px">Download</h2>
       ${r.search_error ? `<div class="idle" style="font-size:13px">${esc(r.search_error)}</div>` : ""}
       ${subs.map((x) => `<button data-n="${x.n}" style="text-align:left;padding:10px 12px"><b>${esc(LANG[x.lang] || x.lang)}</b>
+        ${x.match ? ` <span style="color:var(--accent);font-size:12px">· ${esc(x.match)}</span>` : ""}
         <div style="color:var(--dim);font-size:12px;overflow-wrap:anywhere">${esc(x.release || "")}</div></button>`).join("")}
       ${!subs.length && !r.search_error ? `<div class="idle" style="font-size:13px">No subtitles found online.</div>` : ""}</div>`;
   el.onclick = async (e) => {
@@ -334,7 +338,6 @@ async function subsSheet() {
     if (e.target === el || b?.dataset.a === "cancel") return close();
     if (!b) return;
     if (b.dataset.sid) { close(); return ctl("sub", b.dataset.sid); }
-    if (b.dataset.delay) { await ctl("subdelay", b.dataset.delay); return subsSheet(); }
     if (b.dataset.n) {
       b.disabled = true; b.querySelector("b").textContent += " · downloading…";
       const res = await api("POST", "/subs", {n: +b.dataset.n});
