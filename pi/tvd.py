@@ -2092,7 +2092,7 @@ CATALOG = None
 
 # Everything the phone page does, from the remote, for when the phone is out (2026-10-10).
 # Drawn by mpv (osd-overlay, ASS) over the black screen or the film. Open: ↑/↓ on the
-# blank screen, or hold OK ~2 s while playing. Back goes up a level; the menu takes only
+# blank screen, or 5 / hold OK ~2 s while playing; 5 again closes it. Back goes up a level; the menu takes only
 # arrows, OK, Back and numbers — colour and media keys keep their usual jobs.
 
 LANG_NAMES = {"eng": "English", "en": "English", "per": "Persian", "fas": "Persian", "fa": "Persian",
@@ -2180,7 +2180,7 @@ class TvMenu:
                 y += 62
             if len(s.items) > rows:
                 ev.append(f"{{\\an9\\pos({x1 - 40},{y0 + 36})\\fs30\\bord0\\shad0\\1c&H909090&}}{s.sel + 1} / {len(s.items)}")
-        hint = "OK select   ·   Back go back" if s.kind == "list" else "Numbers type digits   ·   Back deletes, or leaves when empty"
+        hint = "OK select   ·   Back go back   ·   5 close" if s.kind == "list" else "Numbers type digits   ·   Back deletes, or leaves when empty"
         ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
         self._overlay("ass-events", "\n".join(ev))
 
@@ -2268,6 +2268,9 @@ class TvMenu:
             s = self.stack[-1]
             if s.kind == "keyboard":
                 self._kb_key(s, name)
+            elif name == "5":                   # 5 opens it during a film, so 5 closes it too
+                self.close()
+                return True
             elif name == "back":
                 self.pop()
                 return True
