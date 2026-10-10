@@ -766,6 +766,7 @@ class Player:
             "fetches": FETCHER.status() if FETCHER else [],
             "continue": self.continue_list(),
             "disk": {"free": du.free, "total": du.total},
+            "auto_off": AUTO_OFF.view() if AUTO_OFF else {"armed": False},
             "health": health(self.mpv.connected.is_set(), self.cec),
         }
 
@@ -2275,6 +2276,83 @@ def power(action):
     return {"ok": True, "action": action}
 
 
+class AutoOff:
+    """'Shut down once the downloads finish', armed from the phone. Waits while
+    anything is still downloading and while something plays (never cuts a film
+    off), then warns on the TV for a minute; any remote key or the phone cancels."""
+    GRACE = 60
+    PAUSE_GIVEUP = 20 * 60
+
+    def __init__(self):
+        self.armed = False
+        self.deadline = 0              # countdown running until this time (0 = not counting)
+        self.paused_since = 0
+        self.player = None
+        threading.Thread(target=self._loop, daemon=True, name="auto-off").start()
+
+    def set(self, on):
+        self.armed, self.deadline = bool(on), 0
+        event("power.after_downloads", on=self.armed)
+        return {"ok": True, **self.view()}
+
+    def cancel(self, why):
+        """A remote key during the countdown: stay on, and disarm."""
+        if not self.deadline:
+            return False
+        self.armed, self.deadline = False, 0
+        event("power.after_downloads", on=False, why=why)
+        if self.player:
+            self.player.mpv.cmd("show-text", "Staying on", 2500)
+        return True
+
+    def waiting_for(self):
+        fetching = [f for f in (FETCHER.status() if FETCHER else []) if f.get("state") == "fetching"]
+        if fetching:
+            return f"{len(fetching)} download{'s' if len(fetching) > 1 else ''}"
+        st = self.player.session.get("state") if self.player else None
+        if st == "paused":             # a pause is still watching, unless it was left for good
+            self.paused_since = self.paused_since or time.time()
+            if time.time() - self.paused_since < self.PAUSE_GIVEUP:
+                return "the paused film (or 20 min of pause)"
+        else:
+            self.paused_since = 0
+        if st == "playing":
+            return "what's playing to finish"
+        return None
+
+    def view(self):
+        if not self.armed:
+            return {"armed": False}
+        return {"armed": True, "waiting": self.waiting_for(),
+                "countdown": max(0, round(self.deadline - time.time())) if self.deadline else None}
+
+    def _loop(self):
+        while True:
+            time.sleep(5)
+            if not self.armed:
+                continue
+            try:
+                busy = self.waiting_for()
+            except Exception:  # noqa: BLE001 — a hiccup in status isn't a reason to shut down
+                continue
+            if busy:
+                if self.deadline:      # something started again: back to waiting
+                    self.deadline = 0
+                continue
+            if not self.deadline:
+                self.deadline = time.time() + self.GRACE
+                event("power.after_downloads_countdown")
+                if self.player:
+                    self.player.mpv.cmd("show-text", "Downloads finished — shutting down in 60 s\n"
+                                        "Press any key on the remote to stay on", self.GRACE * 1000)
+            elif time.time() >= self.deadline:
+                self.armed, self.deadline = False, 0
+                power("off")
+
+
+AUTO_OFF = None
+
+
 def run(*cmd, timeout=15):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return r.stdout
@@ -3142,6 +3220,8 @@ class Cec:
         if p is None:
             return
         t = time.time()
+        if not held_again and AUTO_OFF and AUTO_OFF.cancel(f"remote {name}"):
+            return                     # the key only meant "stay on"
         playing = p.session.get("state") in ("playing", "paused")
         if self._power_key(name, t, held_again):
             return
@@ -3631,6 +3711,8 @@ class Api(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
             self._send(200, {"ok": True, **v})
+        elif u.path == "/power" and b.get("action") == "after-downloads":
+            self._send(200, AUTO_OFF.set(b.get("on", True)))
         elif u.path == "/power":
             try:
                 p.mpv.cmd("show-text", "Shutting down — press the button on the Pi to turn it back on"
@@ -3744,7 +3826,7 @@ def bind_addresses(patterns):
 def main():
     os.makedirs(STATE, exist_ok=True)
     os.makedirs(LIB, exist_ok=True)
-    global FETCHER, CATALOG
+    global FETCHER, CATALOG, AUTO_OFF
     cfg = load_config()
     CATALOG = Catalog(cfg)
     if lt:
@@ -3752,6 +3834,8 @@ def main():
     cec = Cec(cfg)
     player = Player(cec)
     cec.player = player
+    AUTO_OFF = AutoOff()
+    AUTO_OFF.player = player
     cec.menu = TvMenu(player, cec)
     if FETCHER:
         FETCHER.player = player

@@ -78,4 +78,8 @@ journalctl -u tvd -u mpv -n 50
   "offline" and timesyncd never sets the clock (no RTC battery).
   Each network file sends the hostname over DHCP, so the router serves
   `tv.lan` / `tv`; mDNS gives `tv.local`. Phone page: http://tv.lan:7676
-- Deploys come from the laptop: `web/tv/pi/deploy.sh` (overwrites `/opt/tv`).
+- Deploys come from the laptop: `web/tv/pi/deploy.sh` (overwrites `/opt/tv`). It restarts tvd only when tvd changed,
+  and mpv only when an mpv file changed *and* nothing is playing or paused.
+- "Shut down when downloads finish" (phone ⏻ sheet, `POST /power {action:"after-downloads", on}`,
+  `AutoOff` in tvd): waits for every download, for playback (a pause counts for 20 min),
+  then a 60 s warning on the TV; any remote key cancels. State in `/status` `auto_off`.

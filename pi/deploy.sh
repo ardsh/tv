@@ -21,8 +21,18 @@ if grep -qE ' (tvd\.py|systemd/tvd\.service)$' /tmp/tv-deploy.$$ || ! ssh "$HOST
 else
   echo "tvd unchanged: not restarted"
 fi
-if grep -qE ' (mpv/|systemd/mpv)' /tmp/tv-deploy.$$ || ! ssh "$HOST" systemctl is-active -q mpv; then
+# Only a changed *file* counts ('<f...'): a directory's new timestamp ('.d..t') isn't a
+# config change (2026-10-10 that restarted mpv under a film). And never under someone
+# watching: with something playing or paused the restart waits, the new config applies
+# the next time mpv starts (or run this again when nothing's on).
+if ! ssh "$HOST" systemctl is-active -q mpv; then
   ssh "$HOST" 'sudo systemctl restart mpv; sleep 3'
+elif grep -qE '^[<>c]f\S* (mpv/|systemd/mpv)' /tmp/tv-deploy.$$; then
+  if ssh "$HOST" 'tv status' | grep -qE '"state": "(playing|paused)"'; then
+    echo "mpv config changed but something is on: NOT restarting mpv (applies at its next start)"
+  else
+    ssh "$HOST" 'sudo systemctl restart mpv; sleep 3'
+  fi
 fi
 ssh "$HOST" 'systemctl is-active mpv tvd; tv status | head -c 600; echo'
 rm -f /tmp/tv-deploy.$$

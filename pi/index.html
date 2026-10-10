@@ -492,8 +492,11 @@ function itemSheet(key, name) {
 function powerSheet() {
   openSheet(`${sheetHead("TV box")}
       <div class="idle" style="font-size:13px" id="boxinfo"></div>
+      ${status?.auto_off?.armed
+        ? `<button data-a="afteroff">✕ Don't shut down after downloads</button>`
+        : `<button data-a="afteron">⏻ Shut down when downloads finish</button>`}
       <button data-a="reboot">Restart</button>
-      <button data-a="off" class="danger">Shut down…</button>`);
+      <button data-a="off" class="danger">Shut down now…</button>`);
   const h = status?.health || {};
   $("#boxinfo").textContent = [h.tempC != null && h.tempC + " °C", status && (status.disk.free / 1e9).toFixed(0) + " GB free",
     h.internet === false ? "no internet" : "online", h.cec ? "remote connected" : "remote not connected"].filter(Boolean).join(" · ");
@@ -503,6 +506,12 @@ function powerSheet() {
       e.target.outerHTML = `<div class="danger" style="font-size:13px">Shut the Pi down? To turn it back on, press the small button on the Pi (or unplug and replug it).</div>
         <button data-a="sure" class="danger">Yes, shut down</button>`;
       return;
+    }
+    if (a === "afteron" || a === "afteroff") {
+      closeSheet(); $("#sheet").onclick = null;
+      const r = await api("POST", "/power", {action: "after-downloads", on: a === "afteron"});
+      if (r.ok) toast(a === "afteron" ? "The Pi shuts down once downloads finish (and nothing's playing)" : "Staying on");
+      return refresh();
     }
     if (a !== "reboot" && a !== "sure") return;
     closeSheet(); $("#sheet").onclick = null;
@@ -548,10 +557,17 @@ function renderDownloads() {
         <button data-d="rm" class="danger">Delete</button>
       </div></div>`;
   }).join("")}</div>`;
+  const ao = status?.auto_off || {};
+  const banner = !ao.armed ? "" : `<div class="tile" style="margin-top:12px;display:flex;align-items:center;gap:10px;border-color:var(--accent)">
+      <div style="flex:1;font-size:13px">${ao.countdown != null ? `<b>⏻ Shutting down in ${ao.countdown} s</b>`
+        : `<b>⏻ Shuts down when downloads finish</b><div class="meta">Waiting for ${esc(ao.waiting || "…")}</div>`}</div>
+      <button data-autooff style="min-height:38px;padding:4px 14px">${ao.countdown != null ? "Stay on" : "Cancel"}</button></div>`;
+  const all = banner + html;
   const el = $("#downloads");
-  if (el.dataset.h !== html && !el.querySelector("[data-sure]")) { el.dataset.h = html; el.innerHTML = html; }
+  if (el.dataset.h !== all && !el.querySelector("[data-sure]")) { el.dataset.h = all; el.innerHTML = all; }
 }
 $("#downloads").onclick = async (e) => {
+  if (e.target.closest("[data-autooff]")) { await api("POST", "/power", {action: "after-downloads", on: false}); toast("Staying on"); return refresh(); }
   const b = e.target.closest("button[data-d]"); if (!b) return;
   const h = b.closest("[data-hash]").dataset.hash;
   if (b.dataset.d === "play") await play(b.dataset.key);
