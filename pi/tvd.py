@@ -401,7 +401,59 @@ class Player:
                 m.cmd("osd-msg", "set", prop, str(value))
         else:
             return {"ok": False, "error": f"unknown cmd {cmd}"}
+        if cmd in ("sub", "subdelay"):
+            self.remember_subs()
         return {"ok": True}
+
+    # -- subtitles: what a person picked for an item comes back on every play
+
+    def remember_subs(self):
+        """Save the subtitle choice (track or off, and timing) into the item's mark."""
+        key = self.session.get("key")
+        if not key or self.loading:
+            return
+        t = self.mpv.get("current-tracks/sub")
+        if not t:
+            pick = "off"
+        elif t.get("external"):
+            pick = {"file": t.get("external-filename")}
+        else:
+            pick = {"ff": t.get("ff-index"), "lang": t.get("lang"), "title": t.get("title")}
+        with self.lock:
+            m = self.marks.setdefault(key, {})
+            m["sub"] = pick
+            m["sub_delay"] = round(float(self.mpv.get("sub-delay", 0) or 0), 2)
+            self._save_marks()
+
+    def _attach_subs(self, key):
+        """Downloaded subtitles ride along (the file may be a stream), and the last
+        choice comes back: the track picked, or off, and its timing. Never chosen
+        anything here but downloaded one? The newest download is on."""
+        m = self.mpv
+        mark = self.marks.get(key) or {}
+        pick = mark.get("sub")
+        files = sorted(subs_for(key), key=os.path.getmtime)
+        want = pick.get("file") if isinstance(pick, dict) else None
+        if pick is None and files:
+            want = files[-1]
+        for path in files:
+            try:
+                m.cmd("sub-add", path, "select" if path == want else "auto")
+            except (RuntimeError, ConnectionError):
+                pass
+        try:
+            if want and want not in files and os.path.exists(want):
+                m.cmd("sub-add", want, "select")      # a sidecar next to the file
+            if pick == "off":
+                m.cmd("set", "sid", "no")
+            elif isinstance(pick, dict) and "ff" in pick:
+                for t in m.get("track-list", []) or []:
+                    if t.get("type") == "sub" and not t.get("external") and t.get("ff-index") == pick["ff"]:
+                        m.cmd("set", "sid", str(t["id"]))
+            if mark.get("sub_delay"):
+                m.cmd("set", "sub-delay", str(mark["sub_delay"]))
+        except (RuntimeError, ConnectionError):
+            pass
 
     # -- "back to where I was": the remote's 0 key
 
@@ -570,14 +622,6 @@ class Player:
                     self._save_session()
                     if queue:
                         threading.Thread(target=self.play, args=(queue[0], "auto-next", None, False), daemon=True).start()
-
-    def _attach_subs(self, key):
-        """Subtitles fetched earlier for this item ride along (the file may be a stream)."""
-        for path in sorted(subs_for(key)):
-            try:
-                self.mpv.cmd("sub-add", path, "auto")
-            except (RuntimeError, ConnectionError):
-                pass
 
     def _retry(self, key):
         time.sleep(5)
@@ -1867,6 +1911,7 @@ def install_sub(key, sub, player):
     live = player.session.get("key") == key and player.session.get("state") != "stopped"
     if live:
         player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
+        player.remember_subs()
     event("subs.added", key=key, lang=sub["lang"], id=sub["id"], live=live)
     return {"ok": True, "path": path, "live": live}
 

@@ -22,7 +22,7 @@ journalctl -u tvd -u mpv -n 50
 | page | `/opt/tv/index.html` | Phone remote at `http://<pi>:7676/` |
 | sound | PipeWire + WirePlumber (alarm's user session, lingering) | mpv and Spotify → TV HDMI or a Bluetooth speaker; `tv audio`, `tv bt scan` → `tv pair <mac>`, `wpctl status`. Bluetooth audio needs `~/.config/wireplumber/wireplumber.conf.d/80-headless-bluetooth.conf` (seat monitoring off) |
 | Spotify | `librespot.service` | Spotify Connect device "Pi TV" (Premium); logs in from the phone |
-| links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon) |
+| links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon). Downloads live in `/media/tv/subs/<sha1(key)[:16]>/`; the subtitle choice (track/off + timing) is kept in the item's mark (`sub`, `sub_delay`) and restored on every play; mpv prefers English (`slang`) |
 | CLI | `tv` → `/opt/tv/tv` | Every command prints JSON; `tv help` |
 | fetch | in tvd (libtorrent), data in `/media/tv/fetch/<hash>/` | `tv find` → `tv sources` → `tv grab N` / `tv stream N`; `tv fetches`; finished Downloads are hardlinked into the library |
 | media | `/media/tv/library/` | Keys are `file:<path relative to library>`; a still-fetching item has its future library key and streams through `/stream/<key>?wait=1` |
@@ -50,7 +50,7 @@ journalctl -u tvd -u mpv -n 50
   card broke. A system snapshot (no films) lives on the laptop: `.pi-image/backup-pi.sh`
   takes one, `.pi-image/restore-stick.sh` writes it to a new stick.
 - HDMI: TV on HDMI-A-2 → display `/dev/dri/card1`, audio `hdmi:CARD=vc4hdmi1`,
-  CEC `/dev/cec1` (physical address 1.0.0.0). TV only offers stereo.
+  CEC `/dev/cec0` on `linux-rpi` (was cec1 on the 16k kernel; tvd finds it) (physical address 1.0.0.0). TV only offers stereo.
 - Hardware HEVC decode works (`hwdec=drm`, ~7 % of one core for 1080p 10-bit).
   H.264 is software-decoded.
 - Remote keys that reach the Pi: arrows, OK, back, play, pause, stop, rewind,
