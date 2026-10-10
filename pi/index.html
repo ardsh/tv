@@ -292,14 +292,17 @@ const LANG = {eng: "English", en: "English", per: "Persian", fas: "Persian", fa:
   alb: "Albanian", sqi: "Albanian", hin: "Hindi", pol: "Polish", swe: "Swedish", dan: "Danish", nor: "Norwegian", fin: "Finnish"};
 const langName = (l) => LANG[l] || l || "Unknown";
 
+// The phone's Back closes an open sheet instead of leaving the page under it.
 function openSheet(html) {
   const el = $("#sheet");
+  if (el.hidden && !history.state?.sheet) history.pushState({sheet: 1}, "");
   el.onclick = null;                       // a previous sheet's own handler
   el.innerHTML = `<div class="panel">${html}</div>`;
   el.hidden = false;
   return el;
 }
-function closeSheet() {
+function closeSheet(fromBack) {
+  if (!fromBack && history.state?.sheet) history.back();   // drop the entry openSheet added
   const el = $("#sheet"), box = $("#sound");
   if (el.contains(box)) $("#sound-home").append(box);          // the Sound panel lives on Home
   el.hidden = true; playerOpen = false;
@@ -535,7 +538,11 @@ $("#downloads").onclick = async (e) => {
   if (b.dataset.d === "keep") await api("POST", `/fetch/${h}/keep`, {});
   if (b.dataset.d === "rm") {
     if (b.dataset.sure) { await api("DELETE", "/fetch/" + h); rerender(); }
-    else { b.dataset.sure = 1; b.textContent = "Really delete?"; return; }
+    else {
+      b.dataset.sure = 1; b.textContent = "Really delete?";
+      setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Delete"; } }, 4000);
+      return;
+    }
   }
   refresh();
 };
@@ -616,7 +623,8 @@ $("#q").oninput = () => {
   showFind.t = setTimeout(() => {
     const q = $("#q").value.trim();
     history.replaceState(null, "", "#" + (q ? "find/" + encodeURIComponent(q) : "find"));
-    store.set("lastFind", q ? "find/" + q : "find"); current = decodeURIComponent(location.hash.slice(1));
+    current = decodeURIComponent(location.hash.slice(1));
+    store.set("lastFind", current); trail[trail.length - 1] = current; saveTrail();
     showFind(q);
   }, 450);
 };
@@ -677,7 +685,7 @@ async function showTitle(id, type) {
   if (cached) { title = cached; season = pickSeason(title); renderTitle(); }
   else el.innerHTML = `<div class="idle" style="margin-top:16px">Loading…</div>`;
   const fresh = await api("GET", `/title/${id}` + (type ? "?type=" + type : ""));
-  if (!fresh?.id) { if (!cached) el.innerHTML = `<button class="back" onclick="history.back()">← Back</button><div class="idle">Couldn't load this title.</div>`; return; }
+  if (!fresh?.id) { if (!cached) el.innerHTML = `<button class="back" data-back>← Back</button><div class="idle">Couldn't load this title.</div>`; return; }
   store.remember("title", id, fresh, 30);
   if (!location.hash.includes(id)) return;
   if (!cached || JSON.stringify(fresh) !== JSON.stringify(cached)) {
@@ -725,7 +733,7 @@ function renderTitle() {
   const eps = (t.episodes || []).filter((e) => e.season === season);
   const haveHere = eps.filter((e) => e.local);
   el.innerHTML = `
-    <button class="back" onclick="history.back()">← Back</button>
+    <button class="back" data-back>← Back</button>
     <div class="hero" style="--hero:url('${esc(t.background || t.poster || "")}')">
       <h3>${esc(t.name)}</h3>
       <div class="y">${[t.year, t.runtime, t.rating && "★ " + t.rating, (t.genres || []).slice(0, 3).join(", ")].filter(Boolean).map(esc).join(" · ")}</div>
@@ -759,7 +767,9 @@ async function setWatched(key, watched) {
   buzz();
   await api("POST", "/mark/" + encodeURIComponent(key), {watched});
 }
-async function reloadTitle() {
+async function reloadTitle(background) {
+  if (background && [...$("#title").querySelectorAll(".srcs")].some((b) => b.innerHTML.trim() && !b.querySelector("[data-moviesrcs]")))
+    return;                                // sources are open: a background refresh mustn't wipe them
   const fresh = await api("GET", `/title/${title.id}?type=${title.type}`);
   if (fresh?.id) { title = fresh; store.remember("title", title.id, fresh, 30); renderTitle(); }
 }
@@ -840,11 +850,11 @@ async function showLocalShow(dir) {
   const l = lib || await loadLib();
   const sh = l?.shows.find((s) => s.dir === dir);
   const el = $("#show");
-  if (!sh) return (el.innerHTML = `<button class="back" onclick="history.back()">← Back</button><div class="idle">Not in the library any more.</div>`);
+  if (!sh) return (el.innerHTML = `<button class="back" data-back>← Back</button><div class="idle">Not in the library any more.</div>`);
   if (showDirOpen !== dir) { showDirOpen = dir; showSeason = sh.next?.season ?? sh.episodes[0].season; }
   const seasons = [...new Set(sh.episodes.map((e) => e.season))];
   const n = sh.next ? {...sh.next, mark: sh.next.kind === "resume" ? {position: sh.next.position} : null} : null;
-  el.innerHTML = `<button class="back" onclick="history.back()">← Back</button>
+  el.innerHTML = `<button class="back" data-back>← Back</button>
     <div class="hero" style="--hero:url('${thumb(sh.episodes[0].key)}')"><h3>${esc(sh.name)}</h3>
       <div class="y">${sh.episodes.length} episode${sh.episodes.length > 1 ? "s" : ""} on the TV</div></div>
     ${bigPlay(n)}
@@ -922,41 +932,79 @@ $("#sound").onclick = async (e) => {
 };
 
 // ---------------------------------------------------------------- routing
-// Each view keeps its DOM and its scroll; the Find tab returns to the last search,
-// genre or title. Remembered across reloads in localStorage.
+// Each view keeps its DOM and its scroll. Every page has a parent: a title page the
+// view it was opened from (a search, a genre, Home, Library), a show page Library,
+// a search the catalogs. Back and the tabs go to the parent — never out of the app,
+// never to Home by accident (2026-10-10: after a refresh, Find reopened the series
+// and Back went Home). The Find tab remembers searches and genres only.
 const scrolls = store.get("scrolls", {});
 let current = null;
 const VIEWS = ["home", "find", "library", "title", "show"];
+const viewOf = (h) => h.split("/")[0] || "home";
+const tabOf = (h) => ({title: 1, show: 1}[viewOf(h)] ? tabOf(parentOf(h)) : viewOf(h));
+// The in-app trail for this tab (survives a refresh, like the browser's own history).
+const trail = store.get("trail:" + (sessionStorage.tabId ||= Math.random().toString(36).slice(2)), []);
+const saveTrail = () => store.set("trail:" + sessionStorage.tabId, trail.slice(-40));
+function parentOf(h) {
+  const v = viewOf(h);
+  if (v === "title") return store.get("parent:" + h) ?? store.get("lastFind") ?? "find";
+  if (v === "show") return "library";
+  if (v === "find" && h !== "find") return "find";
+  return "";
+}
+function goBack() {
+  const parent = parentOf(current ?? "");
+  if (trail.length > 1 && trail[trail.length - 2] === parent) return history.back();   // keeps its scroll
+  location.hash = parent;
+}
+function split(h) {                       // 'find/AC/DC' -> ['find', 'AC/DC']: queries and folders may hold '/'
+  const i = h.indexOf("/");
+  return i < 0 ? [h, ""] : [h.slice(0, i), h.slice(i + 1)];
+}
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1));
-  if (current !== null) { scrolls[current] = window.scrollY; store.set("scrolls", scrolls); }
+  const prev = current;
+  if (prev !== null) { scrolls[prev] = window.scrollY; store.set("scrolls", scrolls); }
   current = h;
-  const [view0, a, b] = h.split("/");
+  if (trail.length > 1 && trail[trail.length - 2] === h) trail.pop();
+  else if (trail[trail.length - 1] !== h) trail.push(h);
+  saveTrail();
+  const [view0, rest] = split(h);
   const view = view0 || "home";
-  if (view === "find" || (view === "title" && store.get("from") === "find")) store.set("lastFind", h);
-  if (view === "find" || view === "library" || view === "home") store.set("from", view);
+  if ((view === "title" || view === "show") && prev !== null && !{title: 1, show: 1}[viewOf(prev)])
+    store.set("parent:" + h, prev);       // opened from here; a title opened from a title keeps its own
+  if (view === "find") store.set("lastFind", h);
   $("#tab-find").href = "#" + (store.get("lastFind") || "find");
   for (const v of VIEWS) $("#" + v).hidden = v !== view;
-  const tab = view === "title" || view === "show" ? store.get("from") || "home" : view;
+  const tab = tabOf(h);
   for (const t of ["home", "find", "library"]) $("#tab-" + t).classList.toggle("on", t === tab);
   window.scrollTo(0, scrolls[h] || 0);                     // the cached view is already there
-  if (view === "find") await showFind(a || "");
-  if (view === "title") await showTitle(a, b);
-  if (view === "show") await showLocalShow(decodeURIComponent(h.slice(5)));
+  if (view === "find") await showFind(rest);
+  if (view === "title") { const [id, type] = rest.split("/"); await showTitle(id, type); }
+  if (view === "show") await showLocalShow(rest);
   if (view === "library") await showLibrary();
   if (view === "home") { refresh(); await renderRecent(); loadSound(); }
   if (current === h) window.scrollTo(0, scrolls[h] || 0); // and again once fresh content landed
 }
-// Tapping a tab you're already on goes to its top level
-$("#tab-find").addEventListener("click", (e) => {
-  if (location.hash.startsWith("#find") && location.hash !== "#find") { e.preventDefault(); $("#q").value = ""; location.hash = "find"; }
-});
+// Tabs: from a page opened under this tab, go back to where it was opened; on the
+// tab's own top level, scroll up; Find on a search clears it to the catalogs.
+for (const t of ["home", "find", "library"]) {
+  $("#tab-" + t).addEventListener("click", (e) => {
+    const v = viewOf(current ?? "");
+    if ((v === "title" || v === "show") && tabOf(current) === t) { e.preventDefault(); return goBack(); }
+    if (t === "find" && v === "find" && current !== "find") { e.preventDefault(); $("#q").value = ""; location.hash = "find"; return; }
+    if (v === t || (t === "home" && v === "home")) { e.preventDefault(); window.scrollTo({top: 0, behavior: "smooth"}); }
+  });
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-back]")) goBack(); });
 window.addEventListener("hashchange", route);
+window.addEventListener("popstate", () => { if (!$("#sheet").hidden) closeSheet(true); });
+if (history.state?.sheet) history.back();   // reloaded with a sheet's entry on top: it isn't open now
 function rerender() {
-  const v = (location.hash.slice(1).split("/")[0]) || "home";
+  const v = viewOf(current ?? "");
   if (v === "home") renderRecent();
   if (v === "library") showLibrary();
-  if (v === "title" && title) reloadTitle();
+  if (v === "title" && title) reloadTitle(true);
   if (v === "show") loadLib().then(() => showLocalShow(showDirOpen));
 }
 
@@ -982,6 +1030,7 @@ async function refresh() {
   } catch { $("#health").innerHTML = `<span class="bad">offline</span>`; }
 }
 route();
+if (current) refresh();                  // Home refreshes itself; any other view needs the mini player now
 setInterval(() => document.hidden || refresh(), 2000);
 document.addEventListener("visibilitychange", () => document.hidden || refresh());
 </script>
