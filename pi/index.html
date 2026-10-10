@@ -945,9 +945,15 @@ const tabOf = (h) => ({title: 1, show: 1}[viewOf(h)] ? tabOf(parentOf(h)) : view
 // The in-app trail for this tab (survives a refresh, like the browser's own history).
 const trail = store.get("trail:" + (sessionStorage.tabId ||= Math.random().toString(36).slice(2)), []);
 const saveTrail = () => store.set("trail:" + sessionStorage.tabId, trail.slice(-40));
+// Only a search or genre is ever "where Find was": an older version of this page saved
+// the open title there, and Find then reopened that title for good (2026-10-10).
+const isFind = (h) => h === "find" || (typeof h === "string" && h.startsWith("find/"));
+const lastFind = () => { const h = store.get("lastFind"); return isFind(h) ? h : "find"; };
+if (!isFind(store.get("lastFind"))) store.set("lastFind", "find");   // clean up the old page's memory
+const isParent = (h) => typeof h === "string" && (h === "" || ["find", "library", "home"].includes(viewOf(h)));
 function parentOf(h) {
   const v = viewOf(h);
-  if (v === "title") return store.get("parent:" + h) ?? store.get("lastFind") ?? "find";
+  if (v === "title") { const p = store.get("parent:" + h); return isParent(p) ? p : lastFind(); }
   if (v === "show") return "library";
   if (v === "find" && h !== "find") return "find";
   return "";
@@ -974,7 +980,7 @@ async function route() {
   if ((view === "title" || view === "show") && prev !== null && !{title: 1, show: 1}[viewOf(prev)])
     store.set("parent:" + h, prev);       // opened from here; a title opened from a title keeps its own
   if (view === "find") store.set("lastFind", h);
-  $("#tab-find").href = "#" + (store.get("lastFind") || "find");
+  $("#tab-find").href = "#" + lastFind();
   for (const v of VIEWS) $("#" + v).hidden = v !== view;
   const tab = tabOf(h);
   for (const t of ["home", "find", "library"]) $("#tab-" + t).classList.toggle("on", t === tab);
@@ -992,6 +998,12 @@ for (const t of ["home", "find", "library"]) {
   $("#tab-" + t).addEventListener("click", (e) => {
     const v = viewOf(current ?? "");
     if ((v === "title" || v === "show") && tabOf(current) === t) { e.preventDefault(); return goBack(); }
+    if (t === "find" && v !== "find") {   // Find always lands on the search, never on a title
+      e.preventDefault();
+      const f = lastFind();
+      if (trail.length > 1 && trail[trail.length - 2] === f) return history.back();
+      location.hash = f; return;
+    }
     if (t === "find" && v === "find" && current !== "find") { e.preventDefault(); $("#q").value = ""; location.hash = "find"; return; }
     if (v === t || (t === "home" && v === "home")) { e.preventDefault(); window.scrollTo({top: 0, behavior: "smooth"}); }
   });
