@@ -65,6 +65,11 @@ journalctl -u tvd -u mpv -n 50
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
   1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitle timing; blank screen → any
   number shows Continue Watching, a number while that list is up plays it.
+- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen, or hold OK
+  ~2 s while playing. Continue watching, Search (on-screen keyboard → sources →
+  Play/Download), Library, Wi-Fi (scan, join with a password), Sound, TV box
+  (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. Hold Back 3 s
+  anywhere = shut-down prompt; the phone page has ⏻ too.
 - Wi-Fi only: iwd joins **<home-wifi> (2.4 GHz)** / <backup-wifi> and does DHCP itself.
   <home-wifi> 5G is known but `AutoConnect=false`: from behind the TV it ran at
   27 kB/s with 300 ms+ pings; <home-wifi> 2.4 does 2.9 MB/s at 4 ms (2026-10-09)

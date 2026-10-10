@@ -2088,6 +2088,429 @@ FETCHER = None
 CATALOG = None
 
 
+# ---------------------------------------------------------------- TV menu (remote only)
+
+# Everything the phone page does, from the remote, for when the phone is out (2026-10-10).
+# Drawn by mpv (osd-overlay, ASS) over the black screen or the film. Open: ↑/↓ on the
+# blank screen, or hold OK ~2 s while playing. Back goes up a level; the menu takes only
+# arrows, OK, Back and numbers — colour and media keys keep their usual jobs.
+
+KEYBOARDS = {
+    "abc": ["abcdefghij", "klmnopqrst", "uvwxyz.-_@"],
+    "ABC": ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ.-_@"],
+    "#+=": ["1234567890", "!#$%&*()+=", "?/\\:;'\",<>", "[]{}^~|`"],
+}
+KB_CONTROLS = ["Shift", "#+=", "Space", "Delete", "Done"]
+
+
+def ass_text(t):
+    t = re.sub(r"\s+", " ", str(t))
+    return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+def fmt_size(n):
+    return f"{n / 1e9:.1f} GB" if n and n >= 1e9 else f"{n / 1e6:.0f} MB" if n else ""
+
+
+class Screen:
+    """One menu page: a list of items (label, right-hand text, action) or a keyboard."""
+
+    def __init__(self, title, items=None, hint=None, note=None, kind="list", on_text=None, text="", secret=False):
+        self.title, self.items, self.hint, self.note = title, items or [], hint, note
+        self.kind, self.on_text, self.text, self.secret = kind, on_text, text, secret
+        self.sel, self.top = 0, 0
+        self.kb, self.row, self.col = "abc", 0, 0
+
+
+def item(label, action=None, right=""):
+    return {"label": label, "action": action, "right": right}
+
+
+class TvMenu:
+    ROWS = 11                                   # list rows on screen
+    IDLE_CLOSE = 180                            # seconds without a key
+
+    def __init__(self, player, cec):
+        self.player, self.cec = player, cec
+        self.stack = []
+        self.lock = threading.RLock()
+        self.last_key = 0
+        threading.Thread(target=self._idle, daemon=True, name="menu-idle").start()
+
+    @property
+    def is_open(self):
+        return bool(self.stack)
+
+    # -- drawing
+    def _draw(self):
+        if not self.stack:
+            return self._overlay("none", "")
+        s = self.stack[-1]
+        x0, x1, y0, y1 = 300, 1620, 110, 970
+        ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H101010&\\1a&H18&\\p1}}m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}",
+              f"{{\\an7\\pos({x0 + 40},{y0 + 26})\\fs54\\b1\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(s.title)}"]
+        y = y0 + 110
+        if s.note:
+            for line in s.note.split("\n"):
+                ev.append(f"{{\\an7\\pos({x0 + 40},{y})\\fs32\\bord0\\shad0\\1c&HB0B0B0&}}{ass_text(line)}")
+                y += 44
+            y += 10
+        if s.kind == "keyboard":
+            ev += self._draw_keyboard(s, x0, y)
+        elif not s.items:
+            ev.append(f"{{\\an7\\pos({x0 + 40},{y})\\fs38\\bord0\\shad0\\1c&H909090&}}{ass_text(s.hint or 'Loading…')}")
+        else:
+            rows = max(3, self.ROWS - (y - (y0 + 110)) // 62)
+            s.top = min(max(s.top, s.sel - rows + 1), s.sel)
+            for i, it in enumerate(s.items[s.top:s.top + rows], s.top):
+                if i == s.sel:
+                    ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HD07A2A&\\p1}}m {x0 + 24} {y - 6} l {x1 - 24} {y - 6} {x1 - 24} {y + 50} {x0 + 24} {y + 50}{{\\p0}}")
+                col = "&HFFFFFF&" if it.get("action") else "&H909090&"
+                ev.append(f"{{\\an7\\pos({x0 + 44},{y})\\fs38\\bord0\\shad0\\1c{col}}}{ass_text(it['label'][:62])}")
+                if it.get("right"):
+                    ev.append(f"{{\\an9\\pos({x1 - 44},{y + 2})\\fs32\\bord0\\shad0\\1c&HD8D8D8&}}{ass_text(it['right'])}")
+                y += 62
+            if len(s.items) > rows:
+                ev.append(f"{{\\an9\\pos({x1 - 40},{y0 + 36})\\fs30\\bord0\\shad0\\1c&H909090&}}{s.sel + 1} / {len(s.items)}")
+        hint = "OK select   ·   Back go back" if s.kind == "list" else "Numbers type digits   ·   Back deletes, or leaves when empty"
+        ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
+        self._overlay("ass-events", "\n".join(ev))
+
+    def _draw_keyboard(self, s, x0, y):
+        shown = "•" * len(s.text) if s.secret else s.text
+        ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H303030&\\p1}}m {x0 + 40} {y - 6} l {x0 + 1280} {y - 6} {x0 + 1280} {y + 58} {x0 + 40} {y + 58}{{\\p0}}",
+              f"{{\\an7\\pos({x0 + 56},{y})\\fs42\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(shown[-48:])}_"]
+        y += 100
+        rows = KEYBOARDS[s.kb] + [KB_CONTROLS]
+        for r, row in enumerate(rows):
+            keys = list(row) if r < len(rows) - 1 else row
+            w = 112 if r < len(rows) - 1 else 236
+            for c, k in enumerate(keys):
+                kx = x0 + 60 + c * (w + 12)
+                on = (r, c) == (s.row, s.col)
+                ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c{'&HD07A2A&' if on else '&H383838&'}\\p1}}"
+                          f"m {kx} {y} l {kx + w} {y} {kx + w} {y + 76} {kx} {y + 76}{{\\p0}}")
+                label = {"Shift": "abc" if s.kb == "ABC" else "ABC"}.get(k, k) if r == len(rows) - 1 else k
+                ev.append(f"{{\\an5\\pos({kx + w // 2},{y + 38})\\fs{34 if r == len(rows) - 1 else 42}\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(label)}")
+            y += 90
+        return ev
+
+    def _overlay(self, fmt, data):
+        try:
+            self.player.mpv.cmd("osd-overlay", 61, fmt, data, 1920, 1080, 5)
+        except Exception:  # noqa: BLE001 — mpv restarting: the next key redraws
+            pass
+
+    # -- navigation
+    def open(self):
+        with self.lock:
+            self.last_key = time.time()
+            self.stack = [self._main()]
+            event("menu.open")
+            self._draw()
+
+    def close(self):
+        with self.lock:
+            self.stack = []
+            self._draw()
+
+    def push(self, screen):
+        with self.lock:
+            self.stack.append(screen)
+            self._draw()
+
+    def replace(self, old, screen):
+        with self.lock:
+            if old in self.stack:
+                self.stack[self.stack.index(old)] = screen
+                self._draw()
+
+    def pop(self):
+        with self.lock:
+            self.stack.pop()
+            self._draw()
+
+    def load(self, title, fn, note=None):
+        """Push a 'Loading…' page and fill it from a thread (catalog, scans, connects)."""
+        placeholder = Screen(title, note=note)
+        self.push(placeholder)
+
+        def work():
+            try:
+                screen = fn()
+            except Exception as e:  # noqa: BLE001 — show it, don't die
+                screen = Screen(title, [item("Back", self.pop)], note=f"Couldn't: {e}")
+            self.replace(placeholder, screen)
+        threading.Thread(target=work, daemon=True, name="menu-load").start()
+
+    def _idle(self):
+        while True:
+            time.sleep(5)
+            if self.stack and time.time() - self.last_key > self.IDLE_CLOSE:
+                self.close()
+
+    def key(self, name):
+        """Returns True if the menu used the key (the caller then does nothing else)."""
+        with self.lock:
+            if not self.stack:
+                return False
+            if name not in ("up", "down", "left", "right", "ok", "back") and not (name or "").isdigit():
+                return False                    # colour + media keys keep their jobs
+            self.last_key = time.time()
+            s = self.stack[-1]
+            if s.kind == "keyboard":
+                self._kb_key(s, name)
+            elif name == "back":
+                self.pop()
+                return True
+            elif name in ("up", "down") and s.items:
+                s.sel = (s.sel + (1 if name == "down" else -1)) % len(s.items)
+            elif name in ("left", "right") and s.items:      # page through long lists
+                s.sel = max(0, min(len(s.items) - 1, s.sel + (self.ROWS if name == "right" else -self.ROWS)))
+            elif name.isdigit() and s.items:
+                n = int(name) or 10
+                if n <= len(s.items):
+                    s.sel = n - 1
+            elif name == "ok" and s.items:
+                act = s.items[s.sel].get("action")
+                if act:
+                    try:
+                        act()
+                    except Exception as e:  # noqa: BLE001
+                        event("menu.error", error=f"{type(e).__name__}: {e}")
+                        self.push(Screen("Something went wrong", [item("Back", self.pop)], note=str(e)))
+                    return True
+            self._draw()
+            return True
+
+    def _kb_key(self, s, name):
+        rows = KEYBOARDS[s.kb] + [KB_CONTROLS]
+        width = lambda r: len(rows[r])           # noqa: E731
+        if name == "back":
+            if s.text:
+                s.text = s.text[:-1]
+            else:
+                return self.pop()
+        elif name.isdigit():
+            s.text += name
+        elif name in ("up", "down"):
+            s.row = (s.row + (1 if name == "down" else -1)) % len(rows)
+            s.col = min(s.col, width(s.row) - 1)
+        elif name in ("left", "right"):
+            s.col = (s.col + (1 if name == "right" else -1)) % width(s.row)
+        elif name == "ok":
+            if s.row < len(rows) - 1:
+                s.text += rows[s.row][s.col]
+            else:
+                k = KB_CONTROLS[s.col]
+                if k == "Shift":
+                    s.kb = "abc" if s.kb == "ABC" else "ABC"
+                elif k == "#+=":
+                    s.kb = "abc" if s.kb == "#+=" else "#+="
+                elif k == "Space":
+                    s.text += " "
+                elif k == "Delete":
+                    s.text = s.text[:-1]
+                elif k == "Done":
+                    return s.on_text(s.text)
+                s.row = min(s.row, len(KEYBOARDS[s.kb]))
+        self._draw()
+
+    # -- pages
+    def _main(self):
+        p = self.player
+        return Screen("Pi TV", [
+            item("Continue watching", self.continue_page, right=str(len(p.continue_list())) or ""),
+            item("Search films and series", lambda: self.push(self.keyboard("Search", self.search))),
+            item("Library", self.library_page),
+            item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
+            item("Sound", self.sound_page),
+            item("TV box", self.box_page),
+            item("Close menu", self.close),
+        ])
+
+    def keyboard(self, title, on_text, secret=False, note=None):
+        return Screen(title, kind="keyboard", on_text=on_text, secret=secret, note=note)
+
+    def play(self, key, start=None):
+        self.close()
+        self.player.play(key, why="remote menu", start=start)
+
+    def continue_page(self):
+        cont = self.player.continue_list()
+        items = [item(c["name"], lambda k=c["key"]: self.play(k),
+                      right=fmt_time(c["position"]) + (f" / {fmt_time(c['duration'])}" if c.get("duration") else ""))
+                 for c in cont]
+        self.push(Screen("Continue watching", items, hint="Nothing to continue yet"))
+
+    def library_page(self):
+        marks = self.player.marks
+        items = []
+        for it in library():
+            m = marks.get(it["key"]) or {}
+            right = "watched" if m.get("finished") else fmt_time(m["position"]) if (m.get("position") or 0) > 30 else fmt_size(it["size"])
+            items.append(item(it["name"], lambda k=it["key"]: self.play(k), right=right))
+        self.push(Screen("Library", items, hint="Nothing downloaded yet — use Search"))
+
+    # search → title → (season → episode) → source → play / download
+    def search(self, q):
+        if not q.strip():
+            return
+        self.pop()                               # the keyboard
+        def results():
+            cards = CATALOG.find(q)
+            return Screen(f"“{q}”", [item(c["name"], lambda c=c: self.title_page(c),
+                                          right=" · ".join(filter(None, [str(c.get("year") or ""), "series" if c.get("type") == "series" else ""])))
+                                     for c in cards], hint="Nothing found")
+        self.load(f"“{q}”", results)
+
+    def title_page(self, card):
+        tid, kind = card["id"], card.get("type")
+
+        def page():
+            t = CATALOG.title(tid, kind, self.player.marks)
+            if kind == "series":
+                seasons = sorted({e["season"] for e in t.get("episodes", [])})
+                return Screen(t["name"], [item(f"Season {n}", lambda n=n, t=t: self.season_page(t, tid, n),
+                                               right=f"{sum(e['season'] == n for e in t['episodes'])} episodes")
+                                          for n in seasons], note=(t.get("description") or "")[:150], hint="No episodes listed")
+            items = []
+            if (t.get("local") or {}).get("key"):
+                items.append(item("Play (already on the TV)", lambda k=t["local"]["key"]: self.play(k)))
+            items.append(item("Choose a source…", lambda: self.sources_page(t["name"], tid)))
+            return Screen(t["name"], items, note=(t.get("description") or "")[:150])
+        self.load(card["name"], page)
+
+    def season_page(self, t, tid, n):
+        items = []
+        for e in t["episodes"]:
+            if e["season"] != n:
+                continue
+            local = (e.get("local") or {}).get("key")
+            label = f"{e['episode']}. {e.get('name') or ''}".strip()
+            if local:
+                items.append(item(label, lambda k=local: self.play(k), right="on the TV"))
+            else:
+                items.append(item(label, lambda e=e: self.sources_page(f"{t['name']} S{n:02d}E{e['episode']:02d}", tid, n, e["episode"])))
+        self.push(Screen(f"{t['name']} · Season {n}", items))
+
+    def sources_page(self, name, tid, season=None, episode=None):
+        def page():
+            r = CATALOG.sources(tid, season, episode)
+            items = []
+            for src in r["sources"]:
+                bits = [fmt_size(src.get("size")), f"{src['seeders']} seeds" if src.get("seeders") is not None else ""]
+                items.append(item(src.get("release") or src.get("quality") or "source",
+                                  lambda src=src, ident=r["identity"]: self.source_actions(name, src, ident),
+                                  right=" · ".join(filter(None, bits))))
+            return Screen(name, items, note="Best first", hint="No sources found")
+        self.load(name, page)
+
+    def source_actions(self, name, src, ident):
+        def go(keep):
+            self.close()
+            why = f"remote menu: picked #{src.get('n')}"
+            if src.get("kind") == "url":
+                return self.player.play("url:" + src["url"], why=why, name=name)
+            FETCHER.grab(src, ident, why, keep=keep, play=not keep)
+            self.cec._osd(f"Downloading {name}" if keep else f"Starting {name}…", 4000)
+        items = [item("Play now", lambda: go(False))]
+        if src.get("kind") != "url":
+            items.append(item("Download to the TV", lambda: go(True)))
+        items.append(item("Back", self.pop))
+        self.push(Screen(name, items, note=(src.get("release") or "")[:120]))
+
+    # Wi-Fi
+    def wifi_page(self):
+        def page():
+            iwctl("station", "wlan0", "scan")
+            time.sleep(4)
+            nets = wifi_networks()
+            cur = next((n["name"] for n in nets if n["current"]), None)
+            items = []
+            for n in sorted(nets, key=lambda n: (not n["current"], not n["known"], -n["signal"])):
+                right = ("connected · " if n["current"] else "saved · " if n["known"] else "") + "▮" * n["signal"]
+                items.append(item(n["name"], lambda n=n: self.wifi_pick(n), right=right))
+            items.append(item("Scan again", lambda: (self.pop(), self.wifi_page())))
+            addr = NET.get("addr")
+            note = (f"On {cur}" if cur else "Not connected") + (f"   ·   phone remote: {addr}" if addr and cur else "") \
+                + ("" if NET.get("ok") else "\nNo internet right now")
+            return Screen("Wi-Fi", items, note=note)
+        self.load("Wi-Fi", page, note="Looking for networks…")
+
+    def wifi_pick(self, n):
+        if n["current"]:
+            return
+        if n["known"]:
+            return self.wifi_connect(n["name"])
+        self.push(self.keyboard(f"Password for {n['name']}", lambda pw: (self.pop(), self.wifi_connect(n["name"], pw)),
+                                note="Upper case: Shift   ·   symbols: #+="))
+
+    def wifi_connect(self, name, password=None):
+        def page():
+            args = (["--passphrase", password] if password else []) + ["station", "wlan0", "connect", name]
+            iwctl(*args, timeout=40)
+            for _ in range(15):
+                time.sleep(2)
+                if wifi_name() == name and online():
+                    NET["ok"] = True
+                    break
+            now_on = wifi_name()
+            event("menu.wifi", network=name, connected=now_on == name, internet=NET.get("ok"))
+            if now_on != name:
+                return Screen("Wi-Fi", [item("Back", self.pop)],
+                              note=f"Couldn't join {name}" + (" — wrong password?" if password else "") + f"\nStill on {now_on or 'nothing'}")
+            return Screen("Wi-Fi", [item("Done", self.close)],
+                          note=f"Connected to {name}" + ("" if online() else " — but no internet yet")
+                          + "\nThe phone remote's address is shown on screen in a moment")
+        self.load("Wi-Fi", page, note=f"Joining {name}…")
+
+    # Sound
+    def sound_page(self):
+        self.push(self._sound_screen())
+
+    def _sound_screen(self):
+        items = []
+        for o in audio_outputs():
+            items.append(item(o["name"], lambda o=o: self._sound_do(lambda: set_output(o["id"])),
+                              right="playing here" if o["default"] else ""))
+        for d in bluetooth_devices():
+            if not d["connected"]:
+                items.append(item(f"Connect {d['name']}", lambda d=d: self._sound_do(lambda: bt_connect(d["mac"], True))))
+        name, pct, muted = sink_volume()
+        return Screen("Sound", items, hint="No speakers found",
+                      note=f"{name} · {'muted' if muted else f'{pct}%'}   ·   green / yellow change the volume")
+
+    def _sound_do(self, fn):
+        """Do it off the remote thread (a Bluetooth connect takes seconds), then redraw the page."""
+        self.stack.pop()
+        self.load("Sound", lambda: (fn(), self._sound_screen())[1], note="One moment…")
+
+    # TV box
+    def box_page(self):
+        h = health(self.player.mpv.connected.is_set(), self.cec)
+        st = os.statvfs(ROOT)
+        net = read_json("net.json", {})
+        note = "\n".join([
+            f"Wi-Fi: {net.get('wifi') or '—'}   ·   internet: {'yes' if NET.get('ok') else 'no'}",
+            f"Phone remote: {NET.get('addr') or '—'}",
+            f"Temperature {h.get('tempC')} °C   ·   free space {fmt_size(st.f_bavail * st.f_frsize)}",
+        ])
+        self.push(Screen("TV box", [
+            item("Restart", lambda: self.confirm("Restart the TV box?", "Restart", lambda: power("reboot"))),
+            item("Shut down", lambda: self.confirm("Shut down the TV box?", "Shut down", lambda: power("off"),
+                                                   note="To turn it back on, press the button on the Pi")),
+            item("Back", self.pop),
+        ], note=note))
+
+    def confirm(self, title, verb, fn, note=None):
+        def yes():
+            self.close()
+            self.cec._osd(f"{verb}…", 8000)
+            fn()
+        self.push(Screen(title, [item("Cancel", self.pop), item(f"Yes, {verb.lower()}", yes)], note=note))
+
+
 # ---------------------------------------------------------------- TV remote (CEC)
 
 # rc-cec keymap names -> evdev codes (linux/input-event-codes.h). Census 2026-10-08:
@@ -2137,6 +2560,7 @@ class Cec:
         self.player = None
         self.hold = {}                 # key -> (first_press_time, last_seek_time)
         self.power_ask = 0             # when "Shut down?" went up (0 = not showing)
+        self.menu = None               # TvMenu, set in main()
         self.last_logged = {}          # code -> last time it was logged
         if self.dev:
             threading.Thread(target=self._run, daemon=True, name="cec").start()
@@ -2216,6 +2640,23 @@ class Cec:
         playing = p.session.get("state") in ("playing", "paused")
         if self._power_key(name, t, held_again):
             return
+        menu = self.menu
+        if menu and menu.is_open:
+            if name in ("up", "down", "left", "right") or not held_again:   # arrows may be held to scroll
+                if menu.key(name):
+                    return
+            elif name in ("ok", "back") or name.isdigit():
+                return                              # a held OK/Back must not press twice
+        elif menu and not held_again and not playing and name in ("up", "down"):
+            return menu.open()                      # blank screen: up/down did nothing before
+        elif menu and playing and name == "ok":
+            first, last = self.hold.get("menu", (t, 0))
+            if t - last > 0.6:
+                first = t
+            self.hold["menu"] = (first, t)
+            if held_again and t - first >= 1.8:
+                self.hold["menu"] = (t + 3600, t)   # once per hold
+                return menu.open()
         try:
             if name in ("green", "yellow"):            # volume, held = keeps going
                 last = self.hold.get(name, (0, 0))[1]
@@ -2792,6 +3233,7 @@ def main():
     cec = Cec(cfg)
     player = Player(cec)
     cec.player = player
+    cec.menu = TvMenu(player, cec)
     if FETCHER:
         FETCHER.player = player
 
