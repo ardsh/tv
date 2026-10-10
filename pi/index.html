@@ -123,7 +123,7 @@
 <body>
 <header><h1>TV</h1><span class="health" id="health"></span></header>
 
-<nav><a href="#" id="nav-home">Home</a><a href="#find" id="nav-find">Find</a><button class="soundbtn" data-soundsheet aria-label="Sound">🔊</button></nav>
+<nav><a href="#" id="nav-home">Home</a><a href="#find" id="nav-find">Find</a><button class="soundbtn" data-soundsheet aria-label="Sound">🔊</button><button class="soundbtn" data-powersheet aria-label="Power">⏻</button></nav>
 
 <div id="home">
   <section class="now" id="now"><div class="idle">Connecting…</div></section>
@@ -279,6 +279,30 @@ function sheet(key, name) {
     }
   };
 }
+
+function powerSheet() {
+  const el = $("#sheet");
+  el.innerHTML = `<div class="panel">
+      <div class="t"><span>TV box</span><button class="x" data-a="cancel" aria-label="Close">✕</button></div>
+      <button data-a="reboot">Restart</button>
+      <button data-a="off" class="danger">Shut down…</button>
+    </div>`;
+  el.hidden = false;
+  el.onclick = async (e) => {
+    const a = e.target.dataset.a;
+    if (e.target === el || a === "cancel") return (el.hidden = true);
+    if (a === "off") {                    // ask once more, in place
+      e.target.outerHTML = `<div class="danger" style="font-size:13px">Shut the Pi down? To turn it back on, press the small button on the Pi (or unplug and replug it).</div>
+        <button data-a="sure" class="danger">Yes, shut down</button>`;
+      return;
+    }
+    if (a !== "reboot" && a !== "sure") return;
+    el.hidden = true;
+    const r = await api("POST", "/power", {action: a === "sure" ? "off" : "reboot"});
+    toast(r.ok ? (a === "sure" ? "Shutting down…" : "Restarting — back in about a minute") : `Couldn't: ${r.error || "unknown error"}`);
+  };
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-powersheet]")) powerSheet(); });
 
 const LANG = {eng: "English", en: "English", per: "Persian", fas: "Persian", fa: "Persian", fre: "French", fra: "French",
   spa: "Spanish", pob: "Portuguese (BR)", por: "Portuguese", ger: "German", deu: "German", ara: "Arabic", tur: "Turkish",

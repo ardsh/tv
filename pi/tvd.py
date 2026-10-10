@@ -633,15 +633,109 @@ class Player:
 NET = {"ok": None}
 
 
-def watch_internet():
-    """Background: can the box reach the internet? (subtitles, catalogs, links need it)"""
-    while True:
+def online():
+    for host in ("1.1.1.1", "9.9.9.9"):              # two operators: one being down isn't "offline"
         try:
-            socket.create_connection(("1.1.1.1", 443), timeout=4).close()
-            NET["ok"] = True
+            socket.create_connection((host, 443), timeout=4).close()
+            return True
         except OSError:
-            NET["ok"] = False
-        time.sleep(60)
+            pass
+    return False
+
+
+def iwctl(*args, timeout=20):
+    try:
+        out = run("sudo", "-n", "iwctl", *args, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ""
+    out = re.sub(r"\x1b\[[0-9;]*90m\*+", "", out)      # grey stars are the bars a signal *lacks*
+    return re.sub(r"\x1b\[[0-9;]*m", "", out)
+
+
+def wifi_networks():
+    """Networks in range, with which are saved (known) and which we're on. Names come
+    from iwd itself, never from this file."""
+    known = set()
+    for line in iwctl("known-networks", "list").splitlines():
+        m = re.match(r"^\s*(.+?)\s{2,}(psk|open|8021x|wep)\b", line)
+        if m:
+            known.add(m[1].strip())
+    seen = []
+    for line in iwctl("station", "wlan0", "get-networks").splitlines():
+        m = re.match(r"^\s*(>)?\s*(.+?)\s{2,}(psk|open|8021x|wep)\s+(\*+)", line)
+        if m:
+            name = m[2].strip()
+            seen.append({"name": name, "current": bool(m[1]), "known": name in known, "signal": len(m[4])})
+    return seen
+
+
+def wifi_failover():
+    """The Wi-Fi we're on has no internet: try the other saved networks in range,
+    strongest first, and stay on the first that has it. None do: back where we were."""
+    nets = wifi_networks()
+    cur = next((n["name"] for n in nets if n["current"]), None)
+    others = sorted((n for n in nets if n["known"] and not n["current"]), key=lambda n: -n["signal"])
+    for n in others:
+        iwctl("station", "wlan0", "connect", n["name"], timeout=30)
+        for _ in range(10):                          # association + iwd's DHCP
+            time.sleep(3)
+            if online():
+                event("net.switched", was=cur, now=n["name"], why="no internet for 2 minutes")
+                return True
+    if cur and others:
+        iwctl("station", "wlan0", "connect", cur, timeout=30)
+    event("net.no_internet_anywhere", current=cur, tried=[n["name"] for n in others])
+    return False
+
+
+def wifi_name():
+    for line in iwctl("station", "wlan0", "show").splitlines():
+        m = re.match(r"\s*Connected network\s+(.+?)\s*$", line)
+        if m:
+            return m[1]
+    return None
+
+
+def announce_address(player, listen):
+    """The phone page's address on the TV when it changes: on the phone's hotspot
+    there is no tv.lan, so the number on screen is the way in (2026-10-10)."""
+    lan = [a for a in listen if not a.startswith("127.")]
+    NET["addr"] = f"http://{lan[0]}:{PORT}" if lan else None
+    if not lan or read_json("net.json", {}).get("addr") == NET["addr"]:
+        return                                       # same as last time: a restart, not a move
+    wifi = wifi_name()
+    for _ in range(10):                              # at boot mpv may not be listening yet
+        playing = player.session.get("state") in ("playing", "paused")
+        try:
+            player.mpv.cmd("show-text", f"Phone remote: {NET['addr']}" + (f"\nWi-Fi: {wifi}" if wifi else ""),
+                           5000 if playing else 20000)
+            break
+        except Exception:  # noqa: BLE001
+            time.sleep(3)
+    write_json("net.json", {"addr": NET["addr"], "wifi": wifi, "at": now()})
+
+
+def watch_internet():
+    """Background: can the box reach the internet? (subtitles, catalogs, links need it)
+    If the Wi-Fi we're on has had none for 2 minutes, move to another saved network
+    that has (2026-10-10: the home router lost its internet and the box sat offline
+    with a working network in range). iwd alone only moves when the signal goes."""
+    down_since, retry_at = None, 0
+    while True:
+        NET["ok"] = online()
+        t = time.time()
+        if NET["ok"]:
+            down_since = None
+        else:
+            down_since = down_since or t
+            if t - down_since >= 120 and t >= retry_at:
+                try:
+                    NET["ok"] = wifi_failover()
+                except Exception as e:  # noqa: BLE001 — the watcher must outlive a bad iwctl
+                    event("net.error", error=f"{type(e).__name__}: {e}")
+                down_since = None if NET["ok"] else down_since
+                retry_at = time.time() + 600             # all failed: don't hop every 2 minutes
+        time.sleep(60 if NET["ok"] else 30)
 
 
 def fmt_time(t):
@@ -1779,6 +1873,17 @@ def install_sub(key, sub, player):
 
 # ---------------------------------------------------------------- sound: TV or Bluetooth speaker
 
+def power(action):
+    """Shut the box down or restart it. systemd stops tvd first, and tvd's SIGTERM
+    handler saves marks and fastresume. Turning it back on: the Pi 5's power button."""
+    verb = {"off": "poweroff", "reboot": "reboot"}.get(action)
+    if not verb:
+        raise ValueError("action must be off or reboot")
+    event("power." + action)
+    threading.Timer(1.5, lambda: subprocess.run(["sudo", "-n", "systemctl", verb])).start()
+    return {"ok": True, "action": action}
+
+
 def run(*cmd, timeout=15):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return r.stdout
@@ -2031,6 +2136,7 @@ class Cec:
         self.fd = None
         self.player = None
         self.hold = {}                 # key -> (first_press_time, last_seek_time)
+        self.power_ask = 0             # when "Shut down?" went up (0 = not showing)
         self.last_logged = {}          # code -> last time it was logged
         if self.dev:
             threading.Thread(target=self._run, daemon=True, name="cec").start()
@@ -2108,6 +2214,8 @@ class Cec:
             return
         t = time.time()
         playing = p.session.get("state") in ("playing", "paused")
+        if self._power_key(name, t, held_again):
+            return
         try:
             if name in ("green", "yellow"):            # volume, held = keeps going
                 last = self.hold.get(name, (0, 0))[1]
@@ -2156,6 +2264,34 @@ class Cec:
         except Exception as e:  # noqa: BLE001 — a bad key must never kill the remote thread
             event("remote.error", key=name, error=str(e))
 
+    def _power_key(self, name, t, held_again):
+        """Hold Back (or Stop) 3 s: "Shut down?" on screen, OK = yes, any other key = no
+        (2026-10-10). A short press keeps its job. True if the key was used here."""
+        first, last = self.hold.get("power", (t, 0))
+        if name in ("back", "stop"):
+            if t - last > 0.6:
+                first = t                           # a fresh press starts a new hold
+            self.hold["power"] = (first, t)
+            if t - first >= 3 and not self.power_ask:
+                self.power_ask = t
+                self._osd("Shut down the TV box?\n\nOK = shut down     any other key = cancel", 15000)
+                return True
+            if self.power_ask and t - last < 0.6:
+                return True                         # still holding from the prompt
+        if not self.power_ask:
+            return False
+        if held_again:
+            return True
+        asked, self.power_ask = self.power_ask, 0
+        if t - asked > 15:
+            return False                            # the prompt timed out: a normal key
+        if name == "ok":
+            self._osd("Shutting down — press the button on the Pi to turn it back on", 8000)
+            power("off")
+        else:
+            self._osd("Cancelled", 1500)
+        return True
+
     def _digit(self, p, n, playing):
         """Numbers never move you anywhere you can't come back from (2026-10-10).
         Playing: 0 back to where I was, 1 subtitles, 2 audio language, 3 info,
@@ -2175,7 +2311,8 @@ class Cec:
             return
         cont = p.continue_list()[:9]
         if not cont:
-            return self._osd("Nothing to continue — find something on the phone", 4000)
+            return self._osd("Nothing to continue — find something on the phone"
+                             + (f"\n\nPhone remote: {NET['addr']}" if NET.get("addr") else ""), 6000)
         if time.time() - getattr(self, "menu_at", 0) < 10 and 1 <= n <= len(cont):
             self.menu_at = 0                  # the list is on screen: this number picks
             p.play(cont[n - 1]["key"], why=f"remote: Continue Watching #{n}")
@@ -2183,7 +2320,8 @@ class Cec:
         self.menu_at = time.time()            # blank screen: any number just shows the list
         rows = [f"{i}   {c['name']}   {fmt_time(c['position'])}" + (f" / {fmt_time(c['duration'])}" if c.get("duration") else "")
                 for i, c in enumerate(cont, 1)]
-        self._osd("Continue watching — press a number\n\n" + "\n".join(rows), 10000)
+        addr = f"\n\nPhone remote: {NET['addr']}" if NET.get("addr") else ""
+        self._osd("Continue watching — press a number\n\n" + "\n".join(rows) + addr, 10000)
 
     def _osd(self, text, ms=2000):
         try:
@@ -2535,6 +2673,13 @@ class Api(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
             self._send(200, {"ok": True, **v})
+        elif u.path == "/power":
+            try:
+                p.mpv.cmd("show-text", "Shutting down — press the button on the Pi to turn it back on"
+                          if b.get("action") == "off" else "Restarting…", 8000)
+            except Exception:  # noqa: BLE001 — the OSD is a courtesy
+                pass
+            self._send(200, power(b.get("action")))
         elif u.path == "/bluetooth/scan":
             self._send(200, BT.scan())
         elif u.path == "/bluetooth/pair":
@@ -2682,6 +2827,7 @@ def main():
         if listen != getattr(main, "listen", None):
             main.listen = listen
             event("tvd.listen", listen=[f"{a}:{PORT}" for a in listen])
+            threading.Thread(target=announce_address, args=(player, listen), daemon=True).start()
             print(f"tvd listening on {', '.join(listen)} port {PORT}; cec={cec.dev}", flush=True)
         time.sleep(10)
 
