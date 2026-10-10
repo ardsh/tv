@@ -2829,7 +2829,7 @@ class Cec:
     def _digit(self, p, n, playing):
         """Numbers never move you anywhere you can't come back from (2026-10-10).
         Playing: 0 back to where I was, 1 subtitles, 2 audio language, 3 info,
-        4/6 subtitle timing. Blank screen: any number shows Continue Watching; a
+        4/6 subtitle timing, 5 the menu. Blank screen: any number shows Continue Watching; a
         number pressed while that list is up plays that item."""
         if playing:
             if n == 0:
@@ -2842,6 +2842,8 @@ class Cec:
                 self._osd(p.info_text(), 5000)
             elif n in (4, 6):
                 p.ctl("subdelay", "-0.5" if n == 4 else "+0.5")
+            elif n == 5 and self.menu:            # the menu while playing: Subtitles is on top (2026-10-10)
+                self.menu.open()
             return
         cont = p.continue_list()[:9]
         if not cont:

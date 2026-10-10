@@ -63,10 +63,9 @@ journalctl -u tvd -u mpv -n 50
   green/yellow = speaker volume −/+ (PipeWire sink: the JBL's own volume when
   connected), red = mute, blue = TV ↔ Bluetooth speaker. Numbers never move you
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
-  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitle timing; blank screen → any
+  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitle timing, 5 menu; blank screen → any
   number shows Continue Watching, a number while that list is up plays it.
-- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen, or hold OK
-  ~2 s while playing. Continue watching, Search (on-screen keyboard → sources →
+- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching, Search (on-screen keyboard → sources →
   Play/Download), Library, Wi-Fi (scan, join with a password), Sound, TV box
   (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.
