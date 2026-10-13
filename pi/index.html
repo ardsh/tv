@@ -161,6 +161,7 @@
   <button class="hbtn" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn" data-powersheet aria-label="TV box">⏻</button></header>
 
 <div id="home">
+  <div id="remotehint"></div>
   <div id="downloads"></div>
   <div id="continue"></div>
   <form class="search" id="link"><input id="url" type="url" placeholder="Paste a YouTube or video link" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
@@ -1045,6 +1046,12 @@ for (const t of ["home", "find", "library"]) {
   });
 }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-back]")) goBack(); });
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-claim]")) return;
+  const r = await api("POST", "/cec/claim", {});
+  if (r.ok) toast("Remote reconnected — the TV now sends its keys to the Pi");
+  refresh();
+});
 window.addEventListener("hashchange", route);
 window.addEventListener("popstate", () => { if (!$("#sheet").hidden) closeSheet(true); });
 if (history.state?.sheet) history.back();   // reloaded with a sheet's entry on top: it isn't open now
@@ -1070,6 +1077,13 @@ async function refresh() {
     ].filter(Boolean).join(" · ");
     renderMini();
     renderDownloads();
+    // The TV sends its remote's keys only to the device it thinks is on screen; after
+    // another device claims that, keys stop until someone re-picks the source (2026-10-13).
+    const rh = h.cec && h.cec_active === false ? `<div class="tile" style="margin-top:10px;display:flex;align-items:center;gap:10px">
+        <div style="flex:1;font-size:13px"><b>The TV remote may not reach the Pi</b>
+          <div class="meta">Reconnect, or pick “Pi TV” in the TV's Source menu.</div></div>
+        <button data-claim style="min-height:38px;padding:4px 12px">Reconnect remote</button></div>` : "";
+    if ($("#remotehint").dataset.h !== rh) { $("#remotehint").dataset.h = rh; $("#remotehint").innerHTML = rh; }
     if (prev !== status.session.state + status.session.key + JSON.stringify(status.continue?.map((i) => i.key))) {
       renderContinue();
       if (playerOpen && !playing()) closeSheet();

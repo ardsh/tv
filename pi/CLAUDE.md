@@ -55,7 +55,10 @@ journalctl -u tvd -u mpv -n 50
   H.264 is software-decoded.
 - Remote keys that reach the Pi: arrows, OK, back, play, pause, stop, rewind,
   fast-forward. Every press is logged as `remote.key` in the event log.
-  Keys only come while the TV considers us the *active source*; tvd started while the TV was off finds no adapter and keeps looking (`cec.found_late`); if the TV says
+  Keys only come while the TV considers us the *active source*; tvd started while the TV was off finds no adapter and keeps looking (`cec.found_late`); if another device
+  claims the screen (`cec.on_screen active:false`), keys stop until the TV's source is re-picked
+  or the phone's "Reconnect remote" (`POST /cec/claim`) is tapped (2026-10-13: 3 days without
+  keys). Every received CEC message is logged as `cec.rx` to learn what this TV sends at power-on; if the TV says
   "Not Available", check `tv events --event cec.` and the follower (Cec._follow).
   Don't run `cec-ctl --playback …` by hand: re-registering makes the TV drop us.
 - The TV keeps volume/mute/channel for itself. What reaches us and what it does:

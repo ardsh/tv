@@ -898,7 +898,7 @@ def health(mpv_ok, cec):
         for h in os.listdir("/sys/class/hwmon") if os.path.isdir("/sys/class/hwmon") else []:
             if read(f"/sys/class/hwmon/{h}/name") == "rpi_volt":
                 thr = read(f"/sys/class/hwmon/{h}/in0_lcrit_alarm")
-    return {"mpv": mpv_ok, "cec": cec.ok, "internet": NET["ok"], "tempC": round(int(temp) / 1000) if temp else None,
+    return {"mpv": mpv_ok, "cec": cec.ok, "cec_active": bool(cec.active), "internet": NET["ok"], "tempC": round(int(temp) / 1000) if temp else None,
             "throttled": (int(thr, 16) != 0) if thr else None,
             "mem_free_mb": mem.get("MemAvailable", 0) // 1024}
 
@@ -3214,6 +3214,9 @@ class Cec:
         held_again = repeat or self.seen_recently(code)  # the TV re-sends a held key as fresh presses
         if not held_again:
             event("remote.key", code=code, key=name)   # the census that maps every button
+        if not self.active:            # keys only come to the active source: we are on screen
+            self.active = True
+            event("cec.on_screen", active=True, via="key")
         if name is None:
             return
         p = self.player
@@ -3411,6 +3414,12 @@ class Cec:
             if n < 2:
                 continue
             src, op, arg = data[0] >> 4, data[1], data[2:n]
+            if op not in (0x44, 0x45):     # key presses are logged as remote.key
+                # Every other message the TV (or another device) sends, to learn what this
+                # TV says when it's turned on at our input (2026-10-13: keys stopped for
+                # 3 days after another device claimed the screen; only re-selecting the
+                # source brought them back).
+                event("cec.rx", src=src, dst=data[0] & 0x0F, op=hex(op), arg=bytes(arg).hex())
             was = self.active
             try:
                 if op in (OP["set_stream_path"], OP["routing_information"]) and len(arg) >= 2:
@@ -3439,7 +3448,7 @@ class Cec:
             except Exception as e:  # noqa: BLE001
                 event("cec.error", error=f"follow {hex(op)}: {e}")
             if self.active != was:
-                event("cec.on_screen", active=self.active, via=hex(op))
+                event("cec.on_screen", active=self.active, via=hex(op), src=src, arg=bytes(arg).hex())
 
     def wake(self):
         """Outbound: TV on, switch to our input. Only on behalf of a person."""
@@ -3711,6 +3720,12 @@ class Api(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
             self._send(200, {"ok": True, **v})
+        elif u.path == "/cec/claim":       # a person's "reconnect the remote": may switch the TV to us
+            if not p.cec.dev:
+                raise ConnectionError("no CEC adapter (is the TV on?)")
+            p.cec.claim()
+            event("cec.claimed", why=b.get("why") or "phone: reconnect remote")
+            self._send(200, {"ok": True})
         elif u.path == "/power" and b.get("action") == "after-downloads":
             self._send(200, AUTO_OFF.set(b.get("on", True)))
         elif u.path == "/power":
