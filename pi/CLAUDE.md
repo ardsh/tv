@@ -26,6 +26,7 @@ journalctl -u tvd -u mpv -n 50
 | CLI | `tv` → `/opt/tv/tv` | Every command prints JSON; `tv help` |
 | fetch | in tvd (libtorrent), data in `/media/tv/fetch/<hash>/` | `tv find` → `tv sources` → `tv grab N` / `tv stream N`; `tv fetches`; finished Downloads are hardlinked into the library |
 | media | `/media/tv/library/` | Keys are `file:<path relative to library>`; a still-fetching item has its future library key and streams through `/stream/<key>?wait=1` |
+| plug-in disks | `/media/tv/disks/<label>/`, udev `90-tv-disks.rules` → `/opt/tv/disk-mount` | Any USB disk's filesystems (not the Pi's own stick, nothing under 1 GB) are mounted **read-only** via `systemd-mount` (bound to the device: pulled out = gone) and become that disk's own library while plugged in: keys `file:@<label>/<path>` (marks and subs come back with the disk), scanned once in the background (`Disks` in tvd; `disk.added`/`disk.removed` events; skips dot/`$` dirs, OS folders, files under 20 MB). Shows on a disk are grouped by the name in the file (`disk_show_name`), not by folder. Never deleted from (no Delete on the page). Phone Library: one 💽 section per disk; `GET /shows` → `disks` |
 | state | `/media/tv/state/` | `marks.json`, `session.json`, `config.json` (addons, seeding caps), `fetches.json`, `last-sources.json`, `resume/*.fastresume`, `events.ndjson` |
 
 ## House rules

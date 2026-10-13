@@ -1,0 +1,4 @@
+# Plug-in USB disks: each filesystem is mounted read-only at /media/tv/disks/<label>
+# and shows up on the phone page as that disk's own library (see /opt/tv/disk-mount).
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", RUN+="/opt/tv/disk-mount add %k"
+ACTION=="remove", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", RUN+="/opt/tv/disk-mount remove %k"

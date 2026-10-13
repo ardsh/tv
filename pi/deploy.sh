@@ -4,15 +4,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HOST=${1:-tv}
-rsync -a --checksum --itemize-changes tvd.py index.html tv CLAUDE.md mpv systemd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
+rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount CLAUDE.md mpv systemd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
 ssh "$HOST" 'set -e
   sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/librespot.service /etc/systemd/system/
   sudo install -m644 /opt/tv/systemd/tv.tmpfiles /etc/tmpfiles.d/tv.conf
   sudo systemd-tmpfiles --create /etc/tmpfiles.d/tv.conf
   sudo ln -sf /opt/tv/tv /usr/local/bin/tv
   ln -sf /opt/tv/CLAUDE.md /media/tv/CLAUDE.md
+  sudo install -m644 /opt/tv/systemd/90-tv-disks.rules /etc/udev/rules.d/
+  sudo udevadm control --reload
   sudo systemctl daemon-reload
-  sudo systemctl enable -q --now mpv tvd librespot'
+  sudo systemctl enable -q --now mpv tvd librespot
+  # plug-in disks: mount any already in (udev only acts on the next plug-in); it skips
+  # the Pi'"'"'s own disk and anything already mounted
+  for k in $(lsblk -rno NAME,TRAN | awk '"'"'$2 == "usb" {print $1}'"'"'); do
+    for p in $(lsblk -rno NAME "/dev/$k" | tail -n +2); do sudo /opt/tv/disk-mount add "$p" || true; done
+  done'
 # tvd first: the *new* tvd is the one that sees mpv come back and recovers the session.
 # Only when tvd itself changed: the page and CLI are read from disk on every use, and a
 # restart can stutter whatever is streaming through tvd right now.

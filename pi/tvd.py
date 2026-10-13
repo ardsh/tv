@@ -12,7 +12,7 @@ Verbs: find, fetch, play, remember (docs/pi/01-domain.md).
 
 Everything tvd knows is in GET /status or a file under state/.
 """
-import fcntl, hashlib, json, math, os, re, shutil, signal, socket, struct, subprocess, sys, threading, time
+import fcntl, hashlib, json, math, os, re, shutil, signal, socket, string, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +25,7 @@ except ImportError:                  # the box still plays its library without i
 
 ROOT = os.environ.get("TV_ROOT", "/media/tv")
 LIB = f"{ROOT}/library"
+DISKS = f"{ROOT}/disks"                # plug-in disks, mounted read-only by disk-mount (udev)
 FETCH = f"{ROOT}/fetch"
 SUBS = f"{ROOT}/subs"
 THUMBS = f"{ROOT}/thumbs"
@@ -131,8 +132,121 @@ def pretty_name(path):
     return f"{name} ({year})" if year else name
 
 
+# Plug-in disks: each mounted filesystem under disks/ is a library of its own while it's
+# there. Keys are file:@<disk>/<path on the disk>, so marks and subtitles find their way
+# back when the disk does. Read-only, so it's scanned once per plug-in (in the background:
+# a big disk takes a while) and never written to.
+DISK_SKIP_DIRS = {"System Volume Information", "lost+found", "proc", "sys", "dev", "usr", "lib", "lib64",
+                  "bin", "sbin", "etc", "var", "run", "snap", "node_modules", "AppData", "Windows",
+                  "Program Files", "Program Files (x86)", "ventoy"}
+DISK_MIN_SIZE = 20 << 20               # clips, samples and thumbnails aren't something to put on
+
+
+class Disks:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.scans = {}                # disk name -> {"dev", "items", "scanning", "model", ...}
+
+    def mounted(self):
+        try:
+            names = sorted(os.listdir(DISKS))
+        except FileNotFoundError:
+            return {}
+        out = {}
+        for n in names:
+            mp = os.path.join(DISKS, n)
+            if os.path.ismount(mp):
+                out[n] = os.stat(mp).st_dev
+        return out
+
+    def poll(self):
+        """Notice disks coming and going; scan a new one in the background."""
+        now_m = self.mounted()
+        with self.lock:
+            for n in list(self.scans):
+                if now_m.get(n) != self.scans[n]["dev"]:
+                    self.scans.pop(n)
+                    event("disk.removed", disk=n)
+            new = [n for n in now_m if n not in self.scans]
+            for n in new:
+                self.scans[n] = {"dev": now_m[n], "items": [], "scanning": True, "model": disk_model(now_m[n])}
+        for n in new:
+            threading.Thread(target=self._scan, args=(n, now_m[n]), daemon=True, name=f"disk-{n}").start()
+
+    def _scan(self, name, dev):
+        base = os.path.join(DISKS, name)
+        items, t0 = [], time.monotonic()
+        try:
+            for d, dirs, files in os.walk(base):
+                dirs[:] = sorted(x for x in dirs if not x.startswith((".", "$")) and x not in DISK_SKIP_DIRS)
+                for fn in files:
+                    if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in VIDEO_EXT:
+                        continue                   # '._film.mkv' is macOS metadata, not a film
+                    full = os.path.join(d, fn)
+                    try:
+                        size = os.path.getsize(full)
+                    except OSError:
+                        continue
+                    if size < DISK_MIN_SIZE:
+                        continue
+                    rel = f"@{name}/" + os.path.relpath(full, base)
+                    items.append({"key": f"file:{rel}", "name": pretty_name(fn), "folder": os.path.dirname(rel),
+                                  "size": size, "disk": name})
+        except OSError as e:                       # pulled out mid-scan
+            event("disk.scan_failed", disk=name, error=str(e))
+        try:
+            st = os.statvfs(base)
+            space = {"total": st.f_blocks * st.f_frsize, "free": st.f_bavail * st.f_frsize}
+        except OSError:
+            space = {}
+        with self.lock:
+            sc = self.scans.get(name)
+            if sc and sc["dev"] == dev:
+                sc.update(items=items, scanning=False, **space)
+        event("disk.added", disk=name, videos=len(items), seconds=round(time.monotonic() - t0, 1))
+
+    def items(self):
+        with self.lock:
+            return [i for sc in self.scans.values() for i in sc["items"]]
+
+    def view(self):
+        with self.lock:
+            return [{"name": n, "model": sc["model"], "scanning": sc["scanning"], "videos": len(sc["items"]),
+                     "total": sc.get("total"), "free": sc.get("free")} for n, sc in sorted(self.scans.items())]
+
+    def loop(self):
+        while True:
+            try:
+                self.poll()
+            except Exception as e:
+                event("disk.poll_failed", error=str(e))
+            time.sleep(3)
+
+
+def disk_model(dev):
+    """'Samsung PSSD T7' for the disk a mounted filesystem (st_dev) sits on, '' if unknown."""
+    try:
+        part = os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+        bits = []
+        for f in ("vendor", "model"):
+            with open(os.path.join(os.path.dirname(part), "device", f)) as fh:
+                bits.append(fh.read().strip())
+        return " ".join(b for b in bits if b and b.upper() != "ATA")
+    except OSError:
+        return ""
+
+
+DISK = Disks()
+
+
+def disk_of(key):
+    """'T7' for 'file:@T7/Films/x.mkv', None for the Pi's own library."""
+    return key[6:].split("/", 1)[0] if key.startswith("file:@") else None
+
+
 def library():
-    """Every video under library/, keyed file:<relative path>."""
+    """Every video under library/, keyed file:<relative path>, then every plugged-in
+    disk's (file:@<disk>/<path>)."""
     items = []
     for d, _, files in os.walk(LIB):
         for fn in files:
@@ -149,6 +263,7 @@ def library():
             items.append({"key": key, "name": pretty_name(v["dest"]),
                           "folder": os.path.dirname(v["dest"]) or ".", "size": v.get("size") or 0,
                           "fetching": v["hash"]})
+    items += DISK.items()
     items.sort(key=lambda i: natural(i["key"]))
     return items
 
@@ -157,8 +272,14 @@ def resolve(key):
     """Item key -> absolute path, confined to the library (rule 6)."""
     if not key.startswith("file:"):
         raise ValueError(f"unknown key scheme: {key}")
-    path = os.path.realpath(os.path.join(LIB, key[5:]))
-    if not path.startswith(os.path.realpath(LIB) + os.sep) or not os.path.isfile(path):
+    rel, base = key[5:], LIB
+    if rel.startswith("@"):                    # a plug-in disk: only while it's mounted
+        name, _, rel = rel[1:].partition("/")
+        base = os.path.join(DISKS, name)
+        if "/" in name or name in ("", ".", "..") or not os.path.ismount(base):
+            raise FileNotFoundError(key)
+    path = os.path.realpath(os.path.join(base, rel))
+    if not path.startswith(os.path.realpath(base) + os.sep) or not os.path.isfile(path):
         raise FileNotFoundError(key)
     return path
 
@@ -1907,18 +2028,38 @@ def same_lang(a, b):
     return a == b or LANG_NAMES.get(a, a) == LANG_NAMES.get(b, b)
 
 
+SITE_PREFIX_RE = re.compile(r"(?i)^(www\.)?[\w-]+\.(org|com|net|to|cc|re|me|io|se)\s*-\s*")
+
+
+def disk_show_name(key):
+    """'Rick and Morty' for '.../www.UIndex.org - Rick and Morty S08E01 ... .mkv' or
+    '.../rick.and.morty.s08e04.1080p.mkv'; '' when the file has no name before SxxEyy."""
+    stem = SITE_PREFIX_RE.sub("", os.path.splitext(os.path.basename(key))[0])
+    ep = EPISODE_RE.search(stem)
+    head = re.sub(r"[._]+", " ", stem[:ep.start()] if ep else "")
+    head = re.sub(r"\s+", " ", head).strip(" -[(")
+    return string.capwords(head) if head.islower() else head
+
+
 def show_dir(key):
     """An episode's show folder ('Shows/Name' for 'Shows/Name/Season 3/x.S03E05.mkv'),
     or None for anything that isn't an episode."""
     if not key.startswith("file:") or not EPISODE_RE.search(os.path.basename(key)):
         return None
+    disk = disk_of(key)
+    if disk:                           # a disk is however someone filled it: the show is the
+        name = disk_show_name(key)     # name in the file, whatever folder it sits in
+        if name:
+            return f"@{disk}/{name.lower()}"
     d = os.path.dirname(key[5:])
+    if disk:                           # no name before SxxEyy: folders, as in the library
+        d = d[len(disk) + 2:]
     if re.fullmatch(r"(?i)(season|series|s)[ ._-]?\d+", os.path.basename(d)):
         d = os.path.dirname(d)
     if "/" not in d:                   # 'Shows/Name.S01E02.mkv': no folder of its own, group by name
         name = re.sub(r"\s*S\d+E\d+.*$", "", pretty_name(os.path.basename(key))).strip()
         d = f"{d}/{name}" if d not in ("", ".") else name
-    return d
+    return f"@{disk}/{d}" if disk else d
 
 
 # ---------------------------------------------------------------- library as shows and films
@@ -1932,7 +2073,10 @@ def library_groups(marks):
         d = show_dir(key)
         if d:
             ep = EPISODE_RE.search(os.path.basename(key))
-            sh = shows.setdefault(d, {"dir": d, "name": os.path.basename(d), "episodes": []})
+            sh = shows.setdefault(d, {"dir": d, "name": os.path.basename(d), "disk": disk_of(key), "episodes": []})
+            spelt = disk_show_name(key) if sh["disk"] else ""
+            if spelt and (sh["name"] == os.path.basename(d) or sh["name"] == string.capwords(sh["name"]) != spelt):
+                sh["name"] = spelt             # a disk show, named as its files spell it ('Rick and Morty')
             sh["episodes"].append({"key": key, "season": int(ep[1]), "episode": int(ep[2]), "name": i["name"],
                                    "size": i["size"], "fetching": i.get("fetching"), "mark": m})
         else:
@@ -2227,11 +2371,18 @@ def poster_for(key):
     return _idents[key]
 
 
+FRAMES = threading.BoundedSemaphore(2)  # a plugged-in disk is hundreds of new cards: two ffmpegs at a time
+
+
 def frame_for(key):
     """One frame ~10 % in, 480 px wide, cached under thumbs/."""
     path = locate(key)
     out = f"{THUMBS}/{hashlib.sha1(key.encode()).hexdigest()[:16]}.jpg"
-    if not os.path.exists(out):
+    if os.path.exists(out):
+        return out
+    with FRAMES:
+        if os.path.exists(out):                # made while this request waited
+            return out
         os.makedirs(THUMBS, exist_ok=True)
         try:
             dur = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path) or 0)
@@ -3538,7 +3689,7 @@ class Api(BaseHTTPRequestHandler):
                 sh["id"] = lib_id(sh["dir"], sh["episodes"][0]["key"])
             for f in films:
                 f["id"] = lib_id(f["key"], f["key"]) if not f.get("fetching") else None
-            self._send(200, {"shows": shows, "films": films})
+            self._send(200, {"shows": shows, "films": films, "disks": DISK.view()})
         elif u.path == "/tracks":
             self._send(200, track_view(p))
         elif u.path == "/shelves":
@@ -3693,9 +3844,12 @@ class Api(BaseHTTPRequestHandler):
                                               start=b.get("start"), wake=b.get("wake", True), name=b.get("name")))
             if b.get("path"):
                 full = os.path.realpath(b["path"])
-                if not full.startswith(os.path.realpath(LIB) + os.sep):
-                    raise ValueError("path must be inside the library")
-                b["key"] = "file:" + os.path.relpath(full, LIB)
+                if full.startswith(os.path.realpath(DISKS) + os.sep):
+                    b["key"] = "file:@" + os.path.relpath(full, DISKS)
+                elif full.startswith(os.path.realpath(LIB) + os.sep):
+                    b["key"] = "file:" + os.path.relpath(full, LIB)
+                else:
+                    raise ValueError("path must be inside the library or on a plugged-in disk")
             if not b.get("key"):
                 return self._send(200, p.resume_last("api"))
             self._send(200, p.play(b["key"], why=b.get("why", "request"), start=b.get("start"),
@@ -3802,6 +3956,8 @@ class Api(BaseHTTPRequestHandler):
             key = unquote(u.path[6:])
             if FETCHER and FETCHER.by_key(key):
                 return self._send(200, FETCHER.remove_file(key, why="item deleted"))
+            if disk_of(key):
+                raise ValueError("that's on a plugged-in disk, which the TV only reads: delete it from a computer")
             path = resolve(key)
             if p.session.get("key") == key and p.session.get("state") != "stopped":
                 p.ctl("stop")
@@ -3868,6 +4024,7 @@ def main():
     Api.player = player
     servers = {}
     threading.Thread(target=watch_internet, daemon=True, name="net").start()
+    threading.Thread(target=DISK.loop, daemon=True, name="disks").start()
     event("tvd.started", cec=cec.dev, libtorrent=lt.__version__ if lt else None)
     while True:                        # Wi-Fi may get (or change) its address long after boot
         wanted = set(bind_addresses(cfg["bind"]))

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Plug-in disks (run by udev, 90-tv-disks.rules): every filesystem on a USB disk is
+# mounted READ-ONLY at /media/tv/disks/<label>, and tvd shows each as its own library
+# while it's there. Read-only so it can be pulled out any time without harm.
+#   disk-mount add sdb1      mount it (also run by deploy.sh for disks already plugged in)
+#   disk-mount remove sdb1   it was unplugged: drop the mount
+# udevd runs RUN programs in its own mount namespace, so all (un)mounting goes through
+# systemd (systemd-mount), which mounts in the real one.
+set -u
+action=$1 k=$2 dev=/dev/$2 root=/media/tv/disks
+
+if [ "$action" = remove ]; then
+  # systemd binds a device's mount to the device, so unplugging stops it by itself;
+  # this is the belt to that: unmount anything under disks/ whose device is gone.
+  findmnt -rn -o SOURCE,TARGET | while read -r src mp; do
+    mp=$(printf '%b' "$mp")                      # findmnt -r escapes spaces as \x20
+    case "$mp" in "$root"/*) [ -b "$src" ] || systemd-mount --umount "$mp" ;; esac
+  done
+  exit 0
+fi
+
+[ -b "$dev" ] || exit 0
+eval "$(udevadm info -q property -x -n "$dev" | grep -E '^(ID_FS_TYPE|ID_FS_LABEL|ID_FS_UUID|ID_FS_USAGE|ID_BUS)=')"
+[ "${ID_FS_USAGE:-}" = filesystem ] && [ "${ID_BUS:-}" = usb ] || exit 0
+# Never the disk the Pi itself runs from (its boot and root are on USB too).
+rootdisk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+[ "$(lsblk -no PKNAME "$dev")" = "$rootdisk" ] || [ "$k" = "$rootdisk" ] && exit 0
+findmnt -rn -S "$dev" >/dev/null && exit 0                     # already mounted somewhere
+[ "$(blockdev --getsize64 "$dev")" -ge $((1 << 30)) ] || exit 0  # EFI/boot slivers hold no films
+
+opts=ro,nosuid,nodev,noexec,noatime
+type=$ID_FS_TYPE
+case "$type" in
+  ntfs) type=ntfs3; opts+=,uid=1000,gid=1000 ;;
+  exfat|vfat|hfsplus) opts+=,uid=1000,gid=1000 ;;
+  ext2|ext3|ext4|btrfs|xfs|f2fs) ;;
+  *) exit 0 ;;
+esac
+
+name=$(printf '%s' "${ID_FS_LABEL:-}" | tr -c 'A-Za-z0-9 ._+-' '_' | sed 's/^[._ ]*//; s/ *$//')
+[ -n "$name" ] || name=disk-${ID_FS_UUID:0:8}
+mountpoint -q "$root/$name" && name=$name-${ID_FS_UUID:0:4}    # two disks, one label
+mkdir -p "$root"
+# BindsTo: pulled out = unmounted at once (a mount only Requires its device by default)
+exec systemd-mount --no-block --collect -p BindsTo="$(systemd-escape -p --suffix=device "$dev")" \
+  -t "$type" -o "$opts" "$dev" "$root/$name"
