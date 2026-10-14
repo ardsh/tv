@@ -303,14 +303,24 @@ def item_name(key, fallback=None):
     return pretty_name(key[5:])
 
 
-def following_episodes(key):
-    """Queue = later episodes in the same folder. Movies get no queue."""
-    rel = key[5:]
-    if not EPISODE_RE.search(os.path.basename(rel)):
+def show_episodes(key):
+    """Every episode of key's show we hold, in (season, episode) order — the show as
+    show_dir groups it, so a disk's episodes in different folders are still one run.
+    [] for anything that isn't an episode."""
+    d = show_dir(key) if key.startswith("file:") else None
+    if not d:
         return []
-    folder = os.path.dirname(rel)
-    eps = [i["key"] for i in library()
-           if os.path.dirname(i["key"][5:]) == folder and EPISODE_RE.search(i["key"])]
+    eps = []
+    for i in library():
+        if show_dir(i["key"]) == d:
+            ep = EPISODE_RE.search(os.path.basename(i["key"]))
+            eps.append(((int(ep[1]), int(ep[2])), natural(i["key"]), i["key"]))
+    return [k for *_, k in sorted(eps)]
+
+
+def following_episodes(key):
+    """Queue = the show's later episodes. Movies get no queue."""
+    eps = show_episodes(key)
     return eps[eps.index(key) + 1:] if key in eps else []
 
 
@@ -478,10 +488,9 @@ class Player:
             key = self.session.get("key")
             if not key:
                 return {"ok": False, "error": "nothing playing"}
-            folder_eps = [i["key"] for i in library() if os.path.dirname(i["key"]) == os.path.dirname(key)
-                          and EPISODE_RE.search(i["key"])]
-            if key in folder_eps and folder_eps.index(key) > 0:
-                return self.play(folder_eps[folder_eps.index(key) - 1], why="prev", start=0)
+            eps = show_episodes(key)
+            if key in eps and eps.index(key) > 0:
+                return self.play(eps[eps.index(key) - 1], why="prev", start=0)
             m.cmd("osd-msg-bar", "seek", 0, "absolute")
         elif cmd == "stop":
             with self.lock:
@@ -690,6 +699,10 @@ class Player:
             lines.append(f"sound: {dev} · {'muted' if muted else f'{pct}%'}")
         except Exception:  # noqa: BLE001
             pass
+        if show_dir(s.get("key") or ""):
+            q = s.get("queue") or []
+            lines += ["", f"next: {item_name(q[0])}" if q else "last episode here",
+                      "▲ ▼ previous / next episode  ·  5 → Episodes"]
         return "\n".join(lines)
 
     def resume_last(self, why):
@@ -2092,7 +2105,10 @@ def library_groups(marks):
 def next_up(eps):
     """What to put on for a show: the episode in progress, else the one after the
     last finished, else the first unwatched. None when every episode is watched."""
-    touched = [e for e in eps if (e["mark"] or {}).get("updatedAt")]
+    # Only real watching counts: an episode opened for a few seconds (a mis-press, a peek)
+    # neither resumes nor moves the show on (2026-10-14: 4 s of S01E04 offered S01E05).
+    touched = [e for e in eps if (e["mark"] or {}).get("updatedAt")
+               and (e["mark"].get("finished") or (e["mark"].get("position") or 0) > 30)]
     if touched:
         last = max(touched, key=lambda e: e["mark"]["updatedAt"])
         if not last["mark"].get("finished") and (last["mark"].get("position") or 0) > 30:
@@ -2736,6 +2752,17 @@ def ass_text(t):
     return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
+def ep_code(e):
+    return f"S{e['season']}E{e['episode']:02d}"
+
+
+def cont_right(c):
+    """A Continue Watching row's right side: where you are, or that it's the next one."""
+    if c.get("next"):
+        return "next episode"
+    return fmt_time(c["position"]) + (f" / {fmt_time(c['duration'])}" if c.get("duration") else "")
+
+
 def fmt_size(n):
     return f"{n / 1e9:.1f} GB" if n and n >= 1e9 else f"{n / 1e6:.0f} MB" if n else ""
 
@@ -2751,8 +2778,8 @@ class Screen:
         self.on_lr = None                       # left/right do this instead of paging
 
 
-def item(label, action=None, right=""):
-    return {"label": label, "action": action, "right": right}
+def item(label, action=None, right="", header=False):
+    return {"label": label, "action": action, "right": right, "header": header}
 
 
 class TvMenu:
@@ -2794,7 +2821,7 @@ class TvMenu:
             for i, it in enumerate(s.items[s.top:s.top + rows], s.top):
                 if i == s.sel:
                     ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HD07A2A&\\p1}}m {x0 + 24} {y - 6} l {x1 - 24} {y - 6} {x1 - 24} {y + 50} {x0 + 24} {y + 50}{{\\p0}}")
-                col = "&HFFFFFF&" if it.get("action") else "&H909090&"
+                col = "&H3DA3E8&" if it.get("header") else "&HFFFFFF&" if it.get("action") else "&H909090&"
                 ev.append(f"{{\\an7\\pos({x0 + 44},{y})\\fs38\\bord0\\shad0\\1c{col}}}{ass_text(it['label'][:62])}")
                 if it.get("right"):
                     ev.append(f"{{\\an9\\pos({x1 - 44},{y + 2})\\fs32\\bord0\\shad0\\1c&HD8D8D8&}}{ass_text(it['right'])}")
@@ -2896,7 +2923,10 @@ class TvMenu:
                 self.pop()
                 return True
             elif name in ("up", "down") and s.items:
-                s.sel = (s.sel + (1 if name == "down" else -1)) % len(s.items)
+                for _ in s.items:                   # headings ("Season 2") are passed over
+                    s.sel = (s.sel + (1 if name == "down" else -1)) % len(s.items)
+                    if not s.items[s.sel].get("header"):
+                        break
             elif name in ("left", "right") and s.on_lr:
                 s.on_lr(name)
             elif name in ("left", "right") and s.items:      # page through long lists
@@ -2957,6 +2987,9 @@ class TvMenu:
         if p.session.get("state") in ("playing", "paused"):
             now = [item("Subtitles", self.subs_page, right=self._current_sub()),
                    item("Audio language", self.audio_page)]
+            show = show_dir(p.session.get("key") or "")
+            if show:                             # an episode: its show's list, right here
+                now.insert(0, item("Episodes", lambda: self.episodes_page(show), right=p.session.get("name") or ""))
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
             item("Search films and series", lambda: self.push(self.keyboard("Search", self.search))),
@@ -3058,19 +3091,82 @@ class TvMenu:
 
     def continue_page(self):
         cont = self.player.continue_list()
-        items = [item(c["name"], lambda k=c["key"]: self.play(k),
-                      right=fmt_time(c["position"]) + (f" / {fmt_time(c['duration'])}" if c.get("duration") else ""))
-                 for c in cont]
+        items = [item(c["name"], lambda k=c["key"]: self.play(k), right=cont_right(c)) for c in cont]
+        dirs = {show_dir(c["key"]) for c in cont} - {None}
+        if dirs:                                 # the shows on the list: any episode of them
+            def which():
+                shows = [sh for sh in library_groups(self.player.marks)[0] if sh["dir"] in dirs]
+                self.push(Screen("Which show?", [item(sh["name"], lambda d=sh["dir"]: self.episodes_page(d),
+                                                      right=f"{len(sh['episodes'])} ep.") for sh in shows]))
+            items.append(item("Pick another episode…", which))
         self.push(Screen("Continue watching", items, hint="Nothing to continue yet"))
 
     def library_page(self):
-        marks = self.player.marks
-        items = []
-        for it in library():
-            m = marks.get(it["key"]) or {}
-            right = "watched" if m.get("finished") else fmt_time(m["position"]) if (m.get("position") or 0) > 30 else fmt_size(it["size"])
-            items.append(item(it["name"], lambda k=it["key"]: self.play(k), right=right))
-        self.push(Screen("Library", items, hint="Nothing downloaded yet — use Search"))
+        """Shows (latest watched first; OK opens the episode list), then films."""
+        shows, films = library_groups(self.player.marks)
+        shows.sort(key=lambda sh: (sh["updatedAt"] or "", sh["name"].lower()), reverse=True)
+        shows.sort(key=lambda sh: not sh["updatedAt"])          # never-watched ones after, by name
+        items = [item(f"Shows · {len(shows)}", header=True)] if shows and films else []
+        for sh in shows:
+            n = sh["next"]
+            right = ep_code(n) + (" next" if n["kind"] == "next" else "") if n and sh["updatedAt"] else \
+                "all watched" if not n else f"{len(sh['episodes'])} ep."
+            items.append(item(sh["name"] + (f"  ({sh['disk']})" if sh["disk"] else ""),
+                              lambda d=sh["dir"]: self.episodes_page(d), right=right))
+        if films:
+            items.append(item(f"Films · {len(films)}", header=True))
+        for f in sorted(films, key=lambda f: f["name"].lower()):
+            m = f["mark"] or {}
+            right = "watched" if m.get("finished") else f"{fmt_time(m['position'])}" if (m.get("position") or 0) > 30 \
+                else (f.get("disk") or fmt_size(f["size"]))
+            items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right))
+        s = Screen("Library", items, hint="Nothing downloaded yet — use Search")
+        s.sel = 1 if items and not items[0]["action"] else 0
+        self.push(s)
+
+    def episodes_page(self, ref):
+        """One show, every episode we hold under season headings, opened on the one to
+        watch (or the one playing). Episode titles come from the catalog when it knows
+        the show; OK plays (a watched one from the start)."""
+        def page():
+            p = self.player
+            shows, _ = library_groups(p.marks)
+            sh = next((x for x in shows if x["dir"] == ref), None)
+            if not sh:
+                return Screen("Episodes", [item("Back", self.pop)], note="That show isn't here any more.")
+            titles = {}
+            tid = lib_id(sh["dir"], sh["episodes"][0]["key"])
+            if tid and CATALOG:
+                try:
+                    for v in CATALOG.meta(tid, "series").get("videos", []):
+                        titles[(v.get("season"), v.get("episode") or v.get("number"))] = v.get("name") or v.get("title")
+                except Exception:  # noqa: BLE001 — offline: plain episode numbers
+                    pass
+            now = p.session.get("key") if p.session.get("state") in ("playing", "paused") else None
+            n = sh["next"]
+            items, sel, season = [], None, None
+            if n and n["key"] != now:
+                what = {"resume": "Continue", "next": "Next", "start": "Start"}[n["kind"]]
+                items.append(item(f"▶ {what} {ep_code(n)}", lambda k=n["key"]: self.play(k),
+                                  right=f"from {fmt_time(n['position'])}" if n["kind"] == "resume" else ""))
+            for e in sh["episodes"]:
+                if e["season"] != season:
+                    season = e["season"]
+                    items.append(item(f"Season {season}", header=True))
+                m = e["mark"] or {}
+                pos, dur = m.get("position") or 0, m.get("duration") or 0
+                right = "▶ playing" if e["key"] == now else "✓ watched" if m.get("finished") else \
+                    f"{fmt_time(dur - pos)} left" if pos > 30 and dur else ""
+                title = titles.get((e["season"], e["episode"]))
+                items.append(item(f"{e['episode']:>2}.  {title or 'Episode ' + str(e['episode'])}",
+                                  lambda k=e["key"], done=m.get("finished"): self.play(k, start=0 if done else None),
+                                  right=right))
+                if e["key"] == (now or (n or {}).get("key")) and sel is None:
+                    sel = len(items) - 1
+            s = Screen(sh["name"], items, note="OK plays  ·  ✓ = watched")
+            s.sel = 0 if items and items[0]["label"].startswith("▶") and not now else (sel or 0)
+            return s
+        self.load("Episodes", page)
 
     # search → title → (season → episode) → source → play / download
     def search(self, q):
@@ -3428,10 +3524,17 @@ class Cec:
                 p.ctl("pause", "toggle") if playing else p.resume_last("remote")
             elif name in ("stop", "back") and playing:
                 p.ctl("stop")
-            elif name in ("down", "next") and playing:
-                p.ctl("next")
-            elif name in ("up", "prev") and playing:
-                p.ctl("prev")
+            elif name in ("down", "next", "up", "prev") and playing:
+                fwd = name in ("down", "next")
+                was = p.session.get("key")
+                r = p.ctl("next" if fwd else "prev") or {}
+                key = p.session.get("key")
+                if key != was:                      # say what's on now: a switch shouldn't be a surprise
+                    self._osd(f"{'Next' if fwd else 'Previous'} episode\n{item_name(key)}", 3000)
+                elif show_dir(was or ""):
+                    self._osd("That was the last episode here" if fwd else "Back to the start — this is the first episode", 2500)
+                elif not r.get("ok", True):
+                    self._osd("Nothing after this", 2000)
             elif name in ("volup", "voldown"):
                 p.ctl("vol", "+5" if name == "volup" else "-5")
             elif name == "red":
@@ -3500,8 +3603,7 @@ class Cec:
             p.play(cont[n - 1]["key"], why=f"remote: Continue Watching #{n}")
             return
         self.menu_at = time.time()            # blank screen: any number just shows the list
-        rows = [f"{i}   {c['name']}   {fmt_time(c['position'])}" + (f" / {fmt_time(c['duration'])}" if c.get("duration") else "")
-                for i, c in enumerate(cont, 1)]
+        rows = [f"{i}   {c['name']}   {cont_right(c)}" for i, c in enumerate(cont, 1)]
         addr = f"\n\nPhone remote: {NET['addr']}" if NET.get("addr") else ""
         self._osd("Continue watching — press a number\n\n" + "\n".join(rows) + addr, 10000)
 

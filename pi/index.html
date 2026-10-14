@@ -714,7 +714,8 @@ $("#libfilter").onclick = (e) => { const b = e.target.closest("[data-f]"); if (b
 let title = null, season = null;
 // What to put on next for a list of episodes [{key, season, episode, mark}]: same rule as the Pi's.
 function nextUp(eps) {
-  const touched = eps.filter((e) => e.mark?.updatedAt);
+  // Same rule as the Pi's next_up: a few seconds of an episode isn't watching it.
+  const touched = eps.filter((e) => e.mark?.updatedAt && (e.mark.finished || e.mark.position > 30));
   if (touched.length) {
     const last = touched.reduce((a, b) => (a.mark.updatedAt > b.mark.updatedAt ? a : b));
     if (!last.mark.finished && last.mark.position > 30) return {...last, kind: "resume"};

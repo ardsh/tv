@@ -69,8 +69,13 @@ journalctl -u tvd -u mpv -n 50
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
   1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → any
   number shows Continue Watching, a number while that list is up plays it.
-- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching, Search (on-screen keyboard → sources →
-  Play/Download), Library, Wi-Fi (scan, join with a password), Sound, TV box
+- Episodes from the remote: while an episode plays ▲/▼ = previous/next episode (OSD says
+  which), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
+  under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
+  Episode order is the show's (`show_episodes`, by show_dir), not the folder's. What's
+  "next" ignores an episode opened for under 30 s (2026-10-14: 4 s of S01E04 offered S01E05).
+- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (on-screen keyboard → sources →
+  Play/Download), Library (shows → episode list, then films), Wi-Fi (scan, join with a password), Sound, TV box
   (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.
 - Wi-Fi only: iwd joins **<home-wifi> (2.4 GHz)** / <backup-wifi> and does DHCP itself.
