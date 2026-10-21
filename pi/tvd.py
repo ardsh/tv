@@ -1493,9 +1493,14 @@ class Fetcher:
                 "index": f.get("index"), "file": f.get("file"), "size": f.get("size"), "offset": f.get("offset"),
                 "dest": f.get("dest"), "episode": f.get("episode")}
 
+    @staticmethod
+    def wanted(rec):
+        """The files still wanted: a season download can leave episodes out ("skip")."""
+        return [f for f in rec.get("files", []) if not f.get("skip")]
+
     def views(self):
         for rec in list(self.records.values()):
-            for f in rec.get("files", []):
+            for f in self.wanted(rec):
                 if f.get("dest"):
                     yield self.view(rec, f)
 
@@ -1505,7 +1510,7 @@ class Fetcher:
         dest = key[5:]
         for rec in self.records.values():
             if rec.get("state") in ("fetching", "seeding", "done"):
-                for f in rec.get("files", []):
+                for f in self.wanted(rec):
                     if f.get("dest") == dest:
                         return self.view(rec, f)
         return None
@@ -1600,7 +1605,7 @@ class Fetcher:
             trackers = "".join(f"&tr={quote(t, safe='')}" for t in (rec.get("trackers") or []) + TRACKERS)
             atp = lt.parse_magnet_uri(f"magnet:?xt=urn:btih:{h}{trackers}")
             atp.flags |= lt.torrent_flags.default_dont_download    # nothing until we pick the files
-            wanted = [f["index"] for f in rec.get("files", []) if f.get("index") is not None]
+            wanted = [f["index"] for f in self.wanted(rec) if f.get("index") is not None]
             if wanted:
                 prios = [0] * (max(wanted) + 1)
                 for i in wanted:
@@ -1645,8 +1650,8 @@ class Fetcher:
                 f["dest"] = dest_for({}, os.path.basename(f["file"]))
             elif ext in VIDEO_EXT and not f["dest"].endswith(ext):
                 f["dest"] = os.path.splitext(f["dest"])[0] + ext
-        if rec.get("autoplay") and not rec["autoplay"].get("key") and rec["files"]:
-            first = min(rec["files"], key=lambda f: (f.get("episode") or 0, f["offset"]))
+        if rec.get("autoplay") and not rec["autoplay"].get("key") and self.wanted(rec):
+            first = min(self.wanted(rec), key=lambda f: (f.get("episode") or 0, f["offset"]))
             rec["autoplay"]["key"] = f"file:{first['dest']}"
 
     def _on_metadata(self, h):
@@ -1664,10 +1669,10 @@ class Fetcher:
     def _prioritize(self, rec, handle):
         n = handle.torrent_file().num_files()
         prios = [0] * n
-        for f in rec["files"]:
+        for f in self.wanted(rec):
             prios[f["index"]] = 4
         handle.prioritize_files(prios)
-        order = sorted((f for f in rec["files"] if not f.get("done")), key=lambda f: f["offset"])
+        order = sorted((f for f in self.wanted(rec) if not f.get("done")), key=lambda f: f["offset"])
         for k, f in enumerate(order):
             v = self.view(rec, f)
             first, last = self._piece_range(v)
@@ -1754,7 +1759,7 @@ class Fetcher:
             rec = self.records[h]
             rec["keep"] = True
             rec.pop("finishedWatchingAt", None)
-            for f in rec["files"]:
+            for f in self.wanted(rec):
                 if f.get("done"):
                     self._link(rec, f)
             self._save()
@@ -1801,6 +1806,45 @@ class Fetcher:
             self._save()
         event("fetch.removed", hash=h, keys=keys, deleted=delete, why=why)
         return {"ok": True, "hash": h, "deleted": delete}
+
+    def set_skip(self, h, episode, skip, why="request"):
+        """A season download: leave one episode out, or take it back (2026-10-21). A left-out
+        episode stops downloading and leaves the library; its bytes go with the download."""
+        with self.lock:
+            rec = self.records.get(h)
+            if not rec or not rec.get("pack"):
+                raise FileNotFoundError(f"no season download {h}")
+            f = next((x for x in rec["files"] if x.get("episode") == int(episode)), None)
+            if not f:
+                raise FileNotFoundError(f"episode {episode} isn't in this download")
+            if bool(f.get("skip")) == bool(skip):
+                return {"ok": True, "noop": True}
+            if skip and self.wanted(rec) == [f]:
+                raise ValueError("that's the only episode left — delete the download instead")
+            if not skip and not f.get("done") and rec.get("state") == "done":
+                raise ValueError("this download has finished; get that episode on its own")
+            key = f"file:{f['dest']}" if f.get("dest") else None
+            p = self.player
+            if skip and p and key and p.session.get("key") == key and p.session.get("state") != "stopped":
+                p.ctl("stop")
+            f["skip"] = bool(skip)
+            if skip:
+                self._unlink_lib(rec, f)
+                f["linked"] = False
+                if (rec.get("autoplay") or {}).get("key") == key:
+                    first = min(self.wanted(rec), key=lambda x: (x.get("episode") or 0, x.get("offset") or 0))
+                    rec["autoplay"]["key"] = f"file:{first['dest']}"
+            else:
+                if f.get("done") and rec.get("keep"):
+                    self._link(rec, f)
+                if not f.get("done") and rec.get("state") == "seeding":
+                    rec["state"] = "fetching"
+            handle = self.handles.get(h)
+            if handle and rec.get("piece_length"):
+                self._prioritize(rec, handle)
+            self._save()
+        event("fetch.episode_skipped" if skip else "fetch.episode_wanted", hash=h, episode=int(episode), why=why)
+        return {"ok": True, "hash": h, "episode": int(episode), "skip": bool(skip)}
 
     def remove_file(self, key, why="request"):
         """One episode out of a multi-file fetch: stop wanting it, unlink its name.
@@ -1924,7 +1968,7 @@ class Fetcher:
             fp = handle.file_progress(lt.torrent_handle.piece_granularity)
             changed = False
             active = None                    # the file the buffer edge is chased for
-            for f in sorted(rec["files"], key=lambda f: f["offset"]):
+            for f in sorted(self.wanted(rec), key=lambda f: f["offset"]):
                 v = self.view(rec, f)
                 fd = self._fd(v)
                 if f.get("done"):
@@ -1945,7 +1989,7 @@ class Fetcher:
                     active = v
             if active:
                 self._chase(active, handle)
-            if rec.get("state") == "fetching" and rec["files"] and all(f.get("done") for f in rec["files"]):
+            if rec.get("state") == "fetching" and self.wanted(rec) and all(f.get("done") for f in self.wanted(rec)):
                 rec.update(state="seeding", completedAt=now())
                 changed = True
                 self._save_resume(h)
@@ -1963,7 +2007,7 @@ class Fetcher:
             if rec.get("state") == "fetching" and time.time() - self.last_resume.get(h, 0) > RESUME_SAVE_EVERY:
                 self._save_resume(h)
             # seeding enough: stop the seed, keep the files
-            total = sum(f.get("size") or 0 for f in rec["files"])
+            total = sum(f.get("size") or 0 for f in self.wanted(rec))
             if rec.get("state") == "seeding" and total and st.all_time_upload >= self.cfg.get("seed_ratio", 1.0) * total:
                 with self.lock:
                     rec["state"] = "done"
@@ -1980,7 +2024,7 @@ class Fetcher:
         for h, rec in list(self.records.items()):
             if rec.get("keep") or not p or not rec["files"]:
                 continue
-            keys = [f"file:{f['dest']}" for f in rec["files"]]
+            keys = [f"file:{f['dest']}" for f in self.wanted(rec)]
             if all((p.marks.get(k) or {}).get("finished") for k in keys) and p.session.get("key") not in keys:
                 since = rec.setdefault("finishedWatchingAt", now())
                 if since <= (datetime.now(timezone.utc) - timedelta(hours=keep_h)).isoformat(timespec="seconds"):
@@ -1993,7 +2037,8 @@ class Fetcher:
             if rec.get("state") == "done" and rec.get("keep"):
                 continue                       # just library files now
             d = self.livedata.get(h, {})
-            files = sorted(rec.get("files", []), key=lambda f: (f.get("episode") or 0, f.get("offset") or 0))
+            every = sorted(rec.get("files", []), key=lambda f: (f.get("episode") or 0, f.get("offset") or 0))
+            files = [f for f in every if not f.get("skip")]
             vs = [self.view(rec, f) for f in files]
             lives = [self.live(v) for v in vs]
             total = sum(v.get("size") or 0 for v in vs)
@@ -2016,11 +2061,15 @@ class Fetcher:
                    "metadata": d.get("metadata", bool(rec.get("piece_length"))), "size": total,
                    "eta": round((total - got) / rate) if rate and rec.get("state") == "fetching" else None,
                    "autoplay": bool(rec.get("autoplay")), "error": d.get("error")}
-            if rec.get("pack"):
-                row["episodes"] = [{"episode": v.get("episode"), "key": f"file:{v['dest']}",
-                                    "progress": lv.get("progress", 0), "playable": bool(lv.get("playable"))}
-                                   for v, lv in zip(vs, lives)]
+            if rec.get("pack"):                # every episode in the pack, skipped ones included
+                live_of = {v["index"]: lv for v, lv in zip(vs, lives)}
+                row["episodes"] = [{"episode": f.get("episode"), "key": f"file:{f['dest']}" if f.get("dest") else None,
+                                    "skip": bool(f.get("skip")), "size": f.get("size"),
+                                    "progress": (live_of.get(f.get("index")) or {}).get("progress", 0),
+                                    "playable": bool((live_of.get(f.get("index")) or {}).get("playable"))}
+                                   for f in every]
                 row["ready"] = sum(1 for lv in lives if (lv.get("progress") or 0) >= 1)
+                row["wanted"] = len(files)
             out.append(row)
         return out
 
@@ -3075,6 +3124,8 @@ class TvMenu:
             item("Search films and series", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest,
                                                                               done="Search"))),
             item("Library", self.library_page),
+            item("Downloads", self.downloads_page, right=str(sum(1 for r in (FETCHER.status() if FETCHER else [])
+                                                                 if r["state"] == "fetching") or "")),
             item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
             item("Sound", self.sound_page),
             item("TV box", self.box_page),
@@ -3246,6 +3297,48 @@ class TvMenu:
         s = Screen("Library", items, hint="Nothing downloaded yet — use Search")
         s.sel = next((i for i, it in enumerate(items) if not it["header"]), 0)
         self.push(s)
+
+    def downloads_page(self):
+        """What's downloading; a season opens its episodes, where OK leaves one out or takes it back."""
+        def row_text(r):
+            if r.get("error"):
+                return "error"
+            if r["state"] != "fetching":
+                return "done" if r.get("keep") else "ready"
+            return f"{round(r['progress'] * 100)}%" + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "")
+        rows = [r for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" or not r.get("keep")]
+        items = [item(r["name"], (lambda h=r["hash"]: self.season_download_page(h)) if r.get("pack") else
+                      (lambda k=r["key"]: self.play(k)) if r.get("key") else None, right=row_text(r)) for r in rows]
+        self.push(Screen("Downloads", items, note="A season: OK to choose its episodes" if any(r.get("pack") for r in rows) else None,
+                         hint="Nothing downloading"))
+
+    def season_download_page(self, h, sel=0):
+        r = next((x for x in (FETCHER.status() if FETCHER else []) if x["hash"] == h), None)
+        if not r:
+            return self.push(Screen("Downloads", [item("Back", self.pop)], note="That download is gone."))
+        if not r.get("episodes"):
+            return self.push(Screen(r["name"], [item("Back", self.pop)], note="Still finding the season's files — try again in a moment."))
+
+        def toggle(e):
+            try:
+                FETCHER.set_skip(h, e["episode"], not e["skip"], why="remote menu")
+            except ValueError as err:
+                return self._note(str(err))
+            cur = self.stack[-1].sel
+            self.stack.pop()
+            self.season_download_page(h, cur)
+        items = []
+        for e in r["episodes"]:
+            right = "skipped" if e["skip"] else "✓ got it" if e["progress"] >= 1 else \
+                f"{round(e['progress'] * 100)}%" + (" · playable" if e["playable"] else "")
+            items.append(item(f"{'○' if e['skip'] else '●'}  Episode {e['episode']}  ·  {fmt_size(e.get('size'))}",
+                              lambda e=e: toggle(e), right=right))
+        s = Screen(r["name"], items, note="OK leaves an episode out ○ or takes it back ●")
+        s.sel = min(sel, len(items) - 1)
+        self.push(s)
+
+    def _note(self, text):
+        self.cec._osd(text, 3000)
 
     def episodes_page(self, ref):
         """One show, every episode we hold under season headings, opened on the one to
@@ -4152,6 +4245,9 @@ class Api(BaseHTTPRequestHandler):
                 self._send(200, install_sub(b.get("key") or p.session.get("key"), b, p))
         elif u.path.startswith("/mark/"):
             self._send(200, p.set_watched(unquote(u.path[6:]), bool(b.get("watched", True))))
+        elif re.fullmatch(r"/fetch/[0-9a-f]{40}/skip", u.path):     # {episode, skip}: a season download
+            self._send(200, FETCHER.set_skip(u.path[7:47], b["episode"], bool(b.get("skip", True)),
+                                             why=b.get("why", "phone")))
         elif re.fullmatch(r"/fetch/[0-9a-f]{40}/keep", u.path):
             self._send(200, FETCHER.keep(u.path.split("/")[2]))
         else:

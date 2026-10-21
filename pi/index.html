@@ -553,7 +553,7 @@ function renderDownloads() {
     const what = f.error ? `<span class="danger">${esc(f.error)}</span>`
       : !f.metadata ? "Finding peers…"
       : f.state !== "fetching" ? (f.keep ? "Done" : "Ready · temporary")
-      : `${Math.round(f.progress * 100)}%${f.pack ? ` · ${f.ready}/${f.episodes.length} episodes ready` : ""} · ${rate(f.rate)} · ${f.peers} peers${f.eta ? " · " + dur(f.eta) + " left" : ""}`;
+      : `${Math.round(f.progress * 100)}%${f.pack ? ` · ${f.ready}/${f.wanted ?? f.episodes.length} episodes ready${f.wanted < f.episodes.length ? ` (${f.episodes.length - f.wanted} skipped)` : ""}` : ""} · ${rate(f.rate)} · ${f.peers} peers${f.eta ? " · " + dur(f.eta) + " left" : ""}`;
     return `<div class="tile dl" data-hash="${f.hash}">
       <div class="name">${esc(f.name)}</div>
       <div class="meta">${what}${f.autoplay ? " · plays at 5 %" : f.playable && f.state === "fetching" ? " · playable" : ""}</div>
@@ -561,6 +561,7 @@ function renderDownloads() {
       <div class="acts">
         ${f.key ? `<button data-d="play" data-key="${esc(f.key)}">${f.playable ? "▶ Play" : "▶ Play when ready"}</button>` : ""}
         ${f.keep ? "" : `<button data-d="keep">⬇ Keep</button>`}
+        ${f.pack && f.episodes?.length ? `<button data-d="eps">Episodes…</button>` : ""}
         <button data-d="rm" class="danger">Delete</button>
       </div></div>`;
   }).join("")}</div>`;
@@ -573,12 +574,32 @@ function renderDownloads() {
   const el = $("#downloads");
   if (el.dataset.h !== all && !el.querySelector("[data-sure]")) { el.dataset.h = all; el.innerHTML = all; }
 }
+// A season download's episodes: skip the ones you don't want, take them back later.
+function packSheet(h) {
+  const f = (status?.fetches || []).find((x) => x.hash === h);
+  if (!f?.episodes) return;
+  const rows = f.episodes.map((e) => `<div class="tile" style="display:flex;align-items:center;gap:10px;${e.skip ? "opacity:.55" : ""}">
+      <div style="flex:1">Episode ${e.episode}<div class="meta">${e.size ? (e.size / 1e9).toFixed(1) + " GB · " : ""}${
+        e.skip ? "skipped" : e.progress >= 1 ? "✓ downloaded" : Math.round(e.progress * 100) + "%" + (e.playable ? " · playable" : "")}</div></div>
+      <button data-ep="${e.episode}" data-skip="${e.skip ? 0 : 1}" style="min-height:38px;padding:4px 14px">${e.skip ? "＋ Get it" : "✕ Skip"}</button></div>`).join("");
+  const el = openSheet(`${sheetHead(f.name)}<div class="meta" style="color:var(--dim);font-size:13px;margin-bottom:8px">
+      Skipped episodes stop downloading and stay out of the library. You can take them back while the season downloads.</div>
+    <div class="list">${rows}</div>`);
+  el.onclick = async (ev) => {
+    const b = ev.target.closest("[data-ep]"); if (!b) return;
+    b.disabled = true;
+    const r = await api("POST", `/fetch/${h}/skip`, {episode: +b.dataset.ep, skip: b.dataset.skip === "1", why: "phone: episodes sheet"});
+    if (r.ok === false) { toast(r.error || "Couldn't change that"); b.disabled = false; return; }
+    await refresh(); packSheet(h);
+  };
+}
 $("#downloads").onclick = async (e) => {
   if (e.target.closest("[data-autooff]")) { await api("POST", "/power", {action: "after-downloads", on: false}); toast("Staying on"); return refresh(); }
   const b = e.target.closest("button[data-d]"); if (!b) return;
   const h = b.closest("[data-hash]").dataset.hash;
   if (b.dataset.d === "play") await play(b.dataset.key);
   if (b.dataset.d === "keep") await api("POST", `/fetch/${h}/keep`, {});
+  if (b.dataset.d === "eps") return packSheet(h);
   if (b.dataset.d === "rm") {
     if (b.dataset.sure) { await api("DELETE", "/fetch/" + h); rerender(); }
     else {
