@@ -587,11 +587,13 @@ function renderDownloads() {
     return `<div class="tile dl" data-hash="${f.hash}">
       <div class="name">${esc(f.name)}</div>
       <div class="meta">${what}${f.autoplay ? " · plays at 5 %" : f.playable && f.state === "fetching" ? " · playable" : ""}</div>
+      ${f.stalled ? `<div class="meta danger" style="font-size:12px">Stuck — ${f.seeds ? `only ${f.seeds} seeder${f.seeds > 1 ? "s" : ""}` : "nobody is sharing this right now"}. Another source may have more.</div>` : ""}
       ${f.state === "fetching" ? `<div class="bars"><i class="p" style="width:${f.progress * 100}%"></i><i class="b" style="width:${f.buffer * 100}%"></i></div>` : ""}
       <div class="acts">
         ${f.key ? `<button data-d="play" data-key="${esc(f.key)}">${f.playable ? "▶ Play" : "▶ Play when ready"}</button>` : ""}
         ${f.keep ? "" : `<button data-d="keep">⬇ Keep</button>`}
         ${f.pack && f.episodes?.length ? `<button data-d="eps">Episodes…</button>` : ""}
+        ${f.stalled && f.tid ? `<button data-d="other" data-tid="${esc(f.tid)}" data-type="${esc(f.type || "movie")}" data-season="${f.pack ? f.season ?? "" : ""}">Find another source</button>` : ""}
         <button data-d="rm" class="danger">Delete</button>
       </div></div>`;
   }).join("")}</div>`;
@@ -630,6 +632,11 @@ $("#downloads").onclick = async (e) => {
   if (b.dataset.d === "play") await play(b.dataset.key);
   if (b.dataset.d === "keep") await api("POST", `/fetch/${h}/keep`, {});
   if (b.dataset.d === "eps") return packSheet(h);
+  if (b.dataset.d === "other") {           // the title page; a season opens its pack list straight away
+    if (b.dataset.season) store.set("openPacks", {tid: b.dataset.tid, season: +b.dataset.season});
+    location.hash = `title/${b.dataset.tid}/${b.dataset.type}`;
+    return;
+  }
   if (b.dataset.d === "rm") {
     if (b.dataset.sure) { await api("DELETE", "/fetch/" + h); rerender(); }
     else {
@@ -801,9 +808,18 @@ function pickSeason(t) {
   if (n) return n.season;
   return seasons[0];
 }
+// "Find another source" on a stuck season: open that season's pack list once the page is up.
+function openPendingPacks() {
+  const want = store.get("openPacks"), n = want?.season;
+  if (!want || want.tid !== title?.id) return;          // meant for another title (or nothing pending)
+  store.set("openPacks", null);
+  if (!Number.isInteger(n) || !title.episodes?.some((e) => e.season === n)) return;
+  season = n; renderTitle();
+  loadSources(n, null, "src-pack", true);
+}
 async function showTitle(id, type) {
   const el = $("#title");
-  if (title?.id === id && el.dataset.id === id) return;     // still on screen, sources and all
+  if (title?.id === id && el.dataset.id === id) return openPendingPacks();   // still on screen, sources and all
   const cached = store.get("title:" + id);
   if (cached) { title = cached; season = pickSeason(title); renderTitle(); }
   else el.innerHTML = `<div class="idle" style="margin-top:16px">Loading…</div>`;
@@ -816,6 +832,7 @@ async function showTitle(id, type) {
     title = fresh; season = pickSeason(title);
     if (!keepOpen.length) renderTitle();                    // don't wipe sources the person opened
   }
+  openPendingPacks();
 }
 function epStatus(l, released) {
   if (!l) {

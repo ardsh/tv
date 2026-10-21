@@ -1375,7 +1375,13 @@ def score_source(src, hwdec, is_episode):
 TRACKERS = ["udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce",
             "udp://open.stealth.si:80/announce", "udp://tracker.torrent.eu.org:451/announce",
             "udp://exodus.desync.com:6969/announce", "udp://explodie.org:6969/announce",
-            "udp://tracker.openbittorrent.com:6969/announce", "udp://tracker.dler.org:6969/announce"]
+            "udp://tracker.openbittorrent.com:6969/announce", "udp://tracker.dler.org:6969/announce",
+            # more places to ask for peers: a season with one or two seeders needs every one (2026-10-21)
+            "udp://open.tracker.cl:1337/announce", "udp://tracker.theoks.net:6969/announce",
+            "udp://tracker.moeking.me:6969/announce", "udp://p4p.arenabg.com:1337/announce",
+            "udp://tracker.bittor.pw:1337/announce", "udp://opentracker.io:6969/announce",
+            "udp://tracker.qu.ax:6969/announce", "udp://retracker01-msk-virt.corbina.net:80/announce"]
+STALL_AFTER = 10 * 60                   # seconds of next to no progress before a fetch counts as stuck
 
 
 def clean(name):
@@ -1436,11 +1442,17 @@ class Fetcher:
         self.last_resume = {}
         os.makedirs(f"{STATE}/resume", exist_ok=True)
         os.makedirs(FETCH, exist_ok=True)
+        self.portmap = {}
         self.ses = lt.session({
             "user_agent": "tvd/1 libtorrent/" + lt.__version__,
             "listen_interfaces": "0.0.0.0:6881,[::]:6881",
-            "alert_mask": int(lt.alert_category.error | lt.alert_category.status | lt.alert_category.storage),
-            "enable_dht": True, "enable_lsd": True, "enable_upnp": False, "enable_natpmp": False,
+            "alert_mask": int(lt.alert_category.error | lt.alert_category.status | lt.alert_category.storage
+                              | lt.alert_category.port_mapping),
+            # Ask the router to open our port (2026-10-21): without it only peers that take incoming
+            # connections can reach us, and a rare season's last seeders are often behind a router
+            # too, so the two sides never meet. config.json "port_forwarding": false turns it off.
+            "enable_dht": True, "enable_lsd": True,
+            "enable_upnp": bool(cfg.get("port_forwarding", True)), "enable_natpmp": bool(cfg.get("port_forwarding", True)),
             "connections_limit": int(cfg.get("connections", 50)), "connection_speed": 5, "active_downloads": 4, "active_seeds": 4, "active_limit": 8,
             "upload_rate_limit": int(cfg.get("upload_kbps", 1000)) * 1024,
             "max_queued_disk_bytes": 16 << 20,    # this is a 1 GB board
@@ -1616,6 +1628,8 @@ class Fetcher:
         atp.flags |= lt.torrent_flags.sequential_download
         atp.flags &= ~lt.torrent_flags.auto_managed & ~lt.torrent_flags.paused
         handle = self.ses.add_torrent(atp)
+        for t in TRACKERS:                      # resumed torrents get the newer trackers too
+            handle.add_tracker({"url": t})
         self.handles[h] = handle
         if handle.status().has_metadata and rec.get("piece_length"):
             self._prioritize(rec, handle)
@@ -1917,6 +1931,11 @@ class Fetcher:
             self.pending_saves -= 1
         elif kind == "save_resume_data_failed_alert":
             self.pending_saves -= 1
+        elif kind in ("portmap_alert", "portmap_error_alert"):
+            ok = kind == "portmap_alert"
+            if self.portmap.get("ok") != ok:        # say it once, not on every renewal
+                self.portmap = {"ok": ok, "message": a.message()}
+                event("fetch.port_mapped" if ok else "fetch.port_map_failed", message=a.message())
         elif kind in ("torrent_error_alert", "file_error_alert", "fastresume_rejected_alert"):
             h = self._hash_of(a)
             self.livedata.setdefault(h, {})["error"] = a.message()
@@ -1964,6 +1983,9 @@ class Fetcher:
                 d.pop("error", None)
             d.update(rate=st.download_payload_rate, up=st.upload_payload_rate, peers=st.num_peers,
                      seeds=st.num_seeds, metadata=st.has_metadata, uploaded=st.all_time_upload)
+            d.setdefault("moving_at", time.time())
+            if st.download_payload_rate > 30_000 or rec.get("state") != "fetching":
+                d["moving_at"] = time.time()     # anything near-dead for STALL_AFTER counts as stuck
             if not rec.get("piece_length"):
                 continue
             fp = handle.file_progress(lt.torrent_handle.piece_granularity)
@@ -2061,7 +2083,11 @@ class Fetcher:
                    "playable": bool(lp.get("playable")), "rate": rate, "peers": d.get("peers", 0),
                    "metadata": d.get("metadata", bool(rec.get("piece_length"))), "size": total,
                    "eta": round((total - got) / rate) if rate and rec.get("state") == "fetching" else None,
-                   "autoplay": bool(rec.get("autoplay")), "error": d.get("error")}
+                   "autoplay": bool(rec.get("autoplay")), "error": d.get("error"),
+                   "seeds": d.get("seeds", 0),
+                   "stalled": rec.get("state") == "fetching" and time.time() - d.get("moving_at", time.time()) > STALL_AFTER,
+                   "tid": ident.get("id"), "type": ident.get("type"),
+                   "season": (rec.get("pack") or {}).get("season") or ident.get("season")}
             if rec.get("pack"):                # every episode in the pack, skipped ones included
                 live_of = {v["index"]: lv for v, lv in zip(vs, lives)}
                 row["episodes"] = [{"episode": f.get("episode"), "key": f"file:{f['dest']}" if f.get("dest") else None,
@@ -3404,7 +3430,8 @@ class TvMenu:
                 return "error"
             if r["state"] != "fetching":
                 return "done" if r.get("keep") else "ready"
-            return f"{round(r['progress'] * 100)}%" + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "")
+            return f"{round(r['progress'] * 100)}%" + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "") \
+                + (" · stuck" if r.get("stalled") else "")
         rows = [r for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" or not r.get("keep")]
         items = [item(r["name"], (lambda h=r["hash"]: self.season_download_page(h)) if r.get("pack") else
                       (lambda k=r["key"]: self.play(k)) if r.get("key") else None, right=row_text(r)) for r in rows]
