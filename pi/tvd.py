@@ -284,11 +284,119 @@ def resolve(key):
     return path
 
 
+# ---------------------------------------------------------------- links: a page with a video in it
+# A pasted link that isn't a video file and that yt-dlp can't read (2026-10-21: a streaming
+# site's /watch page) is opened in headless Chromium (sniff.js) until it asks for its video
+# stream; mpv then plays that through /relay/, which sends the page's Referer/Origin and
+# peels off the fake image header some hosts wrap video pieces in. Nothing is decrypted:
+# DRM-protected video just isn't found.
+MEDIA_URL_RE = re.compile(r"(?i)\.(m3u8|mpd|mp4|m4v|mkv|webm|mov|ts|mp3|m4a)(\?|#|$)")
+YTDL_HOSTS_RE = re.compile(r"(?i)^https?://([^/]*\.)?(youtube\.com|youtu\.be|twitch\.tv|vimeo\.com|dailymotion\.com|"
+                           r"soundcloud\.com|archive\.org|reddit\.com|x\.com|twitter\.com|instagram\.com|tiktok\.com)/")
+LINKS = {}                              # page url -> {"how": "direct"|"relay", "rid", "media", "at"}
+RELAYS = {}                             # relay id -> {"headers": {...}, "page": url}
+LINK_TTL = 3 * 3600                     # stream addresses expire: look again after this
+
+
+def link_how(url):
+    """What mpv should open for a pasted link, if already known (None = has to be found)."""
+    if MEDIA_URL_RE.search(urlparse(url).path) or YTDL_HOSTS_RE.match(url):
+        return url
+    k = LINKS.get(url)
+    if not k or time.time() - k["at"] > LINK_TTL:
+        return None
+    return url if k["how"] == "direct" else f"http://127.0.0.1:{PORT}/relay/{k['rid']}/pl/0.m3u8?u={quote(k['media'], safe='')}"
+
+
+def find_link(url):
+    """Work out how to play a page (slow: seconds to a minute). yt-dlp first; else the browser."""
+    try:
+        r = subprocess.run(["/usr/local/bin/yt-dlp", "--simulate", "--quiet", "--no-warnings", "--no-playlist",
+                            "--socket-timeout", "10", url], capture_output=True, text=True, timeout=40)
+        if r.returncode == 0:
+            LINKS[url] = {"how": "direct", "at": time.time()}
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus",
+           "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    # its own scope: a browser on a 1 GB board must not count against (or kill) tvd
+    cmd = ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=400M", "-p", "MemorySwapMax=64M", "-p", "CPUWeight=20",
+           "/usr/local/bin/deno", "run", "-A", "--quiet", os.path.join(HERE, "sniff.js"), url, "45"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=100, env=env)
+    except subprocess.TimeoutExpired:
+        raise LookupError("the page took too long")
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+    found = json.loads(lines[-1]) if lines else {"error": (r.stderr or "the browser failed").strip()[-200:]}
+    if found.get("error"):
+        raise LookupError(found["error"])
+    rid = hashlib.sha1(f"{url}{time.time()}{os.urandom(8)}".encode()).hexdigest()[:20]
+    RELAYS[rid] = {"headers": found.get("headers") or {}, "page": url}
+    LINKS[url] = {"how": "relay", "rid": rid, "media": found["media"], "at": time.time()}
+    event("link.found", page=url, media=found["media"][:200], host=urlparse(found["media"]).netloc)
+
+
+def relay_fetch(rid, url):
+    """GET url as the page did (its Referer/Origin/User-Agent). -> (bytes, content type)."""
+    rel = RELAYS.get(rid)
+    if not rel or not re.match(r"https?://", url):
+        raise FileNotFoundError("unknown relay")
+    hdrs = {"User-Agent": "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36",
+            **rel["headers"]}
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(64 << 20), r.headers.get("Content-Type") or ""
+
+
+def relay_playlist(rid, base, text):
+    """Point every address in an HLS playlist back through the relay."""
+    fmp4 = "#EXT-X-MAP" in text
+    out, n, nxt_is_pl = [], 0, False
+
+    def via(uri, kind):
+        nonlocal n
+        n += 1
+        absu = urllib.parse.urljoin(base, uri.strip())
+        ext = {"pl": "m3u8", "seg": "m4s" if fmp4 else "ts", "key": "key", "map": "mp4"}[kind]
+        return f"/relay/{rid}/{kind}/{n}.{ext}?u={quote(absu, safe='')}"
+    for line in text.splitlines():
+        if line.startswith("#"):
+            nxt_is_pl = nxt_is_pl or line.startswith("#EXT-X-STREAM-INF")
+            kind = "key" if line.startswith(("#EXT-X-KEY", "#EXT-X-SESSION-KEY")) else "map" if line.startswith("#EXT-X-MAP") \
+                else "pl" if line.startswith(("#EXT-X-MEDIA", "#EXT-X-I-FRAME-STREAM-INF")) else None
+            if kind:
+                line = re.sub(r'URI="([^"]+)"', lambda m: f'URI="{via(m[1], kind)}"', line)
+            out.append(line)
+        elif line.strip():
+            out.append(via(line, "pl" if nxt_is_pl or ".m3u8" in line else "seg"))
+            nxt_is_pl = False
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def undisguise(data):
+    """Video pieces some hosts dress up as images: a tiny PNG/JPEG/GIF header glued in front
+    of the real MPEG-TS (or fMP4). Cut everything before the video starts."""
+    if data[:1] == b"\x47" or data[4:8] in (b"ftyp", b"moof", b"styp", b"sidx"):
+        return data
+    head = data[: 1 << 16]
+    for off in range(len(head)):
+        if head[off] == 0x47 and all(off + 188 * k < len(data) and data[off + 188 * k] == 0x47 for k in range(1, 6)):
+            return data[off:]
+    for box in (b"ftyp", b"styp", b"moof"):
+        i = head.find(box)
+        if i >= 4:
+            return data[i - 4:]
+    return data
+
+
 def locate(key):
     """Item key -> what mpv opens. A library file, else a live fetch (through our
     own /stream, which waits for pieces instead of handing mpv zeros), else a URL."""
     if key.startswith("url:"):
-        return key[4:]
+        return link_how(key[4:]) or key[4:]
     try:
         return resolve(key)
     except FileNotFoundError:
@@ -451,6 +559,9 @@ class Player:
         if f and not FETCHER.live(f).get("playable"):
             FETCHER.autoplay(f["hash"], wake, why, key=key)    # starts by itself at ~5 %
             return {"ok": True, "key": key, "queued": "plays when enough is buffered"}
+        if key.startswith("url:") and link_how(key[4:]) is None:
+            threading.Thread(target=self._play_page, args=(key, why, start, wake, name, paused), daemon=True).start()
+            return {"ok": True, "key": key, "queued": "Finding the video on the page…"}
         path = locate(key)
         if self.session.get("key") not in (None, key) and self.session.get("state") in ("playing", "paused"):
             self._remember_jump()          # switching items is a jump too: 0 brings you back
@@ -474,7 +585,9 @@ class Player:
                             "position": start, "duration": mark.get("duration"),
                             "paused": paused, "queue": following_episodes(key) if key.startswith("file:") else []}
             self._save_session()
-        self.mpv.cmd("loadfile", path, "replace", -1, f"start={start:.1f},pause={'yes' if paused else 'no'},aid=auto,sid=auto,sub-delay=0")
+        relay = "/relay/" in path
+        self.mpv.cmd("loadfile", path, "replace", -1, f"start={start:.1f},pause={'yes' if paused else 'no'},aid=auto,sid=auto,sub-delay=0"
+                     + (",ytdl=no" if relay else ""))
         # ^ every file starts clean: a track or timing picked on the last one must not carry
         #   over (mpv keeps them otherwise); this file's own choice comes back in _attach_subs
         if wake:                       # TV power/input only on behalf of a person (04-agent.md)
@@ -727,6 +840,33 @@ class Player:
                       "▲ ▼ previous / next in the folder"]
         return "\n".join(lines)
 
+    def _play_page(self, key, why, start, wake, name, paused):
+        url = key[4:]
+        host = urlparse(url).netloc
+        try:
+            self.mpv.cmd("show-text", f"Finding the video on {host}…", 60000)
+        except Exception:  # noqa: BLE001
+            pass
+        self.link_busy = url
+        try:
+            find_link(url)
+        except Exception as e:  # noqa: BLE001 — say it on the TV and in /status
+            self.link_error = {"url": url, "error": str(e), "at": now()}
+            event("link.failed", page=url, error=str(e))
+            try:
+                self.mpv.cmd("show-text", f"Couldn't find a video on {host}\n{e}", 6000)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        finally:
+            self.link_busy = None
+        self.link_error = None
+        try:
+            self.mpv.cmd("show-text", "", 1)
+        except Exception:  # noqa: BLE001
+            pass
+        self.play(key, why=why, start=start, wake=wake, name=name or host, paused=paused)
+
     def resume_last(self, why):
         """Couch shortcut: OK/Play with nothing on resumes Continue Watching #1."""
         cont = self.continue_list()
@@ -826,6 +966,8 @@ class Player:
                 if self.loading:                   # end of the *previous* file during a replace
                     if ev.get("reason") == "error":
                         event("play.error", key=self.loading, error=ev.get("file_error"))
+                        if self.loading.startswith("url:"):
+                            LINKS.pop(self.loading[4:], None)   # an expired stream address: look again next time
                         self.loading = None
                         self.session = {"state": "stopped", "last": s.get("key")}
                         self._save_session()
@@ -913,6 +1055,10 @@ class Player:
         s = dict(self.session)
         if s.get("queue"):
             s["next_name"] = item_name(s["queue"][0])
+        if getattr(self, "link_busy", None):
+            s["link_busy"] = self.link_busy
+        if getattr(self, "link_error", None):
+            s["link_error"] = self.link_error
         for k in ("position", "duration"):
             if s.get(k) is not None:
                 s[k] = round(s[k], 1)
@@ -4180,6 +4326,17 @@ class Api(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 pass
             self._send(200, out[-int(q.get("limit", 500)):])
+        elif m := re.fullmatch(r"/relay/([0-9a-f]{20})/(pl|seg|key|map)/\d+\.\w+", u.path):
+            rid, kind = m[1], m[2]
+            target = q.get("u") or ""                  # parse_qs already decoded it
+            data, ctype = relay_fetch(rid, target)
+            if kind == "pl" or data.lstrip()[:7] == b"#EXTM3U":
+                body = relay_playlist(rid, target, data.decode("utf-8", "replace")).encode()
+                return self._send(200, body, "application/vnd.apple.mpegurl")
+            if kind in ("seg", "map"):
+                data = undisguise(data)
+                ctype = "video/mp4" if data[4:8] in (b"ftyp", b"moof", b"styp", b"sidx") else "video/mp2t"
+            self._send(200, data, ctype or "application/octet-stream")
         elif u.path.startswith("/stream/"):
             key = unquote(u.path[8:])
             try:

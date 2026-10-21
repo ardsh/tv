@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HOST=${1:-tv}
-rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount CLAUDE.md mpv systemd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
+rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount sniff.js CLAUDE.md mpv systemd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
 ssh "$HOST" 'set -e
   sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/librespot.service /etc/systemd/system/
   sudo install -m644 /opt/tv/systemd/tv.tmpfiles /etc/tmpfiles.d/tv.conf

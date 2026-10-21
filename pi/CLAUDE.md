@@ -23,6 +23,7 @@ journalctl -u tvd -u mpv -n 50
 | sound | PipeWire + WirePlumber (alarm's user session, lingering) | mpv and Spotify → TV HDMI or a Bluetooth speaker; `tv audio`, `tv bt scan` → `tv pair <mac>`, `wpctl status`. Bluetooth audio needs `~/.config/wireplumber/wireplumber.conf.d/80-headless-bluetooth.conf` (seat monitoring off) |
 | Spotify | `librespot.service` | Spotify Connect device "Pi TV" (Premium); logs in from the phone |
 | links/subs | yt-dlp + deno in `/usr/local/bin` | `tv play <url>`; `tv subs [lang]` → `tv subs get N` (keyless OpenSubtitles addon). Downloads live in `/media/tv/subs/<sha1(key)[:16]>/`; the subtitle choice (track/off + timing) is kept in the item's mark (`sub`, `sub_delay`, `sub_at`) and restored on every play (`Player._attach_subs`); an unset episode inherits the show's last choice; no track in the preferred language → the best match is downloaded and switched on, and the next episode's is fetched ahead (`config.json` `auto_subs: false` turns that off). Ranking: OpenSubtitles file hash, release group, source, fps, words. mpv prefers English (`slang`) |
+| page links | `find_link`/`relay_*` in tvd, `/opt/tv/sniff.js` (Deno + `/usr/bin/chromium`, headless) | A pasted link that isn't a video file: yt-dlp first; if it can't, the page is opened in headless Chromium (own `systemd-run --user --scope`, 400 MB cap, ~45 s), Play pressed, and the first HLS/DASH/video request taken (`link.found` / `link.failed` events). mpv plays it via `/relay/<id>/…` (sends the page's Referer/Origin, rewrites playlists, cuts fake PNG headers off segments: `undisguise`). Nothing decrypted: DRM pages find nothing. A browser run costs ~10 dropped frames if something is playing |
 | CLI | `tv` → `/opt/tv/tv` | Every command prints JSON; `tv help` |
 | fetch | in tvd (libtorrent), data in `/media/tv/fetch/<hash>/` | `tv find` → `tv sources` → `tv grab N` / `tv stream N`; `tv fetches`; finished Downloads are hardlinked into the library. UPnP/NAT-PMP on (2026-10-21; the router maps TCP/6881 by NAT-PMP, `fetch.port_mapped`; `config.json` `port_forwarding: false` turns it off), 16 public trackers added to every torrent; a fetch under 30 kB/s for 10 min is `stalled` (phone: "Find another source" → the title's season packs; TV Downloads: "stuck"). No debrid service (paid; declined for now). A season download can leave episodes out: `POST /fetch/<hash>/skip {episode, skip}` (file `skip` flag → priority 0, out of the library; `Fetcher.wanted()`); phone Downloads → "Episodes…", TV menu → Downloads → the season |
 | media | `/media/tv/library/` | Keys are `file:<path relative to library>`; a still-fetching item has its future library key and streams through `/stream/<key>?wait=1` |
@@ -37,6 +38,10 @@ journalctl -u tvd -u mpv -n 50
   (`POST /play {key, start, wake:false}` → stop).
 - Deletes only through `tv rm` (confined to the library). No torrent grabs
   without a person's explicit pick, recorded in the event's `why`.
+- Packages: the sync DB was refreshed 2026-10-21 to install chromium (34 new packages,
+  nothing upgraded), so the next install must be a full `pacman -Syu`, never `-S` alone.
+  mirror.archlinuxarm.org redirects to a 13 kB/s US mirror from here; dk.mirror.archlinuxarm.org
+  does ~1.5 MB/s (`pacman --config /tmp/pacman-dk.conf` was how).
 - Pinned on purpose (`IgnorePkg`): `linux-rpi`, `ffmpeg-rpi`. Upgrading
   either means re-running the hwdec probe, and for `ffmpeg-rpi` rebuilding mpv
   (`web/tv/docs/pi/scripts/build-mpv.sh`).

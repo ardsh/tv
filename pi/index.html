@@ -169,7 +169,7 @@
   <div id="remotehint"></div>
   <div id="downloads"></div>
   <div id="continue"></div>
-  <form class="search" id="link"><input id="url" type="url" placeholder="Paste a YouTube or video link" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
+  <form class="search" id="link"><input id="url" type="url" placeholder="Paste a link: YouTube, a video, a page with a video" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
   <div id="recent"></div>
   <h2>Sound</h2>
   <div id="sound-home"><div id="sound"><div class="idle">…</div></div></div>
@@ -716,7 +716,8 @@ $("#link").onsubmit = async (e) => {
   e.preventDefault();
   const url = $("#url").value.trim(); if (!url) return;
   const r = await api("POST", "/play", {url, why: "link pasted on the phone"});
-  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); toast("Playing on the TV"); refresh(); }
+  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); toast(r.queued ? r.queued + " (up to a minute)" : "Playing on the TV"); refresh(); }
+  else toast(r.error || "Couldn't play that link");
 };
 // Search as you type (a short pause first); Enter just closes the keyboard.
 $("#q").oninput = () => {
