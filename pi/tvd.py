@@ -318,9 +318,27 @@ def show_episodes(key):
     return [k for *_, k in sorted(eps)]
 
 
-def following_episodes(key):
-    """Queue = the show's later episodes. Movies get no queue."""
+FILM_FOLDERS = {"Movies"}               # where Downloads put films: unrelated, so never a playlist
+
+
+def playlist(key):
+    """What key plays in the middle of: its show's episodes in order, else (2026-10-21)
+    every video in its folder by path, a folder of lessons or clips being a playlist.
+    [] for a film on its own, or one in the Pi's own films folder."""
     eps = show_episodes(key)
+    if eps or not key.startswith("file:"):
+        return eps
+    folder = os.path.dirname(key[5:])
+    if not folder or folder in FILM_FOLDERS:
+        return []
+    keys = sorted((i["key"] for i in library() if not i.get("fetching")
+                   and os.path.dirname(i["key"][5:]) == folder and not show_dir(i["key"])), key=natural)
+    return keys if len(keys) > 1 else []
+
+
+def following_episodes(key):
+    """Queue = what comes after key in its playlist (show or folder)."""
+    eps = playlist(key)
     return eps[eps.index(key) + 1:] if key in eps else []
 
 
@@ -488,7 +506,7 @@ class Player:
             key = self.session.get("key")
             if not key:
                 return {"ok": False, "error": "nothing playing"}
-            eps = show_episodes(key)
+            eps = playlist(key)
             if key in eps and eps.index(key) > 0:
                 return self.play(eps[eps.index(key) - 1], why="prev", start=0)
             m.cmd("osd-msg-bar", "seek", 0, "absolute")
@@ -703,6 +721,10 @@ class Player:
             q = s.get("queue") or []
             lines += ["", f"next: {item_name(q[0])}" if q else "last episode here",
                       "▲ ▼ previous / next episode  ·  5 → Episodes"]
+        elif playlist(s.get("key") or ""):          # a folder playing as a playlist
+            q = s.get("queue") or []
+            lines += ["", f"next in this folder: {item_name(q[0])}" if q else "last one in this folder",
+                      "▲ ▼ previous / next in the folder"]
         return "\n".join(lines)
 
     def resume_last(self, why):
@@ -2745,6 +2767,18 @@ KEYBOARDS = {
     "#+=": ["1234567890", "!#$%&*()+=", "?/\\:;'\",<>", "[]{}^~|`"],
 }
 KB_CONTROLS = ["Shift", "#+=", "Space", "Delete", "Done"]
+KB_COLS = 10                                    # one grid: a letter is 1 column, a control 2
+
+
+def kb_rows(kb):
+    """The keyboard as rows of (key, first column, span) on the shared 10-column grid."""
+    rows = [[(ch, c, 1) for c, ch in enumerate(r)] for r in KEYBOARDS[kb]]
+    return rows + [[(k, 2 * c, 2) for c, k in enumerate(KB_CONTROLS)]]
+
+
+def kb_at(row, col):
+    """The key in row covering grid column col (a short row: its last key)."""
+    return next((k for k in row if k[1] <= col < k[1] + k[2]), row[-1])
 
 
 def ass_text(t):
@@ -2775,6 +2809,8 @@ class Screen:
         self.kind, self.on_text, self.text, self.secret = kind, on_text, text, secret
         self.sel, self.top = 0, 0
         self.kb, self.row, self.col = "abc", 0, 0
+        self.suggest, self.results, self.rsel, self.in_results, self.gen = None, None, 0, False, 0
+        self.done_label = "Done"
         self.on_lr = None                       # left/right do this instead of paging
 
 
@@ -2802,7 +2838,7 @@ class TvMenu:
         if not self.stack:
             return self._overlay("none", "")
         s = self.stack[-1]
-        x0, x1, y0, y1 = 300, 1620, 110, 970
+        x0, x1, y0, y1 = (110, 1810, 90, 990) if s.kind == "keyboard" and s.suggest else (300, 1620, 110, 970)
         ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H101010&\\1a&H18&\\p1}}m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}",
               f"{{\\an7\\pos({x0 + 40},{y0 + 26})\\fs54\\b1\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(s.title)}"]
         y = y0 + 110
@@ -2828,27 +2864,48 @@ class TvMenu:
                 y += 62
             if len(s.items) > rows:
                 ev.append(f"{{\\an9\\pos({x1 - 40},{y0 + 36})\\fs30\\bord0\\shad0\\1c&H909090&}}{s.sel + 1} / {len(s.items)}")
-        hint = "OK select   ·   Back go back   ·   5 close" if s.kind == "list" else "Numbers type digits   ·   Back deletes, or leaves when empty"
+        hint = "OK select   ·   Back go back   ·   5 close" if s.kind == "list" else \
+            "Numbers type digits   ·   Back deletes, or leaves when empty" + ("   ·   ▶ from the right edge: results" if s.suggest else "")
         ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
         self._overlay("ass-events", "\n".join(ev))
 
     def _draw_keyboard(self, s, x0, y):
         shown = "•" * len(s.text) if s.secret else s.text
-        ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H303030&\\p1}}m {x0 + 40} {y - 6} l {x0 + 1280} {y - 6} {x0 + 1280} {y + 58} {x0 + 40} {y + 58}{{\\p0}}",
-              f"{{\\an7\\pos({x0 + 56},{y})\\fs42\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(shown[-48:])}_"]
-        y += 100
-        rows = KEYBOARDS[s.kb] + [KB_CONTROLS]
+        kx0, cw, gap, kh = x0 + 50, 100, 10, 78         # a grid column: 100 px + 10 px gap
+        width = KB_COLS * (cw + gap) - gap
+        ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H303030&\\p1}}m {kx0} {y - 6} l {kx0 + width} {y - 6} {kx0 + width} {y + 60} {kx0} {y + 60}{{\\p0}}",
+              f"{{\\an7\\pos({kx0 + 16},{y})\\fs44\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(shown[-44:])}_"]
+        y += 96
+        top = y
+        rows = kb_rows(s.kb)
+        cur = kb_at(rows[min(s.row, len(rows) - 1)], s.col)
         for r, row in enumerate(rows):
-            keys = list(row) if r < len(rows) - 1 else row
-            w = 112 if r < len(rows) - 1 else 236
-            for c, k in enumerate(keys):
-                kx = x0 + 60 + c * (w + 12)
-                on = (r, c) == (s.row, s.col)
-                ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c{'&HD07A2A&' if on else '&H383838&'}\\p1}}"
-                          f"m {kx} {y} l {kx + w} {y} {kx + w} {y + 76} {kx} {y + 76}{{\\p0}}")
-                label = {"Shift": "abc" if s.kb == "ABC" else "ABC"}.get(k, k) if r == len(rows) - 1 else k
-                ev.append(f"{{\\an5\\pos({kx + w // 2},{y + 38})\\fs{34 if r == len(rows) - 1 else 42}\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(label)}")
-            y += 90
+            ctl = r == len(rows) - 1
+            for key in row:
+                k, c, span = key
+                kx, w = kx0 + c * (cw + gap), span * cw + (span - 1) * gap
+                on = not s.in_results and r == s.row and key == cur
+                ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c{'&HD07A2A&' if on else '&H4A4A4A&' if ctl else '&H383838&'}\\p1}}"
+                          f"m {kx} {y} l {kx + w} {y} {kx + w} {y + kh} {kx} {y + kh}{{\\p0}}")
+                label = {"Shift": "abc" if s.kb == "ABC" else "ABC", "#+=": "abc" if s.kb == "#+=" else "#+=",
+                         "Delete": "⌫ Delete", "Done": s.done_label}.get(k, k) if ctl else k
+                ev.append(f"{{\\an5\\pos({kx + w // 2},{y + kh // 2})\\fs{34 if ctl else 44}\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(label)}")
+            y += kh + 12
+        if s.suggest:                                   # live results, right of the keyboard
+            rx, rw = kx0 + width + 40, 1810 - 40 - (kx0 + width + 40)
+            ev.append(f"{{\\an7\\pos({rx},{top - 96})\\fs30\\bord0\\shad0\\1c&H909090&}}Results")
+            if s.results is None:
+                msg = "Type a few letters" if len(s.text.strip()) < 2 else "Searching…"
+                ev.append(f"{{\\an7\\pos({rx},{top})\\fs34\\bord0\\shad0\\1c&H909090&}}{msg}")
+            elif not s.results:
+                ev.append(f"{{\\an7\\pos({rx},{top})\\fs34\\bord0\\shad0\\1c&H909090&}}Nothing found yet")
+            for i, res in enumerate((s.results or [])[:7]):
+                ry = top + i * 64
+                if s.in_results and i == s.rsel:
+                    ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HD07A2A&\\p1}}m {rx - 12} {ry - 6} l {rx + rw} {ry - 6} {rx + rw} {ry + 54} {rx - 12} {ry + 54}{{\\p0}}")
+                ev.append(f"{{\\an7\\pos({rx},{ry})\\fs34\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(res['label'][:24])}")
+                if res.get("right"):
+                    ev.append(f"{{\\an9\\pos({rx + rw - 8},{ry + 4})\\fs26\\bord0\\shad0\\1c&HB0B0B0&}}{ass_text(res['right'])}")
         return ev
 
     def _overlay(self, fmt, data):
@@ -2948,8 +3005,25 @@ class TvMenu:
             return True
 
     def _kb_key(self, s, name):
-        rows = KEYBOARDS[s.kb] + [KB_CONTROLS]
-        width = lambda r: len(rows[r])           # noqa: E731
+        rows = kb_rows(s.kb)
+        s.row = min(s.row, len(rows) - 1)
+        before = s.text
+        if s.in_results:                                # the results column
+            n = len(s.results or [])
+            if name in ("up", "down") and n:
+                s.rsel = (s.rsel + (1 if name == "down" else -1)) % min(n, 7)
+            elif name == "left":
+                s.in_results = False
+            elif name == "ok" and n:
+                act = s.results[s.rsel].get("action")
+                if act:
+                    return act()
+            elif name == "back":
+                s.in_results = False
+            self._draw()
+            return
+        row = rows[s.row]
+        key = kb_at(row, s.col)
         if name == "back":
             if s.text:
                 s.text = s.text[:-1]
@@ -2957,16 +3031,20 @@ class TvMenu:
                 return self.pop()
         elif name.isdigit():
             s.text += name
-        elif name in ("up", "down"):
+        elif name in ("up", "down"):                    # straight up/down: the column is kept
             s.row = (s.row + (1 if name == "down" else -1)) % len(rows)
-            s.col = min(s.col, width(s.row) - 1)
         elif name in ("left", "right"):
-            s.col = (s.col + (1 if name == "right" else -1)) % width(s.row)
+            i = row.index(key) + (1 if name == "right" else -1)
+            if name == "right" and i >= len(row) and s.suggest and s.results:
+                s.in_results, s.rsel = True, min(s.rsel, len(s.results) - 1)
+            else:
+                k = row[i % len(row)]
+                s.col = k[1] + (k[2] - 1 if name == "left" and i < 0 else 0)
         elif name == "ok":
             if s.row < len(rows) - 1:
-                s.text += rows[s.row][s.col]
+                s.text += key[0]
             else:
-                k = KB_CONTROLS[s.col]
+                k = key[0]
                 if k == "Shift":
                     s.kb = "abc" if s.kb == "ABC" else "ABC"
                 elif k == "#+=":
@@ -2977,7 +3055,9 @@ class TvMenu:
                     s.text = s.text[:-1]
                 elif k == "Done":
                     return s.on_text(s.text)
-                s.row = min(s.row, len(KEYBOARDS[s.kb]))
+                s.row = len(kb_rows(s.kb)) - 1          # stay on the controls row in the new layout
+        if s.text != before:
+            self._typed(s)
         self._draw()
 
     # -- pages
@@ -2992,7 +3072,8 @@ class TvMenu:
                 now.insert(0, item("Episodes", lambda: self.episodes_page(show), right=p.session.get("name") or ""))
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
-            item("Search films and series", lambda: self.push(self.keyboard("Search", self.search))),
+            item("Search films and series", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest,
+                                                                              done="Search"))),
             item("Library", self.library_page),
             item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
             item("Sound", self.sound_page),
@@ -3082,8 +3163,37 @@ class TvMenu:
                       lambda t=t: pick(t), right="on" if t.get("selected") else "") for t in tracks]
         self.push(Screen("Audio language", items, note="Only one audio track" if len(tracks) == 1 else None))
 
-    def keyboard(self, title, on_text, secret=False, note=None):
-        return Screen(title, kind="keyboard", on_text=on_text, secret=secret, note=note)
+    def keyboard(self, title, on_text, secret=False, note=None, suggest=None, done="Done"):
+        """An on-screen keyboard. suggest(text) -> [item] fills a results column as you
+        type (OK on one runs its action); done labels the bottom-right key."""
+        s = Screen(title, kind="keyboard", on_text=on_text, secret=secret, note=note)
+        s.suggest, s.done_label = suggest, done
+        return s
+
+    def _typed(self, s):
+        """The text changed: look up results after a short pause (newest typing wins)."""
+        s.results, s.rsel, s.in_results = None, 0, False
+        if not s.suggest:
+            return
+        s.gen += 1
+        gen, q = s.gen, s.text.strip()
+        if len(q) < 2:
+            return
+
+        def work():
+            time.sleep(0.6)
+            if s.gen != gen:
+                return
+            try:
+                res = s.suggest(q)
+            except Exception:  # noqa: BLE001 — offline: just no results
+                res = []
+            with self.lock:
+                if s.gen == gen:
+                    s.results = res
+                    if self.stack and self.stack[-1] is s:
+                        self._draw()
+        threading.Thread(target=work, daemon=True, name="kb-suggest").start()
 
     def play(self, key, start=None):
         self.close()
@@ -3182,10 +3292,14 @@ class TvMenu:
         self.load("Episodes", page)
 
     # search → title → (season → episode) → source → play / download
+    def _suggest(self, q):
+        return [item(c["name"], lambda c=c: self.title_page(c),
+                     right=" · ".join(filter(None, [str(c.get("year") or "")[:4], "series" if c.get("type") == "series" else ""])))
+                for c in CATALOG.find(q)]
+
     def search(self, q):
         if not q.strip():
-            return
-        self.pop()                               # the keyboard
+            return                               # the keyboard stays below: Back returns to the text
         def results():
             cards = CATALOG.find(q)
             return Screen(f"“{q}”", [item(c["name"], lambda c=c: self.title_page(c),
@@ -3211,7 +3325,8 @@ class TvMenu:
         self.load(card["name"], page)
 
     def season_page(self, t, tid, n):
-        items = []
+        items = [item(f"⬇ Whole season {n}…", lambda: self.sources_page(f"{t['name']} · Season {n}", tid, n, pack=True),
+                      right="complete season packs")]
         for e in t["episodes"]:
             if e["season"] != n:
                 continue
@@ -3223,29 +3338,43 @@ class TvMenu:
                 items.append(item(label, lambda e=e: self.sources_page(f"{t['name']} S{n:02d}E{e['episode']:02d}", tid, n, e["episode"])))
         self.push(Screen(f"{t['name']} · Season {n}", items))
 
-    def sources_page(self, name, tid, season=None, episode=None):
+    def sources_page(self, name, tid, season=None, episode=None, pack=False):
+        """Sources for a film or an episode, or (pack) complete-season packs."""
         def page():
-            r = CATALOG.sources(tid, season, episode)
+            r = CATALOG.sources(tid, season, episode, pack=pack)
             items = []
             for src in r["sources"]:
-                bits = [fmt_size(src.get("size")), f"{src['seeders']} seeds" if src.get("seeders") is not None else ""]
+                size = src.get("size") or 0
+                if src.get("pack") and (src.get("episodes") or 0) > 1:
+                    size_txt = f"≈ {size * src['episodes'] / 1e9:.0f} GB · {src['episodes']} eps"
+                else:
+                    size_txt = fmt_size(size)
+                bits = [size_txt, f"{src['seeders']} seeds" if src.get("seeders") is not None else ""]
                 items.append(item(src.get("release") or src.get("quality") or "source",
                                   lambda src=src, ident=r["identity"]: self.source_actions(name, src, ident),
                                   right=" · ".join(filter(None, bits))))
-            return Screen(name, items, note="Best first", hint="No sources found")
-        self.load(name, page)
+            return Screen(name, items, note="Best first" + ("  ·  whole-season packs" if pack else ""),
+                          hint="No complete-season packs found — pick episodes one by one" if pack else "No sources found")
+        self.load(name, page, note="Finding complete season packs…" if pack else None)
 
     def source_actions(self, name, src, ident):
-        def go(keep):
+        pack = bool(src.get("pack"))
+
+        def go(play, keep):
             self.close()
-            why = f"remote menu: picked #{src.get('n')}"
+            why = f"remote menu: picked #{src.get('n')}" + (" (season pack)" if pack else "")
             if src.get("kind") == "url":
                 return self.player.play("url:" + src["url"], why=why, name=name)
-            FETCHER.grab(src, ident, why, keep=keep, play=not keep)
-            self.cec._osd(f"Downloading {name}" if keep else f"Starting {name}…", 4000)
-        items = [item("Play now", lambda: go(False))]
-        if src.get("kind") != "url":
-            items.append(item("Download to the TV", lambda: go(True)))
+            FETCHER.grab(src, ident, why, keep=keep, play=play)
+            self.cec._osd(f"Downloading {name}" + (" — the first episode plays at ~5 %" if play else "") if keep
+                          else f"Starting {name}…", 4000)
+        if pack:                                 # a season is always kept: it's what was asked for
+            items = [item("Download the season", lambda: go(False, True)),
+                     item("Play episode 1, get the rest", lambda: go(True, True))]
+        else:
+            items = [item("Play now", lambda: go(True, False))]
+        if src.get("kind") != "url" and not pack:
+            items.append(item("Download to the TV", lambda: go(False, True)))
         items.append(item("Back", self.pop))
         self.push(Screen(name, items, note=(src.get("release") or "")[:120]))
 
@@ -3542,10 +3671,12 @@ class Cec:
                 was = p.session.get("key")
                 r = p.ctl("next" if fwd else "prev") or {}
                 key = p.session.get("key")
+                ep = bool(show_dir(was or ""))
                 if key != was:                      # say what's on now: a switch shouldn't be a surprise
-                    self._osd(f"{'Next' if fwd else 'Previous'} episode\n{item_name(key)}", 3000)
-                elif show_dir(was or ""):
-                    self._osd("That was the last episode here" if fwd else "Back to the start — this is the first episode", 2500)
+                    self._osd(f"{'Next' if fwd else 'Previous'} {'episode' if ep else 'in this folder'}\n{item_name(key)}", 3000)
+                elif playlist(was or ""):
+                    self._osd(("That was the last episode here" if ep else "That was the last one in this folder") if fwd
+                              else "Back to the start — this is the first one", 2500)
                 elif not r.get("ok", True):
                     self._osd("Nothing after this", 2000)
             elif name in ("volup", "voldown"):

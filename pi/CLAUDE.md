@@ -74,9 +74,14 @@ journalctl -u tvd -u mpv -n 50
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
   Episode order is the show's (`show_episodes`, by show_dir), not the folder's. What's
   "next" ignores an episode opened for under 30 s (2026-10-14: 4 s of S01E04 offered S01E05).
-- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (on-screen keyboard → sources →
-  Play/Download), Library (shows → episode list, then films), Wi-Fi (scan, join with a password), Sound, TV box
-  (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. Hold Back 3 s
+- Folders play as playlists (`playlist()`): a video that isn't an episode queues the rest of
+  its folder in path order (auto-next at the end, ▲/▼, 3 says what's next). Not the Pi's own
+  `Movies` (`FILM_FOLDERS`: unrelated downloaded films).
+- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
+  Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Library (the Pi's own, then each disk: shows → episode list, films by path under folder headings), Wi-Fi (scan, join with a password), Sound, TV box
+  (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. The keyboard is one
+  10-column grid (`kb_rows`: letters 1 column, the bottom keys 2), so ▲▼ keep the column;
+  Search shows live results to the right (▶ off the right edge goes into them). Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.
 - Wi-Fi only: iwd joins **<home-wifi> (2.4 GHz)** / <backup-wifi> and does DHCP itself.
   <home-wifi> 5G is known but `AutoConnect=false`: from behind the TV it ran at
