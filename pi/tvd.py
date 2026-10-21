@@ -318,23 +318,53 @@ def find_link(url):
             return
     except (OSError, subprocess.TimeoutExpired):
         pass
+    if mem_available_mb() < SNIFF_MIN_MB:
+        raise LookupError("not enough free memory for the browser right now — stop what's playing and try again")
     env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus",
            "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
-    # its own scope: a browser on a 1 GB board must not count against (or kill) tvd
-    cmd = ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=400M", "-p", "MemorySwapMax=64M", "-p", "CPUWeight=20",
+    # Its own scope with a hard cap and no swap (2026-10-21: an uncapped run filled RAM and
+    # zram and took the box down); sniff.js keeps Chromium inside it. tvd also watches the
+    # whole board's free memory and stops the scope before the board itself runs short.
+    unit = f"tv-sniff-{os.getpid()}-{int(time.time())}"
+    cmd = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}", "--collect",
+           "-p", f"MemoryMax={SNIFF_CAP_MB}M", "-p", "MemorySwapMax=0", "-p", "CPUWeight=20",
            "/usr/local/bin/deno", "run", "-A", "--quiet", os.path.join(HERE, "sniff.js"), url, "45"]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=100, env=env)
-    except subprocess.TimeoutExpired:
-        raise LookupError("the page took too long")
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
-    found = json.loads(lines[-1]) if lines else {"error": (r.stderr or "the browser failed").strip()[-200:]}
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    t0, killed = time.time(), None
+    while proc.poll() is None:
+        time.sleep(0.5)
+        low = mem_available_mb() < SNIFF_ABORT_MB
+        if low or time.time() - t0 > 100:
+            killed = "the board ran low on memory" if low else "the page took too long"
+            subprocess.run(["systemctl", "--user", "kill", "-s", "KILL", f"{unit}.scope"], env=env, capture_output=True, timeout=10)
+            proc.kill()
+            break
+    out, err = proc.communicate(timeout=10)
+    shutil.rmtree(f"{STATE}/sniff", ignore_errors=True)     # its scratch, also after a kill
+    if killed:
+        event("link.aborted", page=url, why=killed, mem_mb=mem_available_mb())
+        raise LookupError(f"stopped looking: {killed}")
+    lines = [ln for ln in out.splitlines() if ln.startswith("{")]
+    found = json.loads(lines[-1]) if lines else {"error": (err or "the browser failed").strip()[-200:]}
     if found.get("error"):
         raise LookupError(found["error"])
     rid = hashlib.sha1(f"{url}{time.time()}{os.urandom(8)}".encode()).hexdigest()[:20]
     RELAYS[rid] = {"headers": found.get("headers") or {}, "page": url}
     LINKS[url] = {"how": "relay", "rid": rid, "media": found["media"], "at": time.time()}
     event("link.found", page=url, media=found["media"][:200], host=urlparse(found["media"]).netloc)
+
+
+# A streaming site's page needs ~450-550 MB in Chromium (measured 2026-10-21): the browser gets
+# a hard cap (no swap), needs this much free to start, and is killed if the board runs low.
+SNIFF_CAP_MB, SNIFF_MIN_MB, SNIFF_ABORT_MB = 480, 380, 150
+
+
+def mem_available_mb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    return 0
 
 
 def relay_fetch(rid, url):
@@ -843,6 +873,9 @@ class Player:
     def _play_page(self, key, why, start, wake, name, paused):
         url = key[4:]
         host = urlparse(url).netloc
+        if mem_available_mb() < SNIFF_CAP_MB + SNIFF_ABORT_MB and self.session.get("state") in ("playing", "paused"):
+            self.ctl("stop")                   # it's being replaced anyway, and the browser needs mpv's memory
+            time.sleep(1.5)
         try:
             self.mpv.cmd("show-text", f"Finding the video on {host}…", 60000)
         except Exception:  # noqa: BLE001

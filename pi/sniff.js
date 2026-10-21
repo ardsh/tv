@@ -12,12 +12,23 @@ const NOISE = /(googletagmanager|google-analytics|doubleclick|googlesyndication|
 
 const out = (o) => { console.log(JSON.stringify(o)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const dir = await Deno.makeTempDir({ prefix: "tv-sniff-" });
+// Memory (2026-10-21: a run filled RAM and swap and took the Pi down): scratch on disk, not
+// the RAM-backed /tmp; one renderer for the page and its player frames; a small JS heap; and
+// no session bus — with one, Chromium moves itself into a systemd scope of its own, out
+// from under the memory cap tvd runs it with.
+const SCRATCH = Deno.env.get("TV_SNIFF_DIR") || "/media/tv/state/sniff";
+await Deno.mkdir(SCRATCH, { recursive: true });
+const dir = await Deno.makeTempDir({ dir: SCRATCH, prefix: "run-" });
 const chrome = new Deno.Command(CHROME, {
   args: ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio",
-    "--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage", "--renderer-process-limit=3",
+    "--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage",
+    "--renderer-process-limit=1", "--disable-site-isolation-trials",
+    "--disable-features=site-per-process,IsolateOrigins,Translate,MediaRouter,OptimizationHints,BackForwardCache",
+    "--disable-extensions", "--disable-component-update", "--disable-background-networking", "--disable-sync",
+    "--js-flags=--max-old-space-size=160", "--disk-cache-size=1", "--media-cache-size=1",
     "--blink-settings=imagesEnabled=false", "--window-size=1280,720", `--user-data-dir=${dir}`,
     "--remote-debugging-port=0", "about:blank"],
+  env: { DBUS_SESSION_BUS_ADDRESS: "disabled:", TMPDIR: dir },
   stdout: "null", stderr: "null",
 }).spawn();
 
