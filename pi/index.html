@@ -130,6 +130,7 @@
   .ep .side button.on { color: var(--ok); border-color: var(--ok); }
   .ep.future { opacity: .5; cursor: default; }
   .ep.done .t { color: var(--dim); }
+  .ep.skipped { opacity: .5; }
   .src { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
   .src .tags { display: flex; flex-wrap: wrap; gap: 4px; font-size: 12px; }
   .src .tags span { background: #22252d; border-radius: 6px; padding: 1px 7px; }
@@ -466,13 +467,37 @@ function filmCard(f) {
 }
 
 const onDisk = (key) => typeof key === "string" && key.startsWith("file:@");
+// Local episodes that can be deleted: on the Pi, not a skipped part of a download.
+const deletable = (locals) => locals.filter((l) => l && !l.skip && !onDisk(l.key)).map((l) => l.key);
+async function deleteKeys(keys, what) {
+  let ok = 0, err = null;
+  for (const k of keys) {
+    const r = await api("DELETE", "/item/" + encodeURIComponent(k));
+    if (r.ok === false) err = r.error; else ok++;
+  }
+  toast(err ? `Deleted ${ok} of ${keys.length}: ${err}` : `Deleted ${what}`);
+  lib = null; await loadLib(); refresh();
+}
+// The season download an episode belongs to, if any: {f: the download, e: its episode row}.
+function packEp(key) {
+  for (const f of status?.fetches || []) {
+    const e = f.episodes?.find((x) => x.key === key);
+    if (e) return {f, e};
+  }
+  return null;
+}
 function itemSheet(key, name) {
   const watched = lib?.films.find((f) => f.key === key)?.mark?.finished || status?.continue?.find((i) => i.key === key)?.finished;
-  openSheet(`${sheetHead(name)}
+  const pk = packEp(key);
+  if (pk?.e.skip) {                       // left out of its season download: only bringing it back makes sense
+    openSheet(`${sheetHead(name)}<div class="meta" style="color:var(--dim);font-size:13px">Skipped in ${esc(pk.f.name)}.</div>
+      <button class="primary" data-a="unskip">＋ Get this episode</button>`);
+  } else openSheet(`${sheetHead(name)}
       <button class="primary" data-a="play">▶ Play</button>
       <button data-a="over">Start over</button>
       <button data-a="${watched ? "unwatched" : "watched"}">${watched ? "○ Mark unwatched" : "✓ Mark watched"}</button>
       <button data-a="forget">Forget position</button>
+      ${pk && pk.f.state === "fetching" && pk.e.progress < 1 ? `<button data-a="skip">✕ Skip this episode <span style="color:var(--dim);font-size:12px">(stop downloading it)</span></button>` : ""}
       ${onDisk(key) ? `<div class="meta" style="color:var(--dim);font-size:12px">On a plugged-in disk: the TV only reads it.</div>`
         : `<button data-a="delete" class="danger">Delete from the TV…</button>`}`);
   $("#sheet").onclick = async (e) => {
@@ -488,6 +513,11 @@ function itemSheet(key, name) {
     if (a === "over") await play(key, 0, name);
     if (a === "watched" || a === "unwatched") await api("POST", "/mark/" + encodeURIComponent(key), {watched: a === "watched"});
     if (a === "forget") await api("DELETE", "/mark/" + encodeURIComponent(key));
+    if (a === "skip" || a === "unskip") {
+      const r = await api("POST", `/fetch/${pk.f.hash}/skip`, {episode: pk.e.episode, skip: a === "skip", why: "phone: episode ⋯"});
+      toast(r.ok === false ? r.error || "Couldn't change that" : a === "skip" ? `Skipped ${name}` : `Getting ${name}`);
+      await refresh(); if (title) await reloadTitle(); rerender(); return;
+    }
     if (a === "sure") {
       const r = await api("DELETE", "/item/" + encodeURIComponent(key));
       toast(r.ok ? `Deleted ${name}` : `Couldn't delete: ${r.error || "unknown error"}`);
@@ -792,8 +822,12 @@ function epStatus(l, released) {
     if (released && new Date(released) > new Date()) return `Airs ${new Date(released).toLocaleDateString(undefined, {month: "short", day: "numeric"})}`;
     return released ? new Date(released).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
   }
+  if (l.skip) return `<span>Skipped — ⋯ to get it</span>`;
   const live = l.hash && (status?.fetches || []).find((f) => f.hash === l.hash);
-  if (live && live.state === "fetching") return `<span class="have">⬇ ${Math.round(live.progress * 100)}%</span>`;
+  // A season download: this episode's own progress, not the whole season's (2026-10-21)
+  const own = live?.episodes?.find((x) => x.key === l.key);
+  const pr = own ? own.progress : live?.progress;
+  if (live && live.state === "fetching" && pr < 1) return `<span class="have">⬇ ${Math.round(pr * 100)}%${own?.playable ? " · playable" : ""}</span>`;
   const m = l.mark;
   if (m?.finished) return `<span class="ok">✓ watched</span>`;
   if (m?.position > 30) return `<span class="have">${fmt(m.duration - m.position)} left</span>`;
@@ -809,12 +843,12 @@ function epRow(e, t) {
   const l = e.local, m = l?.mark;
   const future = !l && e.released && new Date(e.released) > new Date();
   const pct = m?.duration && !m.finished ? Math.min(100, m.position / m.duration * 100) : 0;
-  return `<div class="ep ${future ? "future" : ""} ${m?.finished ? "done" : ""}" data-s="${e.season}" data-e="${e.episode}" ${l ? `data-key="${esc(l.key)}"` : ""}>
+  return `<div class="ep ${future ? "future" : ""} ${m?.finished ? "done" : ""} ${l?.skip ? "skipped" : ""}" data-s="${e.season}" data-e="${e.episode}" ${l ? `data-key="${esc(l.key)}"` : ""}>
       <div class="th" style="${e.thumbnail ? `background-image:url('${esc(e.thumbnail)}')` : ""}">${e.thumbnail ? "" : "E" + e.episode}
-        ${l ? `<span class="play">▶</span>` : ""}${pct > 1 ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div>
+        ${l && !l.skip ? `<span class="play">▶</span>` : ""}${pct > 1 ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="body"><div class="t">${e.episode}. ${esc(e.name || "Episode " + e.episode)}</div>
         <div class="st">${epStatus(l, e.released)}</div></div>
-      <div class="side">${l ? `<button data-watch="${esc(l.key)}" class="${m?.finished ? "on" : ""}" aria-label="Watched">✓</button>` : ""}
+      <div class="side">${l && !l.skip ? `<button data-watch="${esc(l.key)}" class="${m?.finished ? "on" : ""}" aria-label="Watched">✓</button>` : ""}
         ${future ? "" : `<button data-srcs aria-label="Sources">${l ? "⋯" : "⬇"}</button>`}</div>
     </div>
     <div class="srcs" id="src-${e.season}-${e.episode}"></div>`;
@@ -843,6 +877,7 @@ function renderTitle() {
       <div class="chips">${seasons.map((s) => `<button data-season="${s}" class="${s === season ? "on" : ""}">Season ${s}</button>`).join("")}</div>
       <div class="row2"><button data-packs="${season}" style="font-size:13px">⬇ Whole season ${season}</button>
         ${haveHere.length ? `<button data-seasonwatched style="font-size:13px">${haveHere.every((e) => e.local.mark?.finished) ? "○ Season unwatched" : "✓ Season watched"}</button>` : "<span></span>"}</div>
+      ${deletable(haveHere.map((e) => e.local)).length ? `<div class="row1"><button data-seasondel class="danger" style="font-size:13px">Delete season ${season} from the TV…</button></div>` : ""}
       <div class="srcs" id="src-pack"></div>
       <div>${eps.map((e) => epRow(e, t)).join("")}</div>`
     : `<h2>${t.local ? "Other sources" : "Sources"}</h2><div class="srcs" id="src-movie">${t.local ? `<button class="back" data-moviesrcs>Show sources…</button>` : `<div class="idle">Asking the stream addons…</div>`}</div>`}`;
@@ -876,6 +911,14 @@ $("#title").onclick = async (e) => {
   if (pl) return play(pl.dataset.playlocal, pl.dataset.start != null ? 0 : null, title.name + (pl.dataset.label ? " " + pl.dataset.label : ""));
   const w = e.target.closest("[data-watch]");
   if (w) { await setWatched(w.dataset.watch, !w.classList.contains("on")); return reloadTitle(); }
+  const sd = e.target.closest("[data-seasondel]");
+  if (sd) {
+    const keys = deletable(title.episodes.filter((x) => x.season === season && x.local).map((x) => x.local));
+    if (!sd.dataset.sure) { sd.dataset.sure = 1; sd.textContent = `Yes, delete ${keys.length} episode${keys.length > 1 ? "s" : ""} for good`; return; }
+    sd.disabled = true;
+    await deleteKeys(keys, `${title.name} season ${season}`);
+    return reloadTitle();
+  }
   const sw = e.target.closest("[data-seasonwatched]");
   if (sw) {
     const have = title.episodes.filter((x) => x.season === season && x.local);
@@ -914,6 +957,7 @@ $("#title").onclick = async (e) => {
   const ep = e.target.closest(".ep");
   if (ep && !ep.classList.contains("future")) {
     const id = `src-${ep.dataset.s}-${ep.dataset.e}`, box = document.getElementById(id);
+    if (ep.classList.contains("skipped")) return itemSheet(ep.dataset.key, ep.querySelector(".t").textContent);
     if (ep.dataset.key && !e.target.closest("[data-srcs]")) {   // we have it: play it
       return play(ep.dataset.key, null, `${title.name} ${SE(ep.dataset.s, ep.dataset.e)}`);
     }
@@ -953,15 +997,26 @@ async function showLocalShow(dir) {
     ${bigPlay(n)}
     ${seasons.length > 1 ? `<div class="chips">${seasons.map((s) => `<button data-lseason="${s}" class="${s === showSeason ? "on" : ""}">Season ${s}</button>`).join("")}</div>` : ""}
     <div>${sh.episodes.filter((e) => e.season === showSeason).map((e) => epRow({season: e.season, episode: e.episode, name: /S\d+E\d+$/.test(e.name) ? null : e.name,
-      local: {key: e.key, mark: e.mark, hash: e.fetching}})).join("")}</div>`;
+      local: {key: e.key, mark: e.mark, hash: e.fetching}})).join("")}</div>
+    ${deletable(sh.episodes.filter((e) => e.season === showSeason)).length
+      ? `<div class="row1" style="margin-top:14px"><button data-seasondel class="danger" style="font-size:13px">Delete season ${showSeason} from the TV…</button></div>` : ""}`;
 }
 $("#show").onclick = async (e) => {
+  const sd = e.target.closest("[data-seasondel]");
+  if (sd) {
+    const sh = lib?.shows.find((x) => x.dir === showDirOpen);
+    const keys = deletable((sh?.episodes || []).filter((x) => x.season === showSeason));
+    if (!sd.dataset.sure) { sd.dataset.sure = 1; sd.textContent = `Yes, delete ${keys.length} episode${keys.length > 1 ? "s" : ""} for good`; return; }
+    sd.disabled = true;
+    await deleteKeys(keys, `${sh.name} season ${showSeason}`);
+    return showLocalShow(showDirOpen);
+  }
   const sb = e.target.closest("[data-lseason]");
   if (sb) { showSeason = +sb.dataset.lseason; return showLocalShow(showDirOpen); }
   const w = e.target.closest("[data-watch]");
   if (w) { await setWatched(w.dataset.watch, !w.classList.contains("on")); await loadLib(); return showLocalShow(showDirOpen); }
   const ep = e.target.closest(".ep[data-key]");
-  if (ep && e.target.closest("[data-srcs]")) return itemSheet(ep.dataset.key, ep.querySelector(".t").textContent);
+  if (ep && (e.target.closest("[data-srcs]") || ep.classList.contains("skipped"))) return itemSheet(ep.dataset.key, ep.querySelector(".t").textContent);
   const pl = e.target.closest("[data-playlocal]") || ep;
   if (pl) play(pl.dataset.playlocal || pl.dataset.key, null, pl.dataset.label ? sh_name() + " " + pl.dataset.label : null);
 };

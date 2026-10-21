@@ -77,6 +77,10 @@ journalctl -u tvd -u mpv -n 50
 - Folders play as playlists (`playlist()`): a video that isn't an episode queues the rest of
   its folder in path order (auto-next at the end, ▲/▼, 3 says what's next). Not the Pi's own
   `Movies` (`FILM_FOLDERS`: unrelated downloaded films).
+- Hold OK on a film or episode in the TV menu (Library, Episodes, Continue watching):
+  its options — Play/Resume, Start over, Watched, Skip (a downloading season's episode),
+  Delete… ("No, keep it" preselected). A tap still plays (0.9 s wait to tell tap from hold).
+  Deletes go through `delete_item()` (also `DELETE /item/<key>`); plug-in disks are read-only.
 - TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
   Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Library (the Pi's own, then each disk: shows → episode list, films by path under folder headings), Wi-Fi (scan, join with a password), Sound, TV box
   (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. The keyboard is one

@@ -1188,9 +1188,9 @@ class Catalog:
     def title(self, tid, kind=None, marks=None):
         m = self.meta(tid, kind)
         mine = {}                                  # identity id -> fetch/library item we hold
-        for v in (FETCHER.views() if FETCHER else []):
+        for v in (FETCHER.views(skipped=True) if FETCHER else []):
             ident = v.get("identity") or {}
-            if ident.get("id") == tid:
+            if ident.get("id") == tid and not (v["skip"] and ident_id(ident) in mine):
                 mine[ident_id(ident)] = v
         for ref in lib_refs_for(tid):          # files we have that weren't grabbed here
             for i in library():
@@ -1210,7 +1210,7 @@ class Catalog:
                 return None
             key = f"file:{f['dest']}"
             return {"key": key, "hash": f["hash"], "keep": f.get("keep"), "state": f.get("state"),
-                    "mark": (marks or {}).get(key)}
+                    "skip": bool(f.get("skip")), "episode": f.get("episode"), "mark": (marks or {}).get(key)}
         out = {**title_card(m), "description": m.get("description"), "runtime": m.get("runtime"),
                "genres": m.get("genres") or m.get("genre"), "background": m.get("background"),
                "logo": m.get("logo"),
@@ -1498,11 +1498,12 @@ class Fetcher:
         """The files still wanted: a season download can leave episodes out ("skip")."""
         return [f for f in rec.get("files", []) if not f.get("skip")]
 
-    def views(self):
+    def views(self, skipped=False):
+        """Every held file; skipped=True adds the episodes a season download leaves out."""
         for rec in list(self.records.values()):
-            for f in self.wanted(rec):
+            for f in rec.get("files", []) if skipped else self.wanted(rec):
                 if f.get("dest"):
-                    yield self.view(rec, f)
+                    yield {**self.view(rec, f), "skip": bool(f.get("skip"))}
 
     def by_key(self, key):
         if not key.startswith("file:"):
@@ -2144,6 +2145,27 @@ def show_dir(key):
         name = re.sub(r"\s*S\d+E\d+.*$", "", pretty_name(os.path.basename(key))).strip()
         d = f"{d}/{name}" if d not in ("", ".") else name
     return f"@{disk}/{d}" if disk else d
+
+
+def delete_item(p, key, why="request"):
+    """Delete one library item for good: a downloaded file leaves its download (the whole
+    download when it was the only file), a library file is unlinked. Not plug-in disks."""
+    if FETCHER and FETCHER.by_key(key):
+        return FETCHER.remove_file(key, why=f"item deleted ({why})")
+    if disk_of(key):
+        raise ValueError("that's on a plugged-in disk, which the TV only reads: delete it from a computer")
+    path = resolve(key)
+    if p.session.get("key") == key and p.session.get("state") != "stopped":
+        p.ctl("stop")
+    os.unlink(path)
+    parent = os.path.dirname(path)
+    while parent != os.path.realpath(LIB) and not os.listdir(parent):
+        os.rmdir(parent)               # don't leave empty show folders behind
+        parent = os.path.dirname(parent)
+    p.forget(key)
+    shutil.rmtree(subs_dir(key), ignore_errors=True)
+    event("item.deleted", key=key, path=os.path.relpath(path, LIB), why=why)
+    return {"ok": True, "deleted": key}
 
 
 # ---------------------------------------------------------------- library as shows and films
@@ -2861,10 +2883,12 @@ class Screen:
         self.suggest, self.results, self.rsel, self.in_results, self.gen = None, None, 0, False, 0
         self.done_label = "Done"
         self.on_lr = None                       # left/right do this instead of paging
+        self.rebuild = None                     # fn() redrawing this page after a change under it
 
 
-def item(label, action=None, right="", header=False):
-    return {"label": label, "action": action, "right": right, "header": header}
+def item(label, action=None, right="", header=False, more=None):
+    """A menu row. more: what holding OK on it opens (its options page)."""
+    return {"label": label, "action": action, "right": right, "header": header, "more": more}
 
 
 class TvMenu:
@@ -2913,7 +2937,8 @@ class TvMenu:
                 y += 62
             if len(s.items) > rows:
                 ev.append(f"{{\\an9\\pos({x1 - 40},{y0 + 36})\\fs30\\bord0\\shad0\\1c&H909090&}}{s.sel + 1} / {len(s.items)}")
-        hint = "OK select   ·   Back go back   ·   5 close" if s.kind == "list" else \
+        hint = ("OK play   ·   hold OK for more   ·   Back go back" if any(it.get("more") for it in s.items)
+                else "OK select   ·   Back go back   ·   5 close") if s.kind == "list" else \
             "Numbers type digits   ·   Back deletes, or leaves when empty" + ("   ·   ▶ from the right edge: results" if s.suggest else "")
         ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
         self._overlay("ass-events", "\n".join(ev))
@@ -3016,7 +3041,7 @@ class TvMenu:
         with self.lock:
             if not self.stack:
                 return False
-            if name not in ("up", "down", "left", "right", "ok", "back") and not (name or "").isdigit():
+            if name not in ("up", "down", "left", "right", "ok", "ok_held", "back") and not (name or "").isdigit():
                 return False                    # colour + media keys keep their jobs
             self.last_key = time.time()
             s = self.stack[-1]
@@ -3041,6 +3066,17 @@ class TvMenu:
                 n = int(name) or 10
                 if n <= len(s.items):
                     s.sel = n - 1
+            elif name == "ok_held":                 # OK still down: the row's options instead
+                pd, self.pending = getattr(self, "pending", None), None
+                if pd and pd[0] is s and s.items[pd[1]].get("more"):
+                    s.items[pd[1]]["more"]()
+                return True
+            elif name == "ok" and s.items and s.items[s.sel].get("more"):
+                # a tap plays, a hold opens the options: wait to see which (the TV
+                # repeats a held key as fresh presses)
+                pd = self.pending = (s, s.sel)
+                threading.Timer(0.9, self._ok_settled, args=(pd,)).start()
+                return True
             elif name == "ok" and s.items:
                 act = s.items[s.sel].get("action")
                 if act:
@@ -3052,6 +3088,63 @@ class TvMenu:
                     return True
             self._draw()
             return True
+
+    def _ok_settled(self, pd):
+        with self.lock:
+            if getattr(self, "pending", None) is not pd:
+                return                              # held (options opened) or superseded
+            self.pending = None
+            act = pd[0].items[pd[1]].get("action")
+        if act:
+            try:
+                act()
+            except Exception as e:  # noqa: BLE001
+                event("menu.error", error=f"{type(e).__name__}: {e}")
+
+    def changed(self, depth, text):
+        """Something under the menu changed: drop `depth` pages, redraw the list below, say it."""
+        with self.lock:
+            for _ in range(depth):
+                if self.stack:
+                    self.stack.pop()
+            top = self.stack[-1] if self.stack else None
+        if top and top.rebuild:
+            top.rebuild()
+        else:
+            self._draw()
+        self.cec._osd(text, 2500)
+
+    def item_options(self, key, name):
+        """Hold OK on a film or an episode: play / start over / watched / skip / delete."""
+        p = self.player
+        m = p.marks.get(key) or {}
+        pos, done = m.get("position") or 0, bool(m.get("finished"))
+        resume = not done and pos > 30
+        items = [item(f"▶ Resume from {fmt_time(pos)}" if resume else "▶ Play", lambda: self.play(key))]
+        if resume or done:
+            items.append(item("Start over", lambda: self.play(key, start=0)))
+
+        def watched():
+            p.set_watched(key, not done)
+            self.changed(1, f"{name}: {'unwatched' if done else 'watched'}")
+        items.append(item("Mark unwatched" if done else "✓ Mark watched", watched))
+        v = FETCHER.by_key(key) if FETCHER else None
+        if v and v.get("pack") and v.get("state") == "fetching" and (FETCHER.live(v).get("progress") or 0) < 1:
+            def skip():
+                FETCHER.set_skip(v["hash"], v["episode"], True, why="remote menu")
+                self.changed(1, f"Skipped {name} — Downloads to get it back")
+            items.append(item("✕ Skip this episode (stop downloading it)", skip))
+        if not disk_of(key):
+            def delete():
+                try:
+                    delete_item(p, key, why="remote menu")
+                except Exception as e:  # noqa: BLE001
+                    return self.changed(2, f"Couldn't delete: {e}")
+                self.changed(2, f"Deleted {name}")
+            items.append(item("Delete from the TV…", lambda: self.push(Screen(
+                f"Delete {name}?", [item("No, keep it", self.pop), item("Yes, delete it for good", delete)],
+                note="The file is removed from the TV box. This can't be undone."))))
+        self.push(Screen(name, items, note="On a plugged-in disk: the TV only reads it" if disk_of(key) else None))
 
     def _kb_key(self, s, name):
         rows = kb_rows(s.kb)
@@ -3252,7 +3345,8 @@ class TvMenu:
 
     def continue_page(self):
         cont = self.player.continue_list()
-        items = [item(c["name"], lambda k=c["key"]: self.play(k), right=cont_right(c)) for c in cont]
+        items = [item(c["name"], lambda k=c["key"]: self.play(k), right=cont_right(c),
+                      more=lambda k=c["key"], n=c["name"]: self.item_options(k, n)) for c in cont]
         dirs = {show_dir(c["key"]) for c in cont} - {None}
         if dirs:                                 # the shows on the list: any episode of them
             def which():
@@ -3260,9 +3354,11 @@ class TvMenu:
                 self.push(Screen("Which show?", [item(sh["name"], lambda d=sh["dir"]: self.episodes_page(d),
                                                       right=f"{len(sh['episodes'])} ep.") for sh in shows]))
             items.append(item("Pick another episode…", which))
-        self.push(Screen("Continue watching", items, hint="Nothing to continue yet"))
+        s = Screen("Continue watching", items, hint="Nothing to continue yet")
+        s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.continue_page())
+        self.push(s)
 
-    def library_page(self):
+    def library_page(self, sel=None):
         """The Pi's own files first, then each plugged-in disk (2026-10-21); in each, shows
         A-Z (OK opens the episode list), then films by full path under a heading per folder."""
         shows, films = library_groups(self.player.marks)
@@ -3293,9 +3389,12 @@ class TvMenu:
                 m = f["mark"] or {}
                 right = "watched" if m.get("finished") else fmt_time(m["position"]) if (m.get("position") or 0) > 30 \
                     else fmt_size(f["size"])
-                items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right))
+                items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right,
+                                  more=lambda k=f["key"], n=f["name"]: self.item_options(k, n)))
         s = Screen("Library", items, hint="Nothing downloaded yet — use Search")
-        s.sel = next((i for i, it in enumerate(items) if not it["header"]), 0)
+        s.sel = sel if sel is not None else next((i for i, it in enumerate(items) if not it["header"]), 0)
+        s.sel = min(s.sel, max(0, len(items) - 1))
+        s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.library_page(s.sel))
         self.push(s)
 
     def downloads_page(self):
@@ -3340,7 +3439,7 @@ class TvMenu:
     def _note(self, text):
         self.cec._osd(text, 3000)
 
-    def episodes_page(self, ref):
+    def episodes_page(self, ref, keep_sel=None):
         """One show, every episode we hold under season headings, opened on the one to
         watch (or the one playing). Episode titles come from the catalog when it knows
         the show; OK plays (a watched one from the start)."""
@@ -3374,13 +3473,15 @@ class TvMenu:
                 right = "▶ playing" if e["key"] == now else "✓ watched" if m.get("finished") else \
                     f"{fmt_time(dur - pos)} left" if pos > 30 and dur else ""
                 title = titles.get((e["season"], e["episode"]))
-                items.append(item(f"{e['episode']:>2}.  {title or 'Episode ' + str(e['episode'])}",
-                                  lambda k=e["key"], done=m.get("finished"): self.play(k, start=0 if done else None),
-                                  right=right))
+                label = f"{e['episode']:>2}.  {title or 'Episode ' + str(e['episode'])}"
+                items.append(item(label, lambda k=e["key"], done=m.get("finished"): self.play(k, start=0 if done else None),
+                                  right=right, more=lambda k=e["key"], n=f"{sh['name']} {ep_code(e)}": self.item_options(k, n)))
                 if e["key"] == (now or (n or {}).get("key")) and sel is None:
                     sel = len(items) - 1
-            s = Screen(sh["name"], items, note="OK plays  ·  ✓ = watched")
-            s.sel = 0 if items and items[0]["label"].startswith("▶") and not now else (sel or 0)
+            s = Screen(sh["name"], items, note="OK plays  ·  hold OK: watched, skip, delete")
+            s.sel = keep_sel if keep_sel is not None else 0 if items and items[0]["label"].startswith("▶") and not now else (sel or 0)
+            s.sel = min(s.sel, max(0, len(items) - 1))
+            s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.episodes_page(ref, s.sel))
             return s
         self.load("Episodes", page)
 
@@ -3715,8 +3816,11 @@ class Cec:
             if name in ("up", "down", "left", "right") or not held_again:   # arrows may be held to scroll
                 if menu.key(name):
                     return
-            elif name in ("ok", "back") or name.isdigit():
-                return                              # a held OK/Back must not press twice
+            elif name == "ok":
+                menu.key("ok_held")                 # a hold: the row's options (if it has any)
+                return
+            elif name == "back" or name.isdigit():
+                return                              # a held Back must not press twice
         elif menu and not held_again and not playing and name in ("up", "down"):
             return menu.open()                      # blank screen: up/down did nothing before
         elif menu and playing and name == "ok":
@@ -4295,23 +4399,7 @@ class Api(BaseHTTPRequestHandler):
             keep_files = parse_qs(u.query).get("keep_files", ["0"])[0] == "1"
             return self._send(200, FETCHER.remove(h, delete=not keep_files, why="request"))
         if u.path.startswith("/item/"):
-            key = unquote(u.path[6:])
-            if FETCHER and FETCHER.by_key(key):
-                return self._send(200, FETCHER.remove_file(key, why="item deleted"))
-            if disk_of(key):
-                raise ValueError("that's on a plugged-in disk, which the TV only reads: delete it from a computer")
-            path = resolve(key)
-            if p.session.get("key") == key and p.session.get("state") != "stopped":
-                p.ctl("stop")
-            os.unlink(path)
-            parent = os.path.dirname(path)
-            while parent != os.path.realpath(LIB) and not os.listdir(parent):
-                os.rmdir(parent)               # don't leave empty show folders behind
-                parent = os.path.dirname(parent)
-            p.forget(key)
-            shutil.rmtree(subs_dir(key), ignore_errors=True)
-            event("item.deleted", key=key, path=os.path.relpath(path, LIB))
-            self._send(200, {"ok": True, "deleted": key})
+            self._send(200, delete_item(p, unquote(u.path[6:]), why="phone"))
         elif u.path.startswith("/mark/"):
             key = unquote(u.path[6:])
             p.forget(key)
