@@ -3102,26 +3102,39 @@ class TvMenu:
         self.push(Screen("Continue watching", items, hint="Nothing to continue yet"))
 
     def library_page(self):
-        """Shows (latest watched first; OK opens the episode list), then films."""
+        """The Pi's own files first, then each plugged-in disk (2026-10-21); in each, shows
+        A-Z (OK opens the episode list), then films by full path under a heading per folder."""
         shows, films = library_groups(self.player.marks)
-        shows.sort(key=lambda sh: (sh["updatedAt"] or "", sh["name"].lower()), reverse=True)
-        shows.sort(key=lambda sh: not sh["updatedAt"])          # never-watched ones after, by name
-        items = [item(f"Shows · {len(shows)}", header=True)] if shows and films else []
-        for sh in shows:
-            n = sh["next"]
-            right = ep_code(n) + (" next" if n["kind"] == "next" else "") if n and sh["updatedAt"] else \
-                "all watched" if not n else f"{len(sh['episodes'])} ep."
-            items.append(item(sh["name"] + (f"  ({sh['disk']})" if sh["disk"] else ""),
-                              lambda d=sh["dir"]: self.episodes_page(d), right=right))
-        if films:
-            items.append(item(f"Films · {len(films)}", header=True))
-        for f in sorted(films, key=lambda f: f["name"].lower()):
-            m = f["mark"] or {}
-            right = "watched" if m.get("finished") else f"{fmt_time(m['position'])}" if (m.get("position") or 0) > 30 \
-                else (f.get("disk") or fmt_size(f["size"]))
-            items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right))
+        disks = sorted({x["disk"] for x in shows + films if x.get("disk")}, key=str.lower)
+        items = []
+        for disk in [None] + disks:
+            sh = sorted((x for x in shows if x.get("disk") == disk), key=lambda x: x["name"].lower())
+            fi = sorted((x for x in films if x.get("disk") == disk), key=lambda f: natural(f["key"]))
+            if not sh and not fi:
+                continue
+            if disks:
+                items.append(item(f"Disk: {disk}" if disk else "On the Pi", header=True,
+                                  right=f"{len(sh)} shows · {len(fi)} films"))
+            if sh and fi:
+                items.append(item(f"Shows · {len(sh)}", header=True))
+            for x in sh:
+                n = x["next"]
+                right = ep_code(n) + (" next" if n["kind"] == "next" else "") if n and x["updatedAt"] else \
+                    "all watched" if not n else f"{len(x['episodes'])} ep."
+                items.append(item(x["name"], lambda d=x["dir"]: self.episodes_page(d), right=right))
+            if sh and fi:
+                items.append(item(f"Films · {len(fi)}", header=True))
+            folder, many = None, len({f["folder"] for f in fi}) > 1
+            for f in fi:
+                if many and f["folder"] != folder:
+                    folder = f["folder"]
+                    items.append(item("/" + re.sub(r"^@[^/]+/?", "", folder).strip("."), header=True))
+                m = f["mark"] or {}
+                right = "watched" if m.get("finished") else fmt_time(m["position"]) if (m.get("position") or 0) > 30 \
+                    else fmt_size(f["size"])
+                items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right))
         s = Screen("Library", items, hint="Nothing downloaded yet — use Search")
-        s.sel = 1 if items and not items[0]["action"] else 0
+        s.sel = next((i for i, it in enumerate(items) if not it["header"]), 0)
         self.push(s)
 
     def episodes_page(self, ref):

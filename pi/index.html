@@ -30,6 +30,8 @@
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 22px 0 8px; font-weight: 600; }
   h2.disk { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 16px; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); }
   h2.disk span { color: var(--dim); font-weight: 400; font-size: 13px; }
+  h3.folder { font-size: 13px; font-weight: 600; color: var(--text); margin: 18px 0 8px; overflow-wrap: anywhere; }
+  h3.folder span { color: var(--dim); font-weight: 400; }
   input { font-size: 16px; }                              /* no iOS zoom on focus */
 
   button {
@@ -677,13 +679,27 @@ document.addEventListener("click", (e) => {
 
 // ---------------------------------------------------------------- library tab
 const FILTERS = ["All", "Shows", "Films", "Unwatched"];
+// Films (already in path order) under one heading per folder; one folder needs no heading.
+function byFolder(films) {
+  const dir = (f) => f.key.slice(5).replace(/^@[^/]+\/?/, "").split("/").slice(0, -1).join("/");
+  const groups = [];
+  for (const f of films) {
+    const d = dir(f);
+    if (groups.at(-1)?.d !== d) groups.push({d, films: []});
+    groups.at(-1).films.push(f);
+  }
+  if (groups.length < 2) return `<div class="grid">${films.map(filmCard).join("")}</div>`;
+  return groups.map((g) => `<h3 class="folder">📁 ${esc(g.d || "(top of the disk)")} <span>· ${g.films.length}</span></h3>
+    <div class="grid">${g.films.map(filmCard).join("")}</div>`).join("");
+}
 async function showLibrary() {
   const f = store.get("libfilter", "All");
   $("#libfilter").innerHTML = FILTERS.map((x) => `<button data-f="${x}" class="${x === f ? "on" : ""}">${x}</button>`).join("");
   const paint = (l) => {
     if (!l) return ($("#libgrid").innerHTML = `<div class="idle" style="margin-top:16px">Loading…</div>`);
     const shows = [...l.shows].sort((a, b) => a.name.localeCompare(b.name));
-    const films = [...l.films].sort((a, b) => a.name.localeCompare(b.name));
+    // Films by their full path (2026-10-21): a folder's files stay together and in order.
+    const films = [...l.films].sort((a, b) => a.key.localeCompare(b.key, undefined, {numeric: true, sensitivity: "base"}));
     const sh = f === "Films" ? [] : shows.filter((s) => f !== "Unwatched" || s.next);
     const fi = f === "Shows" ? [] : films.filter((x) => f !== "Unwatched" || !x.mark?.finished);
     const free = status ? ` · ${(status.disk.free / 1e9).toFixed(0)} GB free` : "";
@@ -695,11 +711,11 @@ async function showLibrary() {
       const what = d.scanning ? "reading the disk…" : d.videos ? `${d.videos} video${d.videos > 1 ? "s" : ""}` : "no videos found";
       return `<h2 class="disk">💽 ${esc(d.model ? d.model + " · " + d.name : d.name)} <span>· ${what}${d.free != null ? ` · ${(d.free / 1e9).toFixed(0)} GB free` : ""}</span></h2>`
         + (dsh.length ? `<h2>Shows · ${dsh.length}</h2><div class="grid">${dsh.map(showCard).join("")}</div>` : "")
-        + (dfi.length ? `<h2>Films · ${dfi.length}</h2><div class="grid">${dfi.map(filmCard).join("")}</div>` : "");
+        + (dfi.length ? `<h2>Films · ${dfi.length}</h2>${byFolder(dfi)}` : "");
     }).join("");
     const ms = sh.filter(mine), mf = fi.filter(mine);
     $("#libgrid").innerHTML = ((ms.length ? `<h2>Shows · ${ms.length}</h2><div class="grid">${ms.map(showCard).join("")}</div>` : "")
-      + (mf.length ? `<h2>Films · ${mf.length}${free}</h2><div class="grid">${mf.map(filmCard).join("")}</div>` : "")
+      + (mf.length ? `<h2>Films · ${mf.length}${free}</h2>${byFolder(mf)}` : "")
       || `<div class="idle" style="margin-top:16px">${f === "Unwatched" ? "Everything here is watched." : "Nothing here yet. Find something to watch."}</div>`)
       + diskHtml;
     clearTimeout(showLibrary.t);         // a disk being read: look again until it's done
