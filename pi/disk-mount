@@ -1,13 +1,43 @@
 #!/bin/bash
 # Plug-in disks (run by udev, 90-tv-disks.rules): every filesystem on a USB disk is
-# mounted READ-ONLY at /media/tv/disks/<label>, and tvd shows each as its own library
-# while it's there. Read-only so it can be pulled out any time without harm.
-#   disk-mount add sdb1      mount it (also run by deploy.sh for disks already plugged in)
-#   disk-mount remove sdb1   it was unplugged: drop the mount
+# mounted at /media/tv/disks/<label>, and tvd shows each as its own library while it's
+# there. Read-write since 2026-10-22 (delete on it, move films from the Pi onto it), so
+# take it out with Eject first: tvd runs `disk-mount eject <label>` (sudo).
+#   disk-mount add sdb1       mount it (also run by deploy.sh for disks already plugged in)
+#   disk-mount remove sdb1    it was unplugged: drop the mount
+#   disk-mount eject Ventoy   unmount every filesystem of that label's drive, power it down
 # udevd runs RUN programs in its own mount namespace, so all (un)mounting goes through
 # systemd (systemd-mount), which mounts in the real one.
 set -u
 action=$1 k=$2 dev=/dev/$2 root=/media/tv/disks
+
+if [ "$action" = eject ]; then
+  case "$k" in */*|.|..|"") echo "bad name"; exit 2 ;; esac
+  src=$(findmnt -rn -o SOURCE --target "$root/$k" 2>/dev/null)
+  mountpoint -q "$root/$k" || { echo "not mounted"; exit 1; }
+  disk=$(lsblk -no PKNAME "$src")
+  [ -n "$disk" ] || disk=$(basename "$src")
+  rootdisk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+  [ "$disk" = "$rootdisk" ] && { echo "that's the Pi's own drive"; exit 2; }
+  sync
+  # every filesystem on the same drive (a T7 can hold several)
+  for part in $(lsblk -rno NAME "/dev/$disk"); do
+    findmnt -rn -o TARGET -S "/dev/$part" | while read -r mp; do
+      mp=$(printf '%b' "$mp")
+      case "$mp" in "$root"/*)               # a reader may need a moment to let go
+        for try in 1 2 3 4 5; do systemd-mount --umount "$mp" 2>/dev/null && break; sleep 1; done
+        mountpoint -q "$mp" && umount "$mp" ;; esac
+    done
+  done
+  sync
+  if findmnt -rn -o TARGET | grep -q "^$root/"; then
+    for part in $(lsblk -rno NAME "/dev/$disk"); do findmnt -rn -S "/dev/$part" >/dev/null && { echo "still mounted: $part"; exit 1; }; done
+  fi
+  # detach it: the drive spins down / goes idle, and nothing remounts it until it's replugged
+  echo 1 > "/sys/block/$disk/device/delete" 2>/dev/null || true
+  echo "ejected $disk"
+  exit 0
+fi
 
 if [ "$action" = remove ]; then
   # systemd binds a device's mount to the device, so unplugging stops it by itself;
@@ -28,7 +58,7 @@ rootdisk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
 findmnt -rn -S "$dev" >/dev/null && exit 0                     # already mounted somewhere
 [ "$(blockdev --getsize64 "$dev")" -ge $((1 << 30)) ] || exit 0  # EFI/boot slivers hold no films
 
-opts=ro,nosuid,nodev,noexec,noatime
+opts=rw,nosuid,nodev,noexec,noatime
 type=$ID_FS_TYPE
 case "$type" in
   ntfs) type=ntfs3; opts+=,uid=1000,gid=1000 ;;

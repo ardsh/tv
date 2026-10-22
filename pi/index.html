@@ -30,6 +30,7 @@
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 22px 0 8px; font-weight: 600; }
   h2.disk { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 16px; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); }
   h2.disk span { color: var(--dim); font-weight: 400; font-size: 13px; }
+  h2.disk .eject { float: right; min-height: 32px; padding: 2px 12px; font-size: 13px; font-weight: 600; }
   h3.folder { font-size: 13px; font-weight: 600; color: var(--text); margin: 18px 0 8px; overflow-wrap: anywhere; }
   h3.folder span { color: var(--dim); font-weight: 400; }
   input { font-size: 16px; }                              /* no iOS zoom on focus */
@@ -468,7 +469,15 @@ function filmCard(f) {
 
 const onDisk = (key) => typeof key === "string" && key.startsWith("file:@");
 // Local episodes that can be deleted: on the Pi, not a skipped part of a download.
-const deletable = (locals) => locals.filter((l) => l && !l.skip && !onDisk(l.key)).map((l) => l.key);
+const deletable = (locals) => locals.filter((l) => l && !l.skip).map((l) => l.key);
+// Plugged-in drives with room, for "Move to …" (files on the Pi only).
+const moveTargets = () => (lib?.disks || []).filter((d) => !d.scanning && d.free > 1e9);
+const diskName = (key) => onDisk(key) ? key.slice(6).split("/")[0] : null;
+async function moveKeys(keys, disk, what) {
+  const r = await api("POST", "/move", {keys, disk, why: "phone: move to drive"});
+  toast(r.ok === false ? r.error || "Couldn't start the move" : `Moving ${what} to ${disk} — progress under Downloads`);
+  refresh();
+}
 async function deleteKeys(keys, what) {
   let ok = 0, err = null;
   for (const k of keys) {
@@ -498,17 +507,18 @@ function itemSheet(key, name) {
       <button data-a="${watched ? "unwatched" : "watched"}">${watched ? "○ Mark unwatched" : "✓ Mark watched"}</button>
       <button data-a="forget">Forget position</button>
       ${pk && pk.f.state === "fetching" && pk.e.progress < 1 ? `<button data-a="skip">✕ Skip this episode <span style="color:var(--dim);font-size:12px">(stop downloading it)</span></button>` : ""}
-      ${onDisk(key) ? `<div class="meta" style="color:var(--dim);font-size:12px">On a plugged-in disk: the TV only reads it.</div>`
-        : `<button data-a="delete" class="danger">Delete from the TV…</button>`}`);
+      ${onDisk(key) ? "" : moveTargets().map((d) => `<button data-a="move" data-disk="${esc(d.name)}">⇢ Move to ${esc(d.name)} <span style="color:var(--dim);font-size:12px">· ${(d.free / 1e9).toFixed(0)} GB free</span></button>`).join("")}
+      <button data-a="delete" class="danger">Delete ${onDisk(key) ? "from " + esc(diskName(key)) : "from the TV"}…</button>`);
   $("#sheet").onclick = async (e) => {
     const a = e.target.dataset.a;
     if (!a || a === "cancel") return;
     if (a === "delete") {                 // ask once more, in place
-      e.target.outerHTML = `<div class="danger" style="font-size:13px">Delete ${esc(name)} for good? The file is removed from the Pi.</div>
+      e.target.outerHTML = `<div class="danger" style="font-size:13px">Delete ${esc(name)} for good? The file is removed from ${onDisk(key) ? "the drive " + esc(diskName(key)) : "the Pi"}.</div>
         <button data-a="sure" class="danger">Yes, delete it</button>`;
       return;
     }
     closeSheet(); $("#sheet").onclick = null;
+    if (a === "move") return moveKeys([key], e.target.closest("[data-disk]").dataset.disk, name);
     if (a === "play") await play(key, null, name);
     if (a === "over") await play(key, 0, name);
     if (a === "watched" || a === "unwatched") await api("POST", "/mark/" + encodeURIComponent(key), {watched: a === "watched"});
@@ -602,7 +612,18 @@ function renderDownloads() {
       <div style="flex:1;font-size:13px">${ao.countdown != null ? `<b>⏻ Shutting down in ${ao.countdown} s</b>`
         : `<b>⏻ Shuts down when downloads finish</b><div class="meta">Waiting for ${esc(ao.waiting || "…")}</div>`}</div>
       <button data-autooff style="min-height:38px;padding:4px 14px">${ao.countdown != null ? "Stay on" : "Cancel"}</button></div>`;
-  const all = banner + html;
+  const mv = status?.moves || [];
+  const moves = !mv.length ? "" : `<h2>Moving to drives</h2><div class="list">${mv.map((m) => {
+    const pct = m.size ? Math.round(m.done / m.size * 100) : 0;
+    const what = m.state === "queued" ? `Waiting · to ${esc(m.disk)}` : m.state === "copying" ? `${pct}% · to ${esc(m.disk)}`
+      : m.state === "checking" ? `Checking the copy on ${esc(m.disk)}…` : m.state === "done" ? `✓ Moved to ${esc(m.disk)}`
+      : m.state === "cancelled" ? "Cancelled — the original stays" : `<span class="danger">Couldn't move: ${esc(m.error || "error")}</span>`;
+    const live = ["queued", "copying", "checking"].includes(m.state);
+    return `<div class="tile dl" data-move="${m.id}"><div class="name">${esc(m.name)}</div><div class="meta">${what}</div>
+      ${m.state === "copying" ? `<div class="bars"><i class="p" style="width:${pct}%"></i></div>` : ""}
+      ${live ? `<div class="acts"><button data-movecancel="${m.id}">Cancel</button></div>` : ""}</div>`;
+  }).join("")}</div>`;
+  const all = banner + html + moves;
   const el = $("#downloads");
   if (el.dataset.h !== all && !el.querySelector("[data-sure]")) { el.dataset.h = all; el.innerHTML = all; }
 }
@@ -625,6 +646,11 @@ function packSheet(h) {
     await refresh(); packSheet(h);
   };
 }
+$("#downloads").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-movecancel]"); if (!c) return;
+  e.stopPropagation(); c.disabled = true;
+  await api("DELETE", "/move/" + c.dataset.movecancel); refresh();
+});
 $("#downloads").onclick = async (e) => {
   if (e.target.closest("[data-autooff]")) { await api("POST", "/power", {action: "after-downloads", on: false}); toast("Staying on"); return refresh(); }
   const b = e.target.closest("button[data-d]"); if (!b) return;
@@ -768,7 +794,8 @@ async function showLibrary() {
     const diskHtml = disks.map((d) => {
       const dsh = sh.filter(on(d)), dfi = fi.filter(on(d));
       const what = d.scanning ? "reading the disk…" : d.videos ? `${d.videos} video${d.videos > 1 ? "s" : ""}` : "no videos found";
-      return `<h2 class="disk">💽 ${esc(d.model ? d.model + " · " + d.name : d.name)} <span>· ${what}${d.free != null ? ` · ${(d.free / 1e9).toFixed(0)} GB free` : ""}</span></h2>`
+      return `<h2 class="disk">💽 ${esc(d.model ? d.model + " · " + d.name : d.name)} <span>· ${what}${d.free != null ? ` · ${(d.free / 1e9).toFixed(0)} GB free` : ""}</span>
+          <button class="eject" data-eject="${esc(d.name)}" data-others="${esc((d.same_drive || []).filter((x) => x !== d.name).join(", "))}">⏏ Eject</button></h2>`
         + (dsh.length ? `<h2>Shows · ${dsh.length}</h2><div class="grid">${dsh.map(showCard).join("")}</div>` : "")
         + (dfi.length ? `<h2>Films · ${dfi.length}</h2>${byFolder(dfi)}` : "");
     }).join("");
@@ -783,6 +810,20 @@ async function showLibrary() {
   paint(lib);
   paint(await loadLib());
 }
+$("#libgrid").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-eject]"); if (!b) return;
+  e.stopPropagation();
+  if (!b.dataset.sure) {                    // ask once, in place
+    b.dataset.sure = 1;
+    b.textContent = b.dataset.others ? `Eject (with ${b.dataset.others})?` : "Tap to eject";
+    setTimeout(() => { if (b.isConnected && b.dataset.sure) { delete b.dataset.sure; b.textContent = "⏏ Eject"; } }, 4000);
+    return;
+  }
+  b.disabled = true; b.textContent = "Ejecting…";
+  const r = await api("POST", `/disk/${encodeURIComponent(b.dataset.eject)}/eject`, {});
+  toast(r.ok === false ? r.error || "Couldn't eject" : `${r.ejected.join(" + ")} ejected — safe to unplug`);
+  lib = null; showLibrary();
+});
 $("#libfilter").onclick = (e) => { const b = e.target.closest("[data-f]"); if (b) { store.set("libfilter", b.dataset.f); showLibrary(); } };
 
 // ---------------------------------------------------------------- title + sources
@@ -871,6 +912,12 @@ function epRow(e, t) {
     </div>
     <div class="srcs" id="src-${e.season}-${e.episode}"></div>`;
 }
+// "Move season N to <drive>": one button per drive with room, for episodes still on the Pi.
+function moveRow(keys, n) {
+  const onPi = keys.filter((k) => k && !onDisk(k));
+  if (!onPi.length) return "";
+  return moveTargets().map((d) => `<div class="row1"><button data-moveseason="${esc(d.name)}" style="font-size:13px">⇢ Move season ${n} (${onPi.length} episode${onPi.length > 1 ? "s" : ""}) to ${esc(d.name)}</button></div>`).join("");
+}
 function renderTitle() {
   const t = title, el = $("#title");
   el.dataset.id = t.id;
@@ -888,14 +935,15 @@ function renderTitle() {
         <button class="primary" data-playlocal="${esc(t.local.key)}">▶ ${t.local.mark?.position > 30 && !t.local.mark.finished ? "Resume " + fmt(t.local.mark.position) : "Play"}</button>
         <button data-watch="${esc(t.local.key)}" class="${t.local.mark?.finished ? "on" : ""}">${t.local.mark?.finished ? "✓ Watched" : "Mark watched"}</button></div>
       <div class="row2"><button data-playlocal="${esc(t.local.key)}" data-start="0">Start over</button>
-        ${onDisk(t.local.key) ? "<span></span>" : `<button data-delete="${esc(t.local.key)}" class="danger">Delete…</button>`}</div>` : ""}
+        <button data-delete="${esc(t.local.key)}" class="danger">Delete…</button></div>` : ""}
     <p class="desc clamp" onclick="this.classList.toggle('clamp')">${esc(t.description || "")}</p>
     ${t.trailer ? `<div class="row1"><button data-trailer="${esc(t.trailer)}">▶ Trailer on the TV</button></div>` : ""}
     ${t.type === "series" ? `
       <div class="chips">${seasons.map((s) => `<button data-season="${s}" class="${s === season ? "on" : ""}">Season ${s}</button>`).join("")}</div>
       <div class="row2"><button data-packs="${season}" style="font-size:13px">⬇ Whole season ${season}</button>
         ${haveHere.length ? `<button data-seasonwatched style="font-size:13px">${haveHere.every((e) => e.local.mark?.finished) ? "○ Season unwatched" : "✓ Season watched"}</button>` : "<span></span>"}</div>
-      ${deletable(haveHere.map((e) => e.local)).length ? `<div class="row1"><button data-seasondel class="danger" style="font-size:13px">Delete season ${season} from the TV…</button></div>` : ""}
+      ${moveRow(haveHere.map((e) => e.local.key), season)}
+      ${deletable(haveHere.map((e) => e.local)).length ? `<div class="row1"><button data-seasondel class="danger" style="font-size:13px">Delete season ${season}…</button></div>` : ""}
       <div class="srcs" id="src-pack"></div>
       <div>${eps.map((e) => epRow(e, t)).join("")}</div>`
     : `<h2>${t.local ? "Other sources" : "Sources"}</h2><div class="srcs" id="src-movie">${t.local ? `<button class="back" data-moviesrcs>Show sources…</button>` : `<div class="idle">Asking the stream addons…</div>`}</div>`}`;
@@ -929,6 +977,12 @@ $("#title").onclick = async (e) => {
   if (pl) return play(pl.dataset.playlocal, pl.dataset.start != null ? 0 : null, title.name + (pl.dataset.label ? " " + pl.dataset.label : ""));
   const w = e.target.closest("[data-watch]");
   if (w) { await setWatched(w.dataset.watch, !w.classList.contains("on")); return reloadTitle(); }
+  const ms = e.target.closest("[data-moveseason]");
+  if (ms) {
+    const keys = title.episodes.filter((x) => x.season === season && x.local && !x.local.skip && !onDisk(x.local.key)).map((x) => x.local.key);
+    ms.disabled = true;
+    return moveKeys(keys, ms.dataset.moveseason, `${title.name} season ${season}`);
+  }
   const sd = e.target.closest("[data-seasondel]");
   if (sd) {
     const keys = deletable(title.episodes.filter((x) => x.season === season && x.local).map((x) => x.local));
@@ -1017,9 +1071,16 @@ async function showLocalShow(dir) {
     <div>${sh.episodes.filter((e) => e.season === showSeason).map((e) => epRow({season: e.season, episode: e.episode, name: /S\d+E\d+$/.test(e.name) ? null : e.name,
       local: {key: e.key, mark: e.mark, hash: e.fetching}})).join("")}</div>
     ${deletable(sh.episodes.filter((e) => e.season === showSeason)).length
-      ? `<div class="row1" style="margin-top:14px"><button data-seasondel class="danger" style="font-size:13px">Delete season ${showSeason} from the TV…</button></div>` : ""}`;
+      ? `${moveRow(sh.episodes.filter((e) => e.season === showSeason).map((e) => e.key), showSeason)}<div class="row1" style="margin-top:14px"><button data-seasondel class="danger" style="font-size:13px">Delete season ${showSeason}…</button></div>` : ""}`;
 }
 $("#show").onclick = async (e) => {
+  const ms = e.target.closest("[data-moveseason]");
+  if (ms) {
+    const sh = lib?.shows.find((x) => x.dir === showDirOpen);
+    const keys = (sh?.episodes || []).filter((x) => x.season === showSeason && !onDisk(x.key) && !x.fetching).map((x) => x.key);
+    ms.disabled = true;
+    return moveKeys(keys, ms.dataset.moveseason, `${sh.name} season ${showSeason}`);
+  }
   const sd = e.target.closest("[data-seasondel]");
   if (sd) {
     const sh = lib?.shows.find((x) => x.dir === showDirOpen);

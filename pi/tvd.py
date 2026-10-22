@@ -177,7 +177,7 @@ def pretty_name(path):
 # a big disk takes a while) and never written to.
 DISK_SKIP_DIRS = {"System Volume Information", "lost+found", "proc", "sys", "dev", "usr", "lib", "lib64",
                   "bin", "sbin", "etc", "var", "run", "snap", "node_modules", "AppData", "Windows",
-                  "Program Files", "Program Files (x86)", "ventoy"}
+                  "Program Files", "Program Files (x86)", "ventoy", "intermediates", "site-packages", "__pycache__"}
 DISK_MIN_SIZE = 20 << 20               # clips, samples and thumbnails aren't something to put on
 
 
@@ -185,6 +185,7 @@ class Disks:
     def __init__(self):
         self.lock = threading.Lock()
         self.scans = {}                # disk name -> {"dev", "items", "scanning", "model", ...}
+        self.abort = set()             # disks whose scan must stop now (Eject)
 
     def mounted(self):
         try:
@@ -205,10 +206,12 @@ class Disks:
             for n in list(self.scans):
                 if now_m.get(n) != self.scans[n]["dev"]:
                     self.scans.pop(n)
+                    self.abort.discard(n)
                     event("disk.removed", disk=n)
             new = [n for n in now_m if n not in self.scans]
             for n in new:
-                self.scans[n] = {"dev": now_m[n], "items": [], "scanning": True, "model": disk_model(now_m[n])}
+                self.scans[n] = {"dev": now_m[n], "items": [], "scanning": True, "model": disk_model(now_m[n]),
+                                 "drive": disk_drive(now_m[n])}
         for n in new:
             threading.Thread(target=self._scan, args=(n, now_m[n]), daemon=True, name=f"disk-{n}").start()
 
@@ -217,6 +220,8 @@ class Disks:
         items, t0 = [], time.monotonic()
         try:
             for d, dirs, files in os.walk(base):
+                if name in self.abort:
+                    raise InterruptedError("ejecting")       # let go of the drive at once
                 dirs[:] = sorted(x for x in dirs if not x.startswith((".", "$")) and x not in DISK_SKIP_DIRS)
                 for fn in files:
                     if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in VIDEO_EXT:
@@ -231,6 +236,8 @@ class Disks:
                     rel = f"@{name}/" + os.path.relpath(full, base)
                     items.append({"key": f"file:{rel}", "name": pretty_name(fn), "folder": os.path.dirname(rel),
                                   "size": size, "disk": name})
+        except InterruptedError:
+            pass
         except OSError as e:                       # pulled out mid-scan
             event("disk.scan_failed", disk=name, error=str(e))
         try:
@@ -251,7 +258,45 @@ class Disks:
     def view(self):
         with self.lock:
             return [{"name": n, "model": sc["model"], "scanning": sc["scanning"], "videos": len(sc["items"]),
-                     "total": sc.get("total"), "free": sc.get("free")} for n, sc in sorted(self.scans.items())]
+                     "total": sc.get("total"), "free": sc.get("free"), "drive": sc.get("drive"),
+                     "same_drive": sorted(m for m, o in self.scans.items() if o.get("drive") and o.get("drive") == sc.get("drive"))}
+                    for n, sc in sorted(self.scans.items())]
+
+    def let_go(self, names, wait=15):
+        """Stop scanning these disks and wait until no scan holds them (before an unmount)."""
+        with self.lock:
+            self.abort.update(names)
+        t0 = time.time()
+        while time.time() - t0 < wait:
+            with self.lock:
+                if not any(self.scans.get(n, {}).get("scanning") for n in names):
+                    return True
+            time.sleep(0.2)
+        return False
+
+    def free(self, name):
+        try:
+            st = os.statvfs(os.path.join(DISKS, name))
+            return st.f_bavail * st.f_frsize
+        except OSError:
+            return 0
+
+    def changed(self, name, add=None, remove=None):
+        """A file was written to or deleted from a disk: keep its list and free space current."""
+        with self.lock:
+            sc = self.scans.get(name)
+            if not sc:
+                return
+            if remove:
+                sc["items"] = [i for i in sc["items"] if i["key"] != remove]
+            if add:
+                sc["items"] = [i for i in sc["items"] if i["key"] != add["key"]] + [add]
+            sc["free"] = self.free(name)
+
+    def item_for(self, name, full):
+        rel = f"@{name}/" + os.path.relpath(full, os.path.join(DISKS, name))
+        return {"key": f"file:{rel}", "name": pretty_name(full), "folder": os.path.dirname(rel),
+                "size": os.path.getsize(full), "disk": name}
 
     def loop(self):
         while True:
@@ -273,6 +318,16 @@ def disk_model(dev):
         return " ".join(b for b in bits if b and b.upper() != "ATA")
     except OSError:
         return ""
+
+
+def disk_drive(dev):
+    """'sdb' for a filesystem (st_dev) on /dev/sdb2: the physical drive, for Eject."""
+    try:
+        part = os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+        parent = os.path.basename(os.path.dirname(part))
+        return parent if parent != "block" else os.path.basename(part)
+    except OSError:
+        return None
 
 
 DISK = Disks()
@@ -1141,6 +1196,7 @@ class Player:
             "continue": self.continue_list(),
             "disk": {"free": du.free, "total": du.total},
             "auto_off": AUTO_OFF.view() if AUTO_OFF else {"armed": False},
+            "moves": MOVER.view() if MOVER else [],
             "health": health(self.mpv.connected.is_set(), self.cec),
         }
 
@@ -2390,23 +2446,190 @@ def show_dir(key):
 
 def delete_item(p, key, why="request"):
     """Delete one library item for good: a downloaded file leaves its download (the whole
-    download when it was the only file), a library file is unlinked. Not plug-in disks."""
+    download when it was the only file), a library file or a plug-in disk's file is unlinked."""
     if FETCHER and FETCHER.by_key(key):
         return FETCHER.remove_file(key, why=f"item deleted ({why})")
-    if disk_of(key):
-        raise ValueError("that's on a plugged-in disk, which the TV only reads: delete it from a computer")
+    disk = disk_of(key)
     path = resolve(key)
+    top = os.path.realpath(os.path.join(DISKS, disk) if disk else LIB)
     if p.session.get("key") == key and p.session.get("state") != "stopped":
         p.ctl("stop")
     os.unlink(path)
     parent = os.path.dirname(path)
-    while parent != os.path.realpath(LIB) and not os.listdir(parent):
-        os.rmdir(parent)               # don't leave empty show folders behind
-        parent = os.path.dirname(parent)
+    try:
+        while parent != top and parent.startswith(top + os.sep) and not os.listdir(parent):
+            os.rmdir(parent)           # don't leave empty show folders behind
+            parent = os.path.dirname(parent)
+    except OSError:
+        pass
     p.forget(key)
     shutil.rmtree(subs_dir(key), ignore_errors=True)
-    event("item.deleted", key=key, path=os.path.relpath(path, LIB), why=why)
+    if disk:
+        DISK.changed(disk, remove=key)
+    event("item.deleted", key=key, path=os.path.relpath(path, top), disk=disk, why=why)
     return {"ok": True, "deleted": key}
+
+
+def eject_drive(p, name):
+    """Unmount every filesystem of the drive `name` is on and power it down (disk-mount eject)."""
+    view = {d["name"]: d for d in DISK.view()}
+    if name not in view:
+        raise FileNotFoundError(f"no disk {name}")
+    names = view[name]["same_drive"] or [name]
+    playing = p.session.get("state") in ("playing", "paused") and disk_of(p.session.get("key") or "") in names
+    if playing:
+        p.ctl("stop")                  # it can't be unmounted under the player
+        time.sleep(1)
+    if MOVER.busy(names):
+        raise ValueError("a move to this drive is still running — wait for it or cancel it first")
+    DISK.let_go(names)
+    r = subprocess.run(["sudo", "-n", os.path.join(HERE, "disk-mount"), "eject", name],
+                       capture_output=True, text=True, timeout=60)
+    out = (r.stdout + r.stderr).strip()
+    event("disk.ejected" if r.returncode == 0 else "disk.eject_failed", disk=name, drive=view[name]["drive"], out=out[-200:])
+    if r.returncode != 0:
+        raise ValueError(f"couldn't eject: {out[-160:] or 'busy'}")
+    DISK.poll()
+    return {"ok": True, "ejected": names, "stopped": bool(playing)}
+
+
+class Mover:
+    """Pi library -> plug-in disk, one file at a time in the background (2026-10-22). Copy to
+    a .part, fsync, re-read and compare hashes, then the original goes; the watch mark and
+    the downloaded subtitles move with it. The copy lands at <disk>/Pi TV/<library path>."""
+    FOLDER = "Pi TV"
+
+    def __init__(self):
+        self.jobs, self.lock = [], threading.Lock()
+        self.wake = threading.Event()
+        self.player = None
+        threading.Thread(target=self._loop, daemon=True, name="mover").start()
+
+    def add(self, keys, disk, why):
+        if disk not in {d["name"] for d in DISK.view()}:
+            raise FileNotFoundError(f"no disk {disk}")
+        added = []
+        with self.lock:
+            for key in keys:
+                if disk_of(key) or not key.startswith("file:"):
+                    continue                     # already on a disk / not a file
+                if any(j["key"] == key and j["state"] in ("queued", "copying", "checking") for j in self.jobs):
+                    continue
+                path = resolve(key)
+                j = {"id": hashlib.sha1(f"{key}{time.time()}".encode()).hexdigest()[:10], "key": key,
+                     "name": item_name(key), "disk": disk, "size": os.path.getsize(path), "done": 0,
+                     "state": "queued", "why": why, "at": now()}
+                self.jobs.append(j)
+                added.append(j["id"])
+        event("move.queued", disk=disk, keys=len(added), why=why)
+        self.wake.set()
+        return {"ok": True, "queued": len(added)}
+
+    def cancel(self, jid):
+        with self.lock:
+            for j in self.jobs:
+                if j["id"] == jid and j["state"] in ("queued", "copying", "checking"):
+                    j["state"] = "cancelled"
+                    return {"ok": True}
+        raise FileNotFoundError(jid)
+
+    def busy(self, disks):
+        with self.lock:
+            return any(j["disk"] in disks and j["state"] in ("copying", "checking") for j in self.jobs)
+
+    def view(self):
+        cutoff = time.time() - 15 * 60
+        with self.lock:                          # finished ones stay a while so the phone can say so
+            self.jobs = [j for j in self.jobs if j["state"] in ("queued", "copying", "checking") or j.get("ended", 1e18) > cutoff]
+            return [{k: v for k, v in j.items() if k != "why"} for j in self.jobs]
+
+    def _loop(self):
+        while True:
+            self.wake.wait(5)
+            self.wake.clear()
+            while True:
+                with self.lock:
+                    j = next((x for x in self.jobs if x["state"] == "queued"), None)
+                    if j:
+                        j["state"] = "copying"
+                if not j:
+                    break
+                try:
+                    self._move(j)
+                    j["state"] = "done"
+                except Exception as e:  # noqa: BLE001 — say why on the phone; the original stays
+                    if j["state"] != "cancelled":
+                        j.update(state="failed", error=str(e)[:200])
+                    event("move.failed" if j["state"] == "failed" else "move.cancelled", key=j["key"], disk=j["disk"],
+                          error=j.get("error"))
+                j["ended"] = time.time()
+
+    def _move(self, j):
+        p, key, disk = self.player, j["key"], j["disk"]
+        src = resolve(key)
+        base = os.path.join(DISKS, disk)
+        if not os.path.ismount(base):
+            raise OSError(f"{disk} isn't plugged in any more")
+        if DISK.free(disk) < j["size"] + (256 << 20):
+            raise OSError(f"not enough space on {disk}")
+        rel = os.path.relpath(src, LIB)
+        dest = os.path.join(base, self.FOLDER, rel)
+        top = os.path.join(base, self.FOLDER)
+        if not os.path.isdir(top):
+            try:
+                os.mkdir(top)
+            except PermissionError:              # a Linux-formatted drive whose top belongs to root
+                r = subprocess.run(["sudo", "-n", "install", "-d", "-o", str(os.getuid()), "-g", str(os.getgid()), top],
+                                   capture_output=True, text=True, timeout=20)
+                if r.returncode:
+                    raise PermissionError(f"can't write on {disk}: {r.stderr.strip()[-120:]}")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        part = dest + ".part"
+        h_src = hashlib.sha256()
+        try:
+            with open(src, "rb") as fi, open(part, "wb") as fo:
+                while True:
+                    if j["state"] == "cancelled":
+                        raise InterruptedError("cancelled")
+                    buf = fi.read(4 << 20)
+                    if not buf:
+                        break
+                    fo.write(buf)
+                    h_src.update(buf)
+                    j["done"] += len(buf)
+                fo.flush()
+                os.fsync(fo.fileno())
+            j["state"] = "checking"              # read the copy back: the drive must hold what we sent
+            h_dst = hashlib.sha256()
+            with open(part, "rb") as fi:
+                while buf := fi.read(4 << 20):
+                    h_dst.update(buf)
+            if h_dst.digest() != h_src.digest() or os.path.getsize(part) != j["size"]:
+                raise OSError("the copy on the drive doesn't match — the original was kept")
+            os.replace(part, dest)
+            _fsync_dir(os.path.dirname(dest))
+        except BaseException:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            raise
+        if p and p.session.get("key") == key and p.session.get("state") in ("playing", "paused"):
+            raise OSError("it's playing — copied, but the original stays until it's not")
+        item = DISK.item_for(disk, dest)
+        new = item["key"]
+        mark = (p.marks.get(key) if p else None)
+        old_subs, new_subs = subs_dir(key), subs_dir(new)
+        if os.path.isdir(old_subs) and not os.path.exists(new_subs):
+            shutil.copytree(old_subs, new_subs)
+        delete_item(p, key, why=f"moved to {disk}")
+        if p and mark:
+            with p.lock:
+                p.marks[new] = mark
+                p._save_marks()
+        DISK.changed(disk, add=item)
+        j["dest_key"] = new
+        event("move.done", key=key, to=new, size=j["size"], why=j.get("why"))
 
 
 # ---------------------------------------------------------------- library as shows and films
@@ -3116,6 +3339,7 @@ class PosterFetcher:
 
 
 POSTER_Q = PosterFetcher()
+MOVER = None                            # set in main()
 
 
 # Browse rows kept on disk (2026-10-22): the menu opens at once from the last copy, even
@@ -3625,7 +3849,7 @@ class TvMenu:
                 FETCHER.set_skip(v["hash"], v["episode"], True, why="remote menu")
                 self.changed(1, f"Skipped {name} — Downloads to get it back")
             items.append(item("✕ Skip this episode (stop downloading it)", skip))
-        if not disk_of(key):
+        if True:                                 # plug-in disks are writable since 2026-10-22
             def delete():
                 try:
                     delete_item(p, key, why="remote menu")
@@ -3635,7 +3859,7 @@ class TvMenu:
             items.append(item("Delete from the TV…", lambda: self.push(Screen(
                 f"Delete {name}?", [item("No, keep it", self.pop), item("Yes, delete it for good", delete)],
                 note="The file is removed from the TV box. This can't be undone."))))
-        self.push(Screen(name, items, note="On a plugged-in disk: the TV only reads it" if disk_of(key) else None))
+        self.push(Screen(name, items, note=f"On the plugged-in drive {disk_of(key)}" if disk_of(key) else None))
 
     def _kb_key(self, s, name):
         rows = kb_rows(s.kb)
@@ -4839,6 +5063,11 @@ class Api(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
             self._send(200, {"ok": True, **v})
+        elif u.path == "/move":            # {keys: [...], disk}: Pi library -> a plug-in disk
+            keys = b.get("keys") or ([b["key"]] if b.get("key") else [])
+            self._send(200, MOVER.add(keys, b["disk"], why=b.get("why") or "phone"))
+        elif m := re.fullmatch(r"/disk/([^/]+)/eject", u.path):
+            self._send(200, eject_drive(p, unquote(m[1])))
         elif u.path == "/cec/claim":       # a person's "reconnect the remote": may switch the TV to us
             if not p.cec.dev:
                 raise ConnectionError("no CEC adapter (is the TV on?)")
@@ -4916,6 +5145,8 @@ class Api(BaseHTTPRequestHandler):
     def _delete(self):
         u = urlparse(self.path)
         p = self.player
+        if u.path.startswith("/move/"):
+            return self._send(200, MOVER.cancel(u.path[6:]))
         if u.path.startswith("/fetch/"):
             h = u.path[7:].lower()
             keep_files = parse_qs(u.query).get("keep_files", ["0"])[0] == "1"
@@ -4961,6 +5192,9 @@ def main():
     AUTO_OFF.player = player
     cec.menu = TvMenu(player, cec)
     POSTER_Q.on_ready = cec.menu.posters_landed
+    global MOVER
+    MOVER = Mover()
+    MOVER.player = player
     if FETCHER:
         FETCHER.player = player
 
