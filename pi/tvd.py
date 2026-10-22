@@ -3022,6 +3022,67 @@ FETCHER = None
 CATALOG = None
 
 
+# ---------------------------------------------------------------- posters for the TV menu
+# mpv draws images given as raw BGRA files (overlay-add), on top of the menu's ASS layer
+# (osd.c renders OSDTYPE_EXTERNAL2 after EXTERNAL). Each poster is fetched once, scaled
+# and converted with ffmpeg, and kept under state/posters/.
+POSTER_W, POSTER_H = 150, 225
+POSTERS = f"{STATE}/posters"
+
+
+def poster_file(url):
+    return f"{POSTERS}/{hashlib.sha1(url.encode()).hexdigest()[:16]}-{POSTER_W}x{POSTER_H}.bgra"
+
+
+class PosterFetcher:
+    """Fetches posters in the background, newest requests first; calls on_ready after each."""
+
+    def __init__(self):
+        self.want, self.busy, self.lock = [], set(), threading.Lock()
+        self.on_ready = None
+        for i in range(3):
+            threading.Thread(target=self._work, daemon=True, name=f"poster-{i}").start()
+
+    def ask(self, urls):
+        with self.lock:
+            for u in reversed(urls):
+                if u and u not in self.busy and not os.path.exists(poster_file(u)):
+                    if u in self.want:
+                        self.want.remove(u)
+                    self.want.append(u)              # newest at the end: popped first
+
+    def _work(self):
+        while True:
+            with self.lock:
+                u = self.want.pop() if self.want else None
+                if u:
+                    self.busy.add(u)
+            if not u:
+                time.sleep(0.2)
+                continue
+            try:
+                os.makedirs(POSTERS, exist_ok=True)
+                out = poster_file(u)
+                req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 tvd/1"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    img = r.read(4 << 20)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe", "-i", "-",
+                                "-vf", f"scale={POSTER_W}:{POSTER_H}:force_original_aspect_ratio=increase,"
+                                       f"crop={POSTER_W}:{POSTER_H},format=bgra",
+                                "-f", "rawvideo", out + ".tmp"], input=img, capture_output=True, timeout=20, check=True)
+                os.replace(out + ".tmp", out)
+                if self.on_ready:
+                    self.on_ready()
+            except Exception:  # noqa: BLE001 — no poster: the card shows its name instead
+                pass
+            finally:
+                with self.lock:
+                    self.busy.discard(u)
+
+
+POSTER_Q = PosterFetcher()
+
+
 # ---------------------------------------------------------------- TV menu (remote only)
 
 # Everything the phone page does, from the remote, for when the phone is out (2026-10-10).
@@ -3113,9 +3174,13 @@ class TvMenu:
 
     # -- drawing
     def _draw(self):
+        if not self.stack or self.stack[-1].kind != "posters":
+            self._show_posters({})                  # images only belong to the poster screen
         if not self.stack:
             return self._overlay("none", "")
         s = self.stack[-1]
+        if s.kind == "posters":
+            return self._draw_posters(s)
         x0, x1, y0, y1 = (110, 1810, 90, 990) if s.kind == "keyboard" and s.suggest else (300, 1620, 110, 970)
         ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H101010&\\1a&H18&\\p1}}m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}",
               f"{{\\an7\\pos({x0 + 40},{y0 + 26})\\fs54\\b1\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(s.title)}"]
@@ -3187,6 +3252,130 @@ class TvMenu:
                     ev.append(f"{{\\an9\\pos({rx + rw - 8},{ry + 4})\\fs26\\bord0\\shad0\\1c&HB0B0B0&}}{ass_text(res['right'])}")
         return ev
 
+    # -- poster rows (Browse): 3 rows of 10 on screen, ▲▼ rows, ◀▶ along a row, OK opens
+    P_COLS, P_ROWS, P_X0, P_Y0, P_STEP, P_ROW_H = 10, 3, 110, 165, 170, 279
+
+    def _show_posters(self, want):
+        """want: {overlay id: (file, x, y)}. Sends only what changed."""
+        shown = getattr(self, "shown_posters", {})
+        try:
+            for oid in [o for o in shown if o not in want]:
+                self.player.mpv.cmd("overlay-remove", oid)
+            for oid, spec in want.items():
+                if shown.get(oid) != spec:
+                    f, x, y = spec
+                    self.player.mpv.cmd("overlay-add", oid, x, y, f, 0, "bgra", POSTER_W, POSTER_H, POSTER_W * 4)
+        except Exception:  # noqa: BLE001 — mpv restarting: the next draw puts them back
+            want = {}
+        self.shown_posters = dict(want)
+
+    def _draw_posters(self, s):
+        x0, x1, y0, y1 = 50, 1870, 30, 1050
+        ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H101010&\\1a&H10&\\p1}}m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}",
+              f"{{\\an7\\pos({self.P_X0},{y0 + 22})\\fs46\\b1\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(s.title)}"]
+        want = {}
+        if not s.rows:
+            ev.append(f"{{\\an7\\pos({self.P_X0},{self.P_Y0})\\fs38\\bord0\\shad0\\1c&H909090&}}{ass_text(s.hint or 'Nothing here')}")
+        else:
+            card = s.rows[s.pr]["cards"][s.pc]
+            bits = [str(card.get("year") or "")[:9], "Series" if card.get("type") == "series" else "Film",
+                    f"★ {card['rating']}" if card.get("rating") else ""]
+            ev.append(f"{{\\an7\\pos({self.P_X0},{y0 + 82})\\fs34\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text((card.get('name') or '')[:60])}"
+                      f"{{\\1c&HB0B0B0&}}   {ass_text('  ·  '.join(b for b in bits if b))}")
+            urls = []
+            for vi, ri in enumerate(range(s.ptop, min(len(s.rows), s.ptop + self.P_ROWS))):
+                row = s.rows[ri]
+                ry = self.P_Y0 + vi * self.P_ROW_H
+                ev.append(f"{{\\an7\\pos({self.P_X0},{ry})\\fs30\\b1\\bord0\\shad0\\1c{'&H3DA3E8&' if ri == s.pr else '&HD0D0D0&'}}}"
+                          f"{ass_text(row['name'])}{{\\b0\\1c&H909090&}}  ·  {len(row['cards'])}")
+                py = ry + 42
+                for vj, ci in enumerate(range(row["off"], min(len(row["cards"]), row["off"] + self.P_COLS))):
+                    c = row["cards"][ci]
+                    px = self.P_X0 + vj * self.P_STEP
+                    if ri == s.pr and ci == s.pc:          # a frame around the chosen one (outside the image)
+                        b, t = 7, 5
+                        for (ax, ay, bx, by) in ((px - b, py - b, px + POSTER_W + b, py - b + t), (px - b, py + POSTER_H + b - t, px + POSTER_W + b, py + POSTER_H + b),
+                                                 (px - b, py - b, px - b + t, py + POSTER_H + b), (px + POSTER_W + b - t, py - b, px + POSTER_W + b, py + POSTER_H + b)):
+                            ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H2A7AD0&\\p1}}m {ax} {ay} l {bx} {ay} {bx} {by} {ax} {by}{{\\p0}}")
+                    f = poster_file(c["poster"]) if c.get("poster") else None
+                    if f and os.path.exists(f):
+                        want[1 + vi * self.P_COLS + vj] = (f, px, py)
+                    else:                                  # until the poster lands: its name in a box
+                        if c.get("poster"):
+                            urls.append(c["poster"])
+                        ev.append(f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H303030&\\p1}}m {px} {py} l {px + POSTER_W} {py} {px + POSTER_W} {py + POSTER_H} {px} {py + POSTER_H}{{\\p0}}")
+                        ev.append(f"{{\\an8\\pos({px + POSTER_W // 2},{py + 80})\\fs24\\q0\\bord0\\shad0\\1c&HD0D0D0&}}{ass_text((c.get('name') or '')[:40])}")
+            # what's on screen now, then the next row and the next page along this one
+            nxt = [c.get("poster") for ri in range(s.ptop + self.P_ROWS, min(len(s.rows), s.ptop + self.P_ROWS + 1))
+                   for c in s.rows[ri]["cards"][:self.P_COLS]]
+            row = s.rows[s.pr]
+            nxt += [c.get("poster") for c in row["cards"][row["off"] + self.P_COLS:row["off"] + 2 * self.P_COLS]]
+            POSTER_Q.ask(urls + [u for u in nxt if u])
+        ev.append(f"{{\\an1\\pos({x0 + 60},{y1 - 18})\\fs28\\bord0\\shad0\\1c&H909090&}}"
+                  "◀ ▶ along a row   ·   ▲ ▼ rows   ·   OK open   ·   Back go back")
+        self._overlay("ass-events", "\n".join(ev))
+        self._show_posters(want)
+
+    def _poster_key(self, s, name):
+        if name == "back":
+            self.pop()
+            return True
+        if name == "5":
+            self.close()
+            return True
+        if not s.rows:
+            return True
+        row = s.rows[s.pr]
+        if name in ("left", "right"):
+            s.pc = max(0, min(len(row["cards"]) - 1, s.pc + (1 if name == "right" else -1)))
+        elif name in ("up", "down"):
+            col = s.pc - row["off"]                        # keep the column on screen
+            s.pr = max(0, min(len(s.rows) - 1, s.pr + (1 if name == "down" else -1)))
+            row = s.rows[s.pr]
+            s.pc = min(len(row["cards"]) - 1, row["off"] + col)
+        elif name in ("ok", "ok_held"):
+            if name == "ok":
+                self.title_page(row["cards"][s.pc])
+            return True
+        else:
+            return True
+        row["off"] = min(max(row["off"], s.pc - self.P_COLS + 1), s.pc)
+        s.ptop = min(max(s.ptop, s.pr - self.P_ROWS + 1), s.pr)
+        self._draw()
+        return True
+
+    def posters_landed(self):
+        """A poster finished downloading: redraw the poster screen (at most ~3 times a second)."""
+        with self.lock:
+            if not self.stack or self.stack[-1].kind != "posters" or getattr(self, "redraw_due", False):
+                return
+            self.redraw_due = True
+
+        def later():
+            time.sleep(0.35)
+            with self.lock:
+                self.redraw_due = False
+                if self.stack and self.stack[-1].kind == "posters":
+                    self._draw()
+        threading.Thread(target=later, daemon=True).start()
+
+    def browse_page(self, genre=None):
+        title = f"Browse · {genre}" if genre else "Browse"
+
+        def page():
+            shelves = CATALOG.discover(genre)
+            s = Screen(title, kind="posters", hint="The catalogs didn't answer — try again in a moment")
+            s.rows = [{"name": sh["shelf"], "cards": sh["titles"], "off": 0} for sh in shelves if sh.get("titles")]
+            s.pr = s.pc = s.ptop = 0
+            return s
+        self.load(title, page, note="Asking the catalogs…")
+
+    def genres_page(self):
+        def page():
+            return Screen("Browse by genre", [item(g, lambda g=g: self.browse_page(g)) for g in CATALOG.genres()],
+                          hint="No genres listed")
+        self.load("Browse by genre", page)
+
     def _overlay(self, fmt, data):
         try:
             self.player.mpv.cmd("osd-overlay", 61, fmt, data, 1920, 1080, 5)
@@ -3250,6 +3439,8 @@ class TvMenu:
                 return False                    # colour + media keys keep their jobs
             self.last_key = time.time()
             s = self.stack[-1]
+            if s.kind == "posters":
+                return self._poster_key(s, name)
             if s.kind == "keyboard":
                 self._kb_key(s, name)
             elif name == "5":                   # 5 opens it during a film, so 5 closes it too
@@ -3421,6 +3612,8 @@ class TvMenu:
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
             item("Search films and series", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest,
                                                                               done="Search"))),
+            item("Browse — popular films & series", lambda: self.browse_page()),
+            item("Browse by genre", self.genres_page),
             item("Library", self.library_page),
             item("Downloads", self.downloads_page, right=str(sum(1 for r in (FETCHER.status() if FETCHER else [])
                                                                  if r["state"] == "fetching") or "")),
@@ -4655,6 +4848,7 @@ def main():
     AUTO_OFF = AutoOff()
     AUTO_OFF.player = player
     cec.menu = TvMenu(player, cec)
+    POSTER_Q.on_ready = cec.menu.posters_landed
     if FETCHER:
         FETCHER.player = player
 

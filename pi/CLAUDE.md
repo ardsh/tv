@@ -86,6 +86,11 @@ journalctl -u tvd -u mpv -n 50
   its options — Play/Resume, Start over, Watched, Skip (a downloading season's episode),
   Delete… ("No, keep it" preselected). A tap still plays (0.9 s wait to tell tap from hold).
   Deletes go through `delete_item()` (also `DELETE /item/<key>`); plug-in disks are read-only.
+- Browse on the TV (menu → "Browse — popular films & series" / "Browse by genre"):
+  Stremio-style rows of posters from the same catalogs as the phone (`CATALOG.discover`),
+  ◀▶ along a row, ▲▼ rows, OK → the title's seasons/sources. Posters: fetched by
+  `PosterFetcher`, ffmpeg → raw BGRA 150×225 in `state/posters/`, shown with mpv
+  `overlay-add` ids 1–30 (drawn above the menu's ASS layer); cleared on any other screen.
 - TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
   Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Library (the Pi's own, then each disk: shows → episode list, films by path under folder headings), Wi-Fi (scan, join with a password), Sound, TV box
   (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. The keyboard is one
