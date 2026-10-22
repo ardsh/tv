@@ -50,22 +50,61 @@ def now():
 
 # ---------------------------------------------------------------- state files
 
-def write_json(name, data):
-    """Atomic, pretty, owned by tvd alone."""
-    path = f"{STATE}/{name}"
+# Crash-proof (2026-10-22: the power went a minute after a save, and marks.json and
+# idents.json came back as 11 KB / 52 KB of zeros: the rename had reached the stick, the
+# data hadn't; tvd then died on them at every start and the remote was dead). Now every
+# save is on the stick before it replaces the old file (fsync the file, then the folder),
+# the previous version stays as .bak, and a file that can't be read is set aside in
+# state/broken/ while the newest readable copy is used, so a bad file can't stop tvd.
+
+def _fsync_dir(d):
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_durable(path, data, backup=True):
+    """Write bytes so that after any crash or power cut the file is the old version or
+    the new one, never a mix or zeros. backup: keep the previous version as .bak."""
     tmp = f"{path}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    if backup and os.path.exists(path):
+        os.replace(path, f"{path}.bak")      # a crash between these two: .tmp and .bak are both whole
     os.replace(tmp, path)
+    _fsync_dir(os.path.dirname(path) or ".")
+
+
+def write_json(name, data):
+    """Pretty, owned by tvd alone, crash-proof (write_durable)."""
+    write_durable(f"{STATE}/{name}", (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
 
 
 def read_json(name, default):
-    try:
-        with open(f"{STATE}/{name}") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
+    """The newest readable copy: the file, else a whole .tmp (a crash mid-save), else .bak.
+    A copy that won't parse is moved to state/broken/ and logged, never fatal."""
+    path = f"{STATE}/{name}"
+    for cand in (path, f"{path}.tmp", f"{path}.bak"):
+        try:
+            with open(cand, "rb") as f:
+                raw = f.read()
+            return json.loads(raw.decode("utf-8"))
+        except FileNotFoundError:
+            continue
+        except (ValueError, UnicodeDecodeError):
+            if cand.endswith(".tmp"):
+                continue                         # an unfinished save: just not this one
+            try:
+                os.makedirs(f"{STATE}/broken", exist_ok=True)
+                os.replace(cand, f"{STATE}/broken/{os.path.basename(cand)}.{int(time.time())}")
+            except OSError:
+                pass
+            event("state.unreadable", file=os.path.basename(cand), size=len(raw), zeros=not raw.strip(b"\0"))
+    return default
 
 
 _log_lock = threading.Lock()
@@ -2103,10 +2142,7 @@ class Fetcher:
         elif kind == "save_resume_data_alert":
             h = self._hash_of(a)
             if h in self.records:
-                path = f"{STATE}/resume/{h}.fastresume"
-                with open(path + ".tmp", "wb") as f:
-                    f.write(lt.write_resume_data_buf(a.params))
-                os.replace(path + ".tmp", path)
+                write_durable(f"{STATE}/resume/{h}.fastresume", lt.write_resume_data_buf(a.params), backup=False)
             self.pending_saves -= 1
         elif kind == "save_resume_data_failed_alert":
             self.pending_saves -= 1
@@ -2718,8 +2754,7 @@ def install_sub(key, sub, player, why="picked"):
     d = subs_dir(key)
     os.makedirs(d, exist_ok=True)
     path = f"{d}/{clean(sub['lang'])}-{clean(str(sub['id']))}.srt"
-    with open(path, "wb") as f:
-        f.write(data)
+    write_durable(path, data, backup=False)
     live = player.session.get("key") == key and player.session.get("state") != "stopped"
     if live:
         player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
@@ -3026,7 +3061,7 @@ CATALOG = None
 # mpv draws images given as raw BGRA files (overlay-add), on top of the menu's ASS layer
 # (osd.c renders OSDTYPE_EXTERNAL2 after EXTERNAL). Each poster is fetched once, scaled
 # and converted with ffmpeg, and kept under state/posters/.
-POSTER_W, POSTER_H = 150, 225
+POSTER_W, POSTER_H = 240, 360          # 2 rows of 5 (2026-10-22: 3 rows of 10 were too small)
 POSTERS = f"{STATE}/posters"
 
 
@@ -3081,6 +3116,43 @@ class PosterFetcher:
 
 
 POSTER_Q = PosterFetcher()
+
+
+# Browse rows kept on disk (2026-10-22): the menu opens at once from the last copy, even
+# right after a restart, and a copy older than an hour is refreshed in the background.
+SHELF_FRESH = 3600
+
+
+def _shelf_file(genre):
+    return f"browse-{re.sub(r'[^a-z0-9]+', '-', genre.lower()).strip('-')}.json" if genre else "browse.json"
+
+
+def cached_shelves(genre=None):
+    """(rows, age in seconds) from disk, or (None, None)."""
+    c = read_json(_shelf_file(genre), None)
+    if not isinstance(c, dict) or not c.get("rows"):
+        return None, None
+    return c["rows"], time.time() - c.get("at", 0)
+
+
+def fetch_shelves(genre=None):
+    rows = CATALOG.discover(genre)
+    if rows:
+        write_json(_shelf_file(genre), {"at": time.time(), "rows": rows})
+    return rows
+
+
+def warm_browse():
+    """Keep Popular & new (and the first posters of every row) ready: once online, then every 6 h."""
+    time.sleep(60)
+    while True:
+        try:
+            if online():
+                rows = fetch_shelves()
+                POSTER_Q.ask([c.get("poster") for r in rows for c in r["titles"][:TvMenu.P_COLS * 2] if c.get("poster")])
+        except Exception as e:  # noqa: BLE001 — offline or a catalog down: next round
+            event("browse.warm_failed", error=str(e)[:200])
+        time.sleep(6 * 3600)
 
 
 # ---------------------------------------------------------------- TV menu (remote only)
@@ -3253,7 +3325,7 @@ class TvMenu:
         return ev
 
     # -- poster rows (Browse): 3 rows of 10 on screen, ▲▼ rows, ◀▶ along a row, OK opens
-    P_COLS, P_ROWS, P_X0, P_Y0, P_STEP, P_ROW_H = 10, 3, 110, 165, 170, 279
+    P_COLS, P_ROWS, P_X0, P_Y0, P_STEP, P_ROW_H = 5, 2, 260, 160, 290, 422
 
     def _show_posters(self, want):
         """want: {overlay id: (file, x, y)}. Sends only what changed."""
@@ -3362,13 +3434,36 @@ class TvMenu:
     def browse_page(self, genre=None):
         title = f"Browse · {genre}" if genre else "Browse"
 
-        def page():
-            shelves = CATALOG.discover(genre)
+        def screen(shelves):
             s = Screen(title, kind="posters", hint="The catalogs didn't answer — try again in a moment")
             s.rows = [{"name": sh["shelf"], "cards": sh["titles"], "off": 0} for sh in shelves if sh.get("titles")]
             s.pr = s.pc = s.ptop = 0
             return s
-        self.load(title, page, note="Asking the catalogs…")
+        rows, age = cached_shelves(genre)
+        if rows is None:                         # never fetched: wait for the catalogs once
+            return self.load(title, lambda: screen(fetch_shelves(genre)), note="Asking the catalogs…")
+        s = screen(rows)
+        self.push(s)
+        if age > SHELF_FRESH:                    # shown at once; newer rows slot in when they come
+
+            def refresh():
+                try:
+                    fresh = screen(fetch_shelves(genre))
+                except Exception:  # noqa: BLE001 — offline: the saved rows stay
+                    return
+                with self.lock:
+                    if not fresh.rows:
+                        return
+                    cur = s.rows[s.pr]["cards"][s.pc].get("id") if s.rows else None
+                    s.rows = fresh.rows          # keep the place: same row, same title if still there
+                    s.pr = min(s.pr, len(s.rows) - 1)
+                    ids = [c.get("id") for c in s.rows[s.pr]["cards"]]
+                    s.pc = ids.index(cur) if cur in ids else min(s.pc, len(ids) - 1)
+                    s.rows[s.pr]["off"] = max(0, s.pc - self.P_COLS + 1)
+                    s.ptop = min(s.ptop, s.pr)
+                    if self.stack and self.stack[-1] is s:
+                        self._draw()
+            threading.Thread(target=refresh, daemon=True, name="browse-refresh").start()
 
     def genres_page(self):
         def page():
@@ -3608,20 +3703,26 @@ class TvMenu:
             show = show_dir(p.session.get("key") or "")
             if show:                             # an episode: its show's list, right here
                 now.insert(0, item("Episodes", lambda: self.episodes_page(show), right=p.session.get("name") or ""))
+        # Five things on a blank screen (2026-10-22: thirteen was too many): what's on,
+        # then Continue / Search / Browse / Library / Settings; the rest one level down.
+        # Back (or 5) on this page closes the menu.
+        downloading = sum(1 for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching")
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
-            item("Search films and series", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest,
-                                                                              done="Search"))),
-            item("Browse — popular films & series", lambda: self.browse_page()),
-            item("Browse by genre", self.genres_page),
-            item("Library", self.library_page),
-            item("Downloads", self.downloads_page, right=str(sum(1 for r in (FETCHER.status() if FETCHER else [])
-                                                                 if r["state"] == "fetching") or "")),
+            item("Search", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest, done="Search"))),
+            item("Browse", lambda: self.push(Screen("Browse", [
+                item("Popular & new", lambda: self.browse_page(), right="films and series"),
+                item("By genre", self.genres_page)]))),
+            item("Library", self.library_page, right=f"⬇ {downloading} downloading" if downloading else ""),
+            item("Settings", self.settings_page, right=read_json("net.json", {}).get("wifi") or ""),
+        ])
+
+    def settings_page(self):
+        self.push(Screen("Settings", [
             item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
             item("Sound", self.sound_page),
-            item("TV box", self.box_page),
-            item("Close menu", self.close),
-        ])
+            item("TV box", self.box_page, right="restart, shut down"),
+        ]))
 
     # subtitles + audio language for what's playing
     def _tracks(self, kind):
@@ -3762,6 +3863,11 @@ class TvMenu:
         shows, films = library_groups(self.player.marks)
         disks = sorted({x["disk"] for x in shows + films if x.get("disk")}, key=str.lower)
         items = []
+        dl = [r for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" or not r.get("keep")]
+        if dl:                                   # what used to be its own menu item
+            active = sum(1 for r in dl if r["state"] == "fetching")
+            items.append(item("⬇ Downloads", self.downloads_page,
+                              right=f"{active} downloading" if active else f"{len(dl)} ready"))
         for disk in [None] + disks:
             sh = sorted((x for x in shows if x.get("disk") == disk), key=lambda x: x["name"].lower())
             fi = sorted((x for x in films if x.get("disk") == disk), key=lambda f: natural(f["key"]))
@@ -3790,7 +3896,8 @@ class TvMenu:
                 items.append(item(f["name"], lambda k=f["key"]: self.play(k), right=right,
                                   more=lambda k=f["key"], n=f["name"]: self.item_options(k, n)))
         s = Screen("Library", items, hint="Nothing downloaded yet — use Search")
-        s.sel = sel if sel is not None else next((i for i, it in enumerate(items) if not it["header"]), 0)
+        s.sel = sel if sel is not None else next((i for i, it in enumerate(items)
+                                                  if not it["header"] and it["action"] != self.downloads_page), 0)
         s.sel = min(s.sel, max(0, len(items) - 1))
         s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.library_page(s.sel))
         self.push(s)
@@ -4544,9 +4651,14 @@ class Api(BaseHTTPRequestHandler):
             since = parse_since(q.get("since"))
             out = []
             try:
-                with open(f"{STATE}/events.ndjson") as f:
+                with open(f"{STATE}/events.ndjson", errors="replace") as f:
                     for line in f:
-                        ev = json.loads(line)
+                        try:                    # a line cut short (or zeroed) by a power cut: skip it
+                            ev = json.loads(line.strip("\0 \n"))
+                        except ValueError:
+                            continue
+                        if not isinstance(ev, dict) or "at" not in ev:
+                            continue
                         if (not since or ev["at"] >= since) and (not q.get("event") or ev["event"].startswith(q["event"])):
                             out.append(ev)
             except FileNotFoundError:
@@ -4866,6 +4978,7 @@ def main():
     servers = {}
     threading.Thread(target=watch_internet, daemon=True, name="net").start()
     threading.Thread(target=DISK.loop, daemon=True, name="disks").start()
+    threading.Thread(target=warm_browse, daemon=True, name="browse-warm").start()
     event("tvd.started", cec=cec.dev, libtorrent=lt.__version__ if lt else None)
     while True:                        # Wi-Fi may get (or change) its address long after boot
         wanted = set(bind_addresses(cfg["bind"]))

@@ -48,6 +48,12 @@ journalctl -u tvd -u mpv -n 50
 
 ## Facts of this box
 
+- State files are crash-proof (2026-10-22: a power cut left marks.json/idents.json as zeros and
+  tvd crash-looped, the remote dead): `write_durable` fsyncs the file and the folder and keeps
+  `.bak`; `read_json` takes the newest readable copy and moves a bad one to `state/broken/`
+  (`state.unreadable` event). Unplugging the T7 while it was being read took the Pi down
+  (12:46 that day): a power dip, most likely — eject first once drives are writable.
+  Never `grep` a raw block device: no newlines, grep held 740 MB and was OOM-killed.
 - Boots from a USB stick (Lexar 128 GB, blue USB 3 port), no SD card: 512 MB FAT
   `/boot` (label TVBOOT) + **F2FS** root (label tvroot) holding system and media
   on one filesystem (Downloads are hardlinked into the library). Kernel is
@@ -89,10 +95,12 @@ journalctl -u tvd -u mpv -n 50
 - Browse on the TV (menu → "Browse — popular films & series" / "Browse by genre"):
   Stremio-style rows of posters from the same catalogs as the phone (`CATALOG.discover`),
   ◀▶ along a row, ▲▼ rows, OK → the title's seasons/sources. Posters: fetched by
-  `PosterFetcher`, ffmpeg → raw BGRA 150×225 in `state/posters/`, shown with mpv
-  `overlay-add` ids 1–30 (drawn above the menu's ASS layer); cleared on any other screen.
-- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
-  Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Library (the Pi's own, then each disk: shows → episode list, films by path under folder headings), Wi-Fi (scan, join with a password), Sound, TV box
+  `PosterFetcher`, ffmpeg → raw BGRA 240×360 (2 rows × 5) in `state/posters/`, shown with mpv
+  `overlay-add` ids 1–10 (drawn above the menu's ASS layer); cleared on any other screen.
+  Rows are kept in `state/browse*.json`: Browse opens at once from them and refreshes in
+  the background after an hour; `warm_browse` fetches rows + first posters at start, every 6 h.
+- TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Five items (2026-10-22), plus Episodes/Subtitles/Audio while something plays: Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
+  Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Browse (Popular & new · By genre), Library (⬇ Downloads on top while any; the Pi's own, then each disk: shows → episode list, films by path under folder headings), Settings (Wi-Fi: scan, join with a password · Sound · TV box
   (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. The keyboard is one
   10-column grid (`kb_rows`: letters 1 column, the bottom keys 2), so ▲▼ keep the column;
   Search shows live results to the right (▶ off the right edge goes into them). Hold Back 3 s
