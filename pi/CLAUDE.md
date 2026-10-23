@@ -80,6 +80,8 @@ journalctl -u tvd -u mpv -n 50
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
   1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → 5 opens
   the menu (2026-10-23), any other number shows Continue Watching, a number while that list is up plays it.
+- ⏪/⏩ (2026-10-23): 1 min a press, doubling while pressed again within 2.5 s (2, 4, 8, max
+  10 min), held = 10 min steps ~2/s (`Cec._big_seek`); ◀ ▶ stay 10 s (30/60 s when held).
 - Shortcuts (2026-10-23): blank screen ▶ = Browse (Popular & new), ◀ = Search; while playing
   7 = Browse, 8 = Search, 9 = Library — each opens inside the menu, so Back is the main menu.
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after

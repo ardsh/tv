@@ -4600,6 +4600,8 @@ class Cec:
                     if menu and not held_again and name in ("left", "right"):
                         menu.open_to(menu.browse_page if name == "right" else menu.search_keyboard)
                     return
+                if name in ("rewind", "fastforward"):
+                    return self._big_seek(p, name, t, held_again)
                 first, last = self.hold.get(name, (t, 0))
                 if not repeat and t - last > 0.6:
                     first = t                       # a fresh press, not a held one
@@ -4608,9 +4610,7 @@ class Cec:
                     return
                 held = t - first
                 step = 10 if held < 2 else 30 if held < 5 else 60
-                if name in ("rewind", "fastforward"):
-                    step = max(step, 30)
-                sign = "-" if name in ("left", "rewind") else "+"
+                sign = "-" if name == "left" else "+"
                 p.ctl("seek", f"{sign}{step}")
                 self.hold[name] = (first, t)
                 return
@@ -4644,6 +4644,26 @@ class Cec:
                 self._digit(p, int(name), playing)
         except Exception as e:  # noqa: BLE001 — a bad key must never kill the remote thread
             event("remote.error", key=name, error=str(e))
+
+    BIG_FIRST, BIG_MAX, BIG_CHAIN = 60, 600, 2.5
+
+    def _big_seek(self, p, name, t, held_again):
+        """⏪/⏩ (2026-10-23): the arrows stay fine-grained; these cover ground. One press is
+        1 min; each press within 2.5 s of the last doubles it (2, 4, 8, max 10 min); holding
+        keeps going in 10 min steps about twice a second. Turning around starts at 1 min."""
+        sign, step, last = self.hold.get("big", ("", 0, 0))
+        want = "-" if name == "rewind" else "+"
+        if held_again:
+            if t - last < 0.45:
+                return                              # a held key repeats fast: ~2 jumps a second
+            step = self.BIG_MAX
+        elif sign == want and t - last < self.BIG_CHAIN:
+            step = min(step * 2, self.BIG_MAX)
+        else:
+            step = self.BIG_FIRST
+        self.hold["big"] = (want, step, t)
+        p.ctl("seek", f"{want}{step}")
+        self._osd(f"{'⏪' if want == '-' else '⏩'} {'−' if want == '-' else '+'}{step // 60} min", 1200)
 
     def _power_key(self, name, t, held_again):
         """Hold Back (or Stop) 3 s: "Shut down?" on screen, OK = yes, any other key = no
