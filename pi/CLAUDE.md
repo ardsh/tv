@@ -80,6 +80,10 @@ journalctl -u tvd -u mpv -n 50
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
   1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → 5 opens
   the menu (2026-10-23), any other number shows Continue Watching, a number while that list is up plays it.
+- Shortcuts (2026-10-23): blank screen ▶ = Browse (Popular & new), ◀ = Search; while playing
+  7 = Browse, 8 = Search, 9 = Library — each opens inside the menu, so Back is the main menu.
+  The menu shows the key that applies on the right of each row; 3 (info) lists them; after
+  playback stops or ends the black screen shows a 20 s hint line (`Player._idle_hint`).
 - Episodes from the remote: while an episode plays ▲/▼ = previous/next episode (OSD says
   which), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).

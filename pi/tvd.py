@@ -756,6 +756,7 @@ class Player:
             m.cmd("stop")
             if stopped:
                 event("play.stopped", key=stopped)
+                self._idle_hint()
         elif cmd == "vol":
             s = str(value)
             if s[:1] in "+-":
@@ -962,7 +963,18 @@ class Player:
             q = s.get("queue") or []
             lines += ["", f"next in this folder: {item_name(q[0])}" if q else "last one in this folder",
                       "▲ ▼ previous / next in the folder"]
+        lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 Library")
         return "\n".join(lines)
+
+    def _idle_hint(self):
+        """The black screen after something ends: say what the remote can do from here."""
+        def show():
+            time.sleep(1.5)
+            cec = getattr(self, "cec", None)
+            if self.session.get("state") in ("playing", "paused") or not cec or (cec.menu and cec.menu.is_open):
+                return
+            cec._osd("▲ ▼ menu    ▶ Browse    ◀ Search    1–9 Continue watching    OK resume", 20000)
+        threading.Thread(target=show, daemon=True, name="idle-hint").start()
 
     def _play_page(self, key, why, start, wake, name, paused):
         url = key[4:]
@@ -1120,6 +1132,8 @@ class Player:
                     self._save_session()
                     if queue:
                         threading.Thread(target=self.play, args=(queue[0], "auto-next", None, False), daemon=True).start()
+                    else:
+                        self._idle_hint()
 
     def _retry(self, key):
         time.sleep(5)
@@ -3709,6 +3723,15 @@ class TvMenu:
             event("menu.open")
             self._draw()
 
+    def open_to(self, page):
+        """A shortcut key: straight to a page, with the main menu under it (Back goes there)."""
+        with self.lock:
+            self.open()
+            page()
+
+    def search_keyboard(self):
+        self.push(self.keyboard("Search", self.search, suggest=self._suggest, done="Search"))
+
     def close(self):
         with self.lock:
             self.stack = []
@@ -3931,13 +3954,15 @@ class TvMenu:
         # then Continue / Search / Browse / Library / Settings; the rest one level down.
         # Back (or 5) on this page closes the menu.
         downloading = sum(1 for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching")
+        on = p.session.get("state") in ("playing", "paused")     # which shortcut keys apply right now
+        key_for = {"search": "8" if on else "◀", "browse": "7" if on else "▶", "library": "9" if on else ""}
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
-            item("Search", lambda: self.push(self.keyboard("Search", self.search, suggest=self._suggest, done="Search"))),
-            item("Browse", lambda: self.push(Screen("Browse", [
+            item("Search", self.search_keyboard, right=key_for["search"]),
+            item("Browse", right=key_for["browse"], action=lambda: self.push(Screen("Browse", [
                 item("Popular & new", lambda: self.browse_page(), right="films and series"),
                 item("By genre", self.genres_page)]))),
-            item("Library", self.library_page, right=f"⬇ {downloading} downloading" if downloading else ""),
+            item("Library", self.library_page, right=f"⬇ {downloading} downloading" if downloading else key_for["library"]),
             item("Settings", self.settings_page, right=read_json("net.json", {}).get("wifi") or ""),
         ])
 
@@ -4571,7 +4596,9 @@ class Cec:
                 self._osd(f"{dev} · {'muted' if muted else f'{pct}%'}")
                 return
             if name in ("left", "right", "rewind", "fastforward"):
-                if not playing:
+                if not playing:                     # a blank screen: ▶ Browse, ◀ Search (2026-10-23)
+                    if menu and not held_again and name in ("left", "right"):
+                        menu.open_to(menu.browse_page if name == "right" else menu.search_keyboard)
                     return
                 first, last = self.hold.get(name, (t, 0))
                 if not repeat and t - last > 0.6:
@@ -4664,6 +4691,8 @@ class Cec:
                 p.ctl("subdelay", "-0.5" if n == 4 else "+0.5")
             elif n == 5 and self.menu:            # the menu while playing: Subtitles is on top (2026-10-10)
                 self.menu.open()
+            elif n in (7, 8, 9) and self.menu:   # shortcuts (2026-10-23): Browse, Search, Library
+                self.menu.open_to({7: self.menu.browse_page, 8: self.menu.search_keyboard, 9: self.menu.library_page}[n])
             return
         listed = time.time() - getattr(self, "menu_at", 0) < 10    # the Continue list is on screen
         if n == 5 and self.menu and not listed:  # 5 is the menu, blank screen or not (2026-10-23)
