@@ -1417,6 +1417,8 @@ class Player:
         for key, m in self.marks.items():
             if m.get("finished") or (m.get("position") or 0) < 30:
                 continue
+            if key.startswith("url:") and file_host(key[4:])[0]:
+                continue               # bunkr / filester: passing files, not history (2026-10-23); their album page keeps the place
             try:
                 locate(key)
             except (ValueError, FileNotFoundError):
