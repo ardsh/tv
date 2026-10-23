@@ -128,6 +128,7 @@
   .ep .st .ok { color: var(--ok); }
   .ep .side { display: flex; flex-direction: column; gap: 6px; flex: none; }
   .ep .side button { min-height: 0; width: 42px; height: 34px; padding: 0; font-size: 15px; }
+  .ep.now .t { color: var(--accent); }
   .ep .side button.on { color: var(--ok); border-color: var(--ok); }
   .ep.future { opacity: .5; cursor: default; }
   .ep.done .t { color: var(--dim); }
@@ -186,6 +187,7 @@
 </div>
 <div id="title" hidden></div>
 <div id="show" hidden></div>
+<div id="album" hidden></div>
 
 <div class="mini" id="mini" hidden></div>
 <nav class="tabs">
@@ -353,6 +355,7 @@ async function playerSheet() {
       <button data-delay="+0.5">Later ⟳</button></div>` : ""}
     ${auds.length > 1 ? `<div class="lbl">Audio</div><div class="chips">${auds.map((t) =>
       `<button data-aid="${t.id}" class="${t.selected ? "on" : ""}">${esc(langName(t.lang))}${t.title ? " · " + esc(t.title.slice(0, 20)) : ""}${t.channels > 2 ? ` · ${t.channels === 6 ? "5.1" : t.channels === 8 ? "7.1" : t.channels + " ch"}` : ""}</button>`).join("")}</div>` : ""}
+    ${s.album ? `<div class="row1"><button data-openalbum="${esc(s.album)}">▦ This album — all its videos</button></div>` : ""}
     <div class="row1"><button data-soundsheet>🔊 Speaker & volume…</button></div>`);
   el.querySelector(".panel").scrollTop = keepScroll;
   const bar = $("#p-bar");
@@ -370,6 +373,12 @@ $("#sheet").addEventListener("click", async (e) => {
   if (b.dataset.aid) { await ctl("aud", b.dataset.aid); return playerSheet(); }
   if (b.dataset.delay) { await ctl("subdelay", b.dataset.delay); return playerSheet(); }
   if (b.dataset.findsubs != null) return subsSheet();
+  if (b.dataset.openalbum) {               // after the sheet's own history entry is gone, or Back would undo it
+    const go = () => (location.hash = "album/" + encodeURIComponent(b.dataset.openalbum));
+    if (history.state?.sheet) { window.addEventListener("popstate", () => setTimeout(go, 0), {once: true}); closeSheet(); }
+    else { closeSheet(); go(); }
+    return;
+  }
   if (b.dataset.c === "stop") return closeSheet();
   if (b.dataset.c === "pause" || b.dataset.c === "next") setTimeout(() => playerOpen && playerSheet(), 400);
 });
@@ -800,7 +809,7 @@ async function showLibrary() {
         + (dfi.length ? `<h2>Films · ${dfi.length}</h2>${byFolder(dfi)}` : "");
     }).join("");
     const ms = sh.filter(mine), mf = fi.filter(mine);
-    $("#libgrid").innerHTML = ((ms.length ? `<h2>Shows · ${ms.length}</h2><div class="grid">${ms.map(showCard).join("")}</div>` : "")
+    $("#libgrid").innerHTML = albumsHtml() + ((ms.length ? `<h2>Shows · ${ms.length}</h2><div class="grid">${ms.map(showCard).join("")}</div>` : "")
       + (mf.length ? `<h2>Films · ${mf.length}${free}</h2>${byFolder(mf)}` : "")
       || `<div class="idle" style="margin-top:16px">${f === "Unwatched" ? "Everything here is watched." : "Nothing here yet. Find something to watch."}</div>`)
       + diskHtml;
@@ -808,9 +817,68 @@ async function showLibrary() {
     if (disks.some((d) => d.scanning)) showLibrary.t = setTimeout(() => current === "library" && showLibrary(), 3000);
   };
   paint(lib);
-  paint(await loadLib());
+  const [l2] = await Promise.all([loadLib(), loadAlbums()]);
+  paint(l2);
 }
+
+// ---------------------------------------------------------------- albums (2026-10-23)
+// A pasted bunkr / filester album plays as a playlist on the TV; here are the last ones,
+// each a page of all its videos (tap one to play it).
+let albumList = null;
+async function loadAlbums() {
+  albumList = await fetch("/albums").then((r) => r.json()).catch(() => albumList);
+  return albumList;
+}
+const albumStatus = (v) => v.playing ? `<span class="have">▶ playing</span>` : v.mark?.finished ? `<span class="ok">✓ watched</span>`
+  : v.mark?.position > 30 ? `<span class="have">${v.mark.duration ? fmt(v.mark.duration - v.mark.position) + " left" : "at " + fmt(v.mark.position)}</span>` : "";
+function albumsHtml() {
+  if (!albumList?.length) return "";
+  return `<h2>Albums · ${albumList.length}</h2>` + albumList.map((a) => {
+    const done = a.videos.filter((v) => v.mark?.finished).length, th = a.videos.find((v) => v.thumb)?.thumb;
+    return `<div class="ep" data-album="${esc(a.url)}"><div class="th" style="${th ? `background-image:url('${esc(th)}')` : ""}">${th ? "" : "▦"}</div>
+      <div class="body"><div class="t">${esc(a.title)}</div>
+        <div class="st">${a.videos.length} video${a.videos.length === 1 ? "" : "s"}${a.playing ? ` · <span class="have">▶ playing</span>` : done ? ` · ${done} watched` : ""}</div></div></div>`;
+  }).join("");
+}
+let albumOpen = null;
+async function showAlbum(url) {
+  albumOpen = url;
+  const el = $("#album");
+  const paint = (list) => {
+    const a = list?.find((x) => x.url === url);
+    if (!list) return (el.innerHTML = `<button class="back" data-back>← Back</button><div class="idle">Loading…</div>`);
+    if (!a) return (el.innerHTML = `<button class="back" data-back>← Back</button><div class="idle">That album isn't on the list any more.</div>`);
+    const at = a.videos.findIndex((v) => v.playing);
+    const next = at >= 0 ? null : a.videos.find((v) => v.mark?.position > 30 && !v.mark.finished) || a.videos.find((v) => !v.mark?.finished);
+    el.innerHTML = `<button class="back" data-back>← Back</button>
+      <div class="hero" style="${a.videos.find((v) => v.thumb) ? `--hero:url('${esc(a.videos.find((v) => v.thumb).thumb)}')` : ""}"><h3>${esc(a.title)}</h3><div class="y">${a.videos.length} video${a.videos.length === 1 ? "" : "s"} · ${esc(new URL(a.url).host)}</div></div>
+      ${next ? `<div class="row1"><button class="primary" data-akey="${esc(next.key)}" data-aname="${esc(next.name)}">▶ ${next.mark?.position > 30 ? "Continue" : "Play"} ${esc(next.name)}</button></div>` : ""}
+      <div>${a.videos.map((v, i) => {
+        const pct = v.mark?.duration && !v.mark.finished ? Math.min(100, v.mark.position / v.mark.duration * 100) : 0;
+        return `<div class="ep ${v.mark?.finished ? "done" : ""} ${v.playing ? "now" : ""}" data-akey="${esc(v.key)}" data-aname="${esc(v.name)}">
+          <div class="th" style="${v.thumb ? `background-image:url('${esc(v.thumb)}')` : ""}">${v.thumb ? "" : i + 1}<span class="play">▶</span>
+            ${pct > 1 ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div>
+          <div class="body"><div class="t">${i + 1}. ${esc(v.name)}</div><div class="st">${albumStatus(v)}</div></div></div>`;
+      }).join("")}</div>
+      <div class="row1" style="margin-top:14px"><button data-albumforget class="danger" style="font-size:13px">Remove from Albums…</button></div>`;
+  };
+  paint(albumList);
+  paint(await loadAlbums());
+}
+$("#album").onclick = async (e) => {
+  const f = e.target.closest("[data-albumforget]");
+  if (f) {
+    if (!f.dataset.sure) { f.dataset.sure = 1; f.textContent = "Yes, take it off the list (the videos stay online)"; return; }
+    await api("DELETE", "/albums?url=" + encodeURIComponent(albumOpen));
+    await loadAlbums();
+    return goBack();
+  }
+  const v = e.target.closest("[data-akey]");
+  if (v) { await play(v.dataset.akey, null, v.dataset.aname); setTimeout(() => current?.startsWith("album/") && showAlbum(albumOpen), 1500); }
+};
 $("#libgrid").addEventListener("click", async (e) => {
+  const al = e.target.closest("[data-album]");
+  if (al) { location.hash = "album/" + encodeURIComponent(al.dataset.album); return; }
   const b = e.target.closest("[data-eject]"); if (!b) return;
   e.stopPropagation();
   if (!b.dataset.sure) {                    // ask once, in place
@@ -1166,9 +1234,10 @@ $("#sound").onclick = async (e) => {
 // and Back went Home). The Find tab remembers searches and genres only.
 const scrolls = store.get("scrolls", {});
 let current = null;
-const VIEWS = ["home", "find", "library", "title", "show"];
+const VIEWS = ["home", "find", "library", "title", "show", "album"];
 const viewOf = (h) => h.split("/")[0] || "home";
-const tabOf = (h) => ({title: 1, show: 1}[viewOf(h)] ? tabOf(parentOf(h)) : viewOf(h));
+const SUB = {title: 1, show: 1, album: 1};    // pages under a tab: Back goes to their parent
+const tabOf = (h) => (SUB[viewOf(h)] ? tabOf(parentOf(h)) : viewOf(h));
 // The in-app trail for this tab (survives a refresh, like the browser's own history).
 const trail = store.get("trail:" + (sessionStorage.tabId ||= Math.random().toString(36).slice(2)), []);
 const saveTrail = () => store.set("trail:" + sessionStorage.tabId, trail.slice(-40));
@@ -1181,7 +1250,7 @@ const isParent = (h) => typeof h === "string" && (h === "" || ["find", "library"
 function parentOf(h) {
   const v = viewOf(h);
   if (v === "title") { const p = store.get("parent:" + h); return isParent(p) ? p : lastFind(); }
-  if (v === "show") return "library";
+  if (v === "show" || v === "album") return "library";
   if (v === "find" && h !== "find") return "find";
   return "";
 }
@@ -1215,6 +1284,7 @@ async function route() {
   if (view === "find") await showFind(rest);
   if (view === "title") { const [id, type] = rest.split("/"); await showTitle(id, type); }
   if (view === "show") await showLocalShow(rest);
+  if (view === "album") await showAlbum(rest);
   if (view === "library") await showLibrary();
   if (view === "home") { refresh(); await renderRecent(); loadSound(); }
   if (current === h) window.scrollTo(0, scrolls[h] || 0); // and again once fresh content landed
@@ -1224,7 +1294,7 @@ async function route() {
 for (const t of ["home", "find", "library"]) {
   $("#tab-" + t).addEventListener("click", (e) => {
     const v = viewOf(current ?? "");
-    if ((v === "title" || v === "show") && tabOf(current) === t) { e.preventDefault(); return goBack(); }
+    if (SUB[v] && tabOf(current) === t) { e.preventDefault(); return goBack(); }
     if (t === "find" && v !== "find") {   // Find always lands on the search, never on a title
       e.preventDefault();
       const f = lastFind();
@@ -1251,6 +1321,7 @@ function rerender() {
   if (v === "library") showLibrary();
   if (v === "title" && title) reloadTitle(true);
   if (v === "show") loadLib().then(() => showLocalShow(showDirOpen));
+  if (v === "album") showAlbum(albumOpen);
 }
 
 async function refresh() {

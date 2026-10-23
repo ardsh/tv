@@ -404,7 +404,7 @@ def link_how(url):
     return url if k["how"] == "direct" else f"http://127.0.0.1:{PORT}/relay/{k['rid']}/pl/0.m3u8?u={quote(k['media'], safe='')}"
 
 
-def find_link(url):
+def find_link(url, before_browser=None):
     """Work out how to play a page (slow: seconds to a minute). yt-dlp first (a file-sharing
     site's page: the address in the page instead); else the browser."""
     site, _ = file_host(url)
@@ -427,6 +427,8 @@ def find_link(url):
             return
     except (OSError, subprocess.TimeoutExpired):
         pass
+    if before_browser:
+        before_browser()
     if mem_available_mb() < SNIFF_MIN_MB:
         raise LookupError("not enough free memory for the browser right now — stop what's playing and try again")
     env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus",
@@ -541,15 +543,19 @@ def undisguise(data):
 # state/albums.json so a resumed one still knows what's next); a file's address is read
 # from its page when it's there (cheap), else the browser finds it like any page's video.
 FILE_HOSTS = {   # name: (host, a file page's path, a link to one in a page)
+    # NAME_BEFORE: the site writes a file's name and picture before its link (bunkr: the
+    # link closes each item's box, 2026-10-23 — after it comes the next file's name)
     "bunkr": (re.compile(r"(?i)^https?://([^/]*\.)?bunkr+[a-z0-9-]*\.[a-z]{2,}/"), re.compile(r"^/(f|v)/[^/]+/?$"),
-              re.compile(r'href="((?:https?://[^"/]+)?/(?:f|v)/[^"/?#]+)"')),
+              re.compile(r'href="((?:https?://[^"/]+)?/(?:f|v)/[\w.-]+)"')),     # not the page script's '/f/' + file.slug
     "filester": (re.compile(r"(?i)^https?://([^/]*\.)?filester\.[a-z]{2,}/"), re.compile(r"^/d/[^/]+/?$"),
-                 re.compile(r'href="((?:https?://[^"/]+)?/d/[^"/?#]+)"')),
+                 re.compile(r'href="((?:https?://[^"/]+)?/d/[\w.-]+)"')),
 }
+NAME_BEFORE = {"bunkr"}
 VIDEO_EXTS = ("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "wmv", "flv", "mpg", "mpeg", "3gp")
 NAME_RE = re.compile(r">\s*([^<>]{1,200}?\.([A-Za-z0-9]{2,4}))\s*<")
 BROWSER_UA = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
-ALBUMS = None                           # album page -> {"at", "items": [{"url", "name"}]}
+ALBUMS = None                           # album page -> {"at", "items": [{"url", "name", "thumb"}], "title", "v"}
+ALBUM_V = 2                             # how album_files reads a page; an album saved by an older one is read again
 
 
 def file_host(url):
@@ -579,8 +585,8 @@ def fetch_page(url):
 
 
 def album_files(url):
-    """The videos an album page lists, in its order: [{"url", "name"}]. A file whose name
-    says it's a picture or an archive is left out; one without a name is kept."""
+    """The videos an album page lists, in its order: [{"url", "name", "thumb"}], and the album's
+    title. A file whose name says it's a picture or an archive is left out; one without a name is kept."""
     site, _ = file_host(url)
     page, final = fetch_page(url)
     links = list(FILE_HOSTS[site][2].finditer(page))
@@ -590,12 +596,21 @@ def album_files(url):
         if u in seen:
             continue
         seen.add(u)
-        chunk = page[m.end(): links[i + 1].start() if i + 1 < len(links) else m.end() + 3000]
-        n = NAME_RE.search(chunk)
+        if site in NAME_BEFORE:                 # from the last link (or 3000 chars) up to this one; the nearest wins
+            chunk = page[max(links[i - 1].end() if i else 0, m.start() - 3000): m.start()]
+            n = ([None] + list(NAME_RE.finditer(chunk)))[-1]
+            img = ([None] + list(re.finditer(r'<img\b[^>]*?\ssrc="(https?://[^"]+)"', chunk)))[-1]
+        else:
+            chunk = page[m.end(): links[i + 1].start() if i + 1 < len(links) else m.end() + 3000]
+            n = NAME_RE.search(chunk)
+            img = re.search(r'<img\b[^>]*?\ssrc="(https?://[^"]+)"', chunk)
         if n and n[2].lower() not in VIDEO_EXTS:
             continue
-        out.append({"url": u, "name": html.unescape(n[1]).strip() if n else urlparse(u).path.rstrip("/").rsplit("/", 1)[-1]})
-    return out
+        out.append({"url": u, "name": html.unescape(n[1]).strip() if n else urlparse(u).path.rstrip("/").rsplit("/", 1)[-1],
+                    "thumb": html.unescape(img[1]) if img else None})
+    t = re.search(r'<meta\b[^>]*property="og:title"[^>]*content="([^"]+)"', page) or re.search(r"<title>([^<]+)</title>", page)
+    title = re.sub(r"\s*[|·–-]\s*(Bunkr|Filester)\b.*$", "", html.unescape(t[1]).strip(), flags=re.I) if t else ""
+    return out, title or urlparse(final).path.rstrip("/").rsplit("/", 1)[-1]
 
 
 def albums():
@@ -605,20 +620,26 @@ def albums():
     return ALBUMS
 
 
-def remember_album(url, items):
+def remember_album(url, items, title=None, at=None):
     a = albums()
-    a[url] = {"at": now(), "items": items}
+    a[url] = {"at": at or now(), "items": items, "title": title or (a.get(url) or {}).get("title"), "v": ALBUM_V}
     for old in sorted(a, key=lambda k: a[k]["at"])[:-30]:      # the last 30 albums
         a.pop(old)
     write_json("albums.json", a)
 
 
+def album_url_of(url):
+    """The album page a file page was played from (the newest that lists it), else None."""
+    for page, al in sorted(albums().items(), key=lambda kv: kv[1]["at"], reverse=True):
+        if any(it["url"] == url for it in al["items"]):
+            return page
+    return None
+
+
 def album_of(url):
     """The album (its items) a file page was played from, else []."""
-    for al in sorted(albums().values(), key=lambda v: v["at"], reverse=True):
-        if any(it["url"] == url for it in al["items"]):
-            return al["items"]
-    return []
+    page = album_url_of(url)
+    return albums()[page]["items"] if page else []
 
 
 def filester_media(url):
@@ -637,11 +658,39 @@ def filester_media(url):
             "headers": {"Referer": url, "User-Agent": BROWSER_UA}, "ttl": max(60, (d.get("expires_in") or 1800) - 120)}
 
 
+def bunkr_media(url):
+    """bunkr's file page names its video (`var jsCDN = "…/storage/media/<uuid>.mp4"`) and the
+    signing service (`var signUrl`); its own player asks signUrl?path=<path> for {token, ex}
+    and adds both to the address (2026-10-23). Two small requests: no browser (~260 MB, 14 s)."""
+    page, final = fetch_page(url)
+    v = {k: json.loads(f'"{m}"') for k, m in re.findall(r'var\s+(jsCDN|signUrl|jsType)\s*=\s*"((?:[^"\\]|\\.)*)"', page)}
+    if not v.get("jsCDN") or not v.get("jsType", "video/").startswith("video/"):
+        return None
+    media = urlparse(v["jsCDN"])
+    hdrs = {"User-Agent": BROWSER_UA, "Referer": final}
+    if v.get("signUrl"):
+        req = urllib.request.Request(f"{v['signUrl']}?path={quote(unquote(media.path), safe='')}", headers=hdrs)
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r)
+        q = urllib.parse.parse_qs(media.query)
+        q.update(token=[str(d["token"])], ex=[str(d["ex"])])
+        media = media._replace(query=urllib.parse.urlencode(q, doseq=True))
+        ttl = max(60, min(3600, int(d["ex"]) - int(time.time()) - 300))
+    else:
+        ttl = 3600
+    return {"media": media.geturl(), "headers": {"Referer": final, "User-Agent": BROWSER_UA}, "ttl": ttl}
+
+
 def page_media(url):
     """A file page's video address, if the page itself says it (a <video>/<source>, og:video,
     or a link to a video file), checked by asking the host for its first byte."""
-    if file_host(url)[0] == "filester":
+    site = file_host(url)[0]
+    if site == "filester":
         return filester_media(url)
+    if site == "bunkr":
+        found = bunkr_media(url)
+        if found:
+            return found
     page, final = fetch_page(url)
     found = re.findall(r'<(?:video|source)\b[^>]*?\ssrc="([^"]+)"', page)
     for tag in re.findall(r"<meta\b[^>]*>", page):
@@ -1143,7 +1192,7 @@ class Player:
             except Exception:  # noqa: BLE001
                 pass
             try:
-                items = album_files(url)
+                items, title = album_files(url)
             except (OSError, ValueError) as e:
                 items, err = [], f"couldn't open it: {e}"
             else:
@@ -1156,23 +1205,28 @@ class Player:
                 except Exception:  # noqa: BLE001
                     pass
                 return
-            remember_album(url, items)
-            event("link.album", page=url, videos=len(items))
+            remember_album(url, items, title)
+            event("link.album", page=url, videos=len(items), title=title)
             first = "url:" + items[0]["url"]
             r = self.play(first, why=f"{why} (album, {len(items)} videos)", wake=wake, name=items[0]["name"])
             if not r.get("queued"):
                 self.cec._osd(f"Album · {len(items)} videos\n{items[0]['name']}", 3000)
             return
-        if mem_available_mb() < SNIFF_CAP_MB + SNIFF_ABORT_MB and self.session.get("state") in ("playing", "paused"):
-            self.ctl("stop")                   # it's being replaced anyway, and the browser needs mpv's memory
-            time.sleep(1.5)
+        def make_room():                       # only for the browser: the rest is a few small requests
+            if mem_available_mb() < SNIFF_CAP_MB + SNIFF_ABORT_MB and self.session.get("state") in ("playing", "paused"):
+                self.ctl("stop")               # it's being replaced anyway, and the browser needs mpv's memory
+                time.sleep(1.5)
+        # What's on keeps playing while the next one is looked up (2026-10-23); it's replaced
+        # once the new address answers, so the switch is mpv opening it (a second or two).
+        on = self.session.get("state") in ("playing", "paused")
         try:
-            self.mpv.cmd("show-text", f"Finding the video on {host}…", 60000)
+            self.mpv.cmd("show-text", f"Getting {item_name(key, host)}…" if on else f"Finding the video on {host}…",
+                         3000 if on else 60000)
         except Exception:  # noqa: BLE001
             pass
         self.link_busy = url
         try:
-            find_link(url)
+            find_link(url, make_room)
         except Exception as e:  # noqa: BLE001 — say it on the TV and in /status
             self.link_error = {"url": url, "error": str(e), "at": now()}
             event("link.failed", page=url, error=str(e))
@@ -1407,6 +1461,8 @@ class Player:
 
     def status(self):
         s = dict(self.session)
+        if (s.get("key") or "").startswith("url:") and album_url_of(s["key"][4:]):
+            s["album"] = album_url_of(s["key"][4:])     # the phone's player links to its list
         if s.get("queue"):
             s["next_name"] = item_name(s["queue"][0])
         if getattr(self, "link_busy", None):
@@ -5257,6 +5313,18 @@ class Api(BaseHTTPRequestHandler):
                 data = undisguise(data)
                 ctype = "video/mp4" if data[4:8] in (b"ftyp", b"moof", b"styp", b"sidx") else "video/mp2t"
             self._send(200, data, ctype or "application/octet-stream")
+        elif u.path == "/albums":                 # the phone's Albums (2026-10-23): newest first, each video's place
+            cur = p.session.get("key") if p.session.get("state") in ("playing", "paused") else None
+            out = []
+            for url, al in sorted(albums().items(), key=lambda kv: kv[1]["at"], reverse=True):
+                if al.get("v") != ALBUM_V and not al.get("refreshing"):   # read by an older album_files: again
+                    al["refreshing"] = True
+                    threading.Thread(target=lambda u=url, at=al["at"]: remember_album(u, *album_files(u), at=at), daemon=True).start()
+                vids = [{**it, "key": "url:" + it["url"], "mark": p.marks.get("url:" + it["url"]),
+                         "playing": cur == "url:" + it["url"]} for it in al["items"]]
+                out.append({"url": url, "title": al.get("title") or urlparse(url).netloc, "at": al["at"], "videos": vids,
+                            "playing": any(v["playing"] for v in vids)})
+            self._send(200, out)
         elif u.path.startswith("/stream/"):
             key = unquote(u.path[8:])
             try:
@@ -5505,6 +5573,12 @@ class Api(BaseHTTPRequestHandler):
         p = self.player
         if u.path.startswith("/move/"):
             return self._send(200, MOVER.cancel(u.path[6:]))
+        if u.path == "/albums":                   # off the phone's Albums list (the videos' places stay)
+            url = parse_qs(u.query).get("url", [""])[0]
+            gone = albums().pop(url, None)
+            if gone:
+                write_json("albums.json", albums())
+            return self._send(200, {"ok": bool(gone)})
         if u.path.startswith("/fetch/"):
             h = u.path[7:].lower()
             keep_files = parse_qs(u.query).get("keep_files", ["0"])[0] == "1"
