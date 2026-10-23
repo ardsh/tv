@@ -561,10 +561,20 @@ def file_host(url):
     return None, False
 
 
+BUNKR_MIRROR = "bunkr.cr"                # same paths on every bunkr domain; bunkrr.su's certificate
+                                         # chain is incomplete (2026-10-23), which browsers repair and Python doesn't
+
+
 def fetch_page(url):
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return r.read(4 << 20).decode("utf-8", "replace"), r.geturl()
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.read(4 << 20).decode("utf-8", "replace"), r.geturl()
+    except urllib.error.URLError as e:
+        u = urlparse(url)
+        if file_host(url)[0] != "bunkr" or u.netloc == BUNKR_MIRROR or "CERTIFICATE" not in str(e):
+            raise
+        return fetch_page(u._replace(netloc=BUNKR_MIRROR).geturl())
 
 
 def album_files(url):
