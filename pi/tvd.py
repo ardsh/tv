@@ -12,7 +12,7 @@ Verbs: find, fetch, play, remember (docs/pi/01-domain.md).
 
 Everything tvd knows is in GET /status or a file under state/.
 """
-import fcntl, hashlib, json, math, os, re, shutil, signal, socket, string, struct, subprocess, sys, threading, time
+import fcntl, hashlib, html, json, math, os, re, shutil, signal, socket, string, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -399,12 +399,27 @@ def link_how(url):
     k = LINKS.get(url)
     if not k or time.time() - k["at"] > LINK_TTL:
         return None
+    if k["how"] == "file":                # a whole file: mpv itself, with the page's Referer (it can seek)
+        return k["media"]
     return url if k["how"] == "direct" else f"http://127.0.0.1:{PORT}/relay/{k['rid']}/pl/0.m3u8?u={quote(k['media'], safe='')}"
 
 
 def find_link(url):
-    """Work out how to play a page (slow: seconds to a minute). yt-dlp first; else the browser."""
+    """Work out how to play a page (slow: seconds to a minute). yt-dlp first (a file-sharing
+    site's page: the address in the page instead); else the browser."""
+    site, _ = file_host(url)
+    if site:
+        try:
+            found = page_media(url)
+        except (OSError, ValueError):
+            found = None
+        if found:
+            LINKS[url] = {"how": "file", **found, "at": time.time()}
+            event("link.found", page=url, media=found["media"][:200], host=urlparse(found["media"]).netloc, via="page")
+            return
     try:
+        if site:
+            raise OSError("yt-dlp doesn't know it")
         r = subprocess.run(["/usr/local/bin/yt-dlp", "--simulate", "--quiet", "--no-warnings", "--no-playlist",
                             "--socket-timeout", "10", url], capture_output=True, text=True, timeout=40)
         if r.returncode == 0:
@@ -442,6 +457,10 @@ def find_link(url):
     found = json.loads(lines[-1]) if lines else {"error": (err or "the browser failed").strip()[-200:]}
     if found.get("error"):
         raise LookupError(found["error"])
+    if not re.search(r"(?i)\.(m3u8|mpd)(\?|#|$)", found["media"]):    # a whole file: the relay holds pieces, not films
+        LINKS[url] = {"how": "file", "media": found["media"], "headers": found.get("headers") or {}, "at": time.time()}
+        event("link.found", page=url, media=found["media"][:200], host=urlparse(found["media"]).netloc)
+        return
     rid = hashlib.sha1(f"{url}{time.time()}{os.urandom(8)}".encode()).hexdigest()[:20]
     RELAYS[rid] = {"headers": found.get("headers") or {}, "page": url}
     LINKS[url] = {"how": "relay", "rid": rid, "media": found["media"], "at": time.time()}
@@ -516,6 +535,105 @@ def undisguise(data):
     return data
 
 
+# File-sharing sites (2026-10-23: bunkr, filester): a file's page names one file, an album's
+# page lists file pages. An album plays as a playlist of its videos (ALBUMS, kept in
+# state/albums.json so a resumed one still knows what's next); a file's address is read
+# from its page when it's there (cheap), else the browser finds it like any page's video.
+FILE_HOSTS = {   # name: (host, a file page's path, a link to one in a page)
+    "bunkr": (re.compile(r"(?i)^https?://([^/]*\.)?bunkr+[a-z0-9-]*\.[a-z]{2,}/"), re.compile(r"^/(f|v)/[^/]+/?$"),
+              re.compile(r'href="((?:https?://[^"/]+)?/(?:f|v)/[^"/?#]+)"')),
+    "filester": (re.compile(r"(?i)^https?://([^/]*\.)?filester\.[a-z]{2,}/"), re.compile(r"^/d/[^/]+/?$"),
+                 re.compile(r'href="((?:https?://[^"/]+)?/d/[^"/?#]+)"')),
+}
+VIDEO_EXTS = ("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "wmv", "flv", "mpg", "mpeg", "3gp")
+NAME_RE = re.compile(r">\s*([^<>]{1,200}?\.([A-Za-z0-9]{2,4}))\s*<")
+BROWSER_UA = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
+ALBUMS = None                           # album page -> {"at", "items": [{"url", "name"}]}
+
+
+def file_host(url):
+    """(site, is a single file's page) for a file-sharing site's link, else (None, False)."""
+    if MEDIA_URL_RE.search(urlparse(url).path):
+        return None, False                  # the video file itself, not a page
+    for site, (host, file_path, _) in FILE_HOSTS.items():
+        if host.match(url):
+            return site, bool(file_path.match(urlparse(url).path))
+    return None, False
+
+
+def fetch_page(url):
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read(4 << 20).decode("utf-8", "replace"), r.geturl()
+
+
+def album_files(url):
+    """The videos an album page lists, in its order: [{"url", "name"}]. A file whose name
+    says it's a picture or an archive is left out; one without a name is kept."""
+    site, _ = file_host(url)
+    page, final = fetch_page(url)
+    links = list(FILE_HOSTS[site][2].finditer(page))
+    out, seen = [], set()
+    for i, m in enumerate(links):
+        u = urllib.parse.urljoin(final, html.unescape(m[1]))
+        if u in seen:
+            continue
+        seen.add(u)
+        chunk = page[m.end(): links[i + 1].start() if i + 1 < len(links) else m.end() + 3000]
+        n = NAME_RE.search(chunk)
+        if n and n[2].lower() not in VIDEO_EXTS:
+            continue
+        out.append({"url": u, "name": html.unescape(n[1]).strip() if n else urlparse(u).path.rstrip("/").rsplit("/", 1)[-1]})
+    return out
+
+
+def albums():
+    global ALBUMS
+    if ALBUMS is None:
+        ALBUMS = read_json("albums.json", {})
+    return ALBUMS
+
+
+def remember_album(url, items):
+    a = albums()
+    a[url] = {"at": now(), "items": items}
+    for old in sorted(a, key=lambda k: a[k]["at"])[:-30]:      # the last 30 albums
+        a.pop(old)
+    write_json("albums.json", a)
+
+
+def album_of(url):
+    """The album (its items) a file page was played from, else []."""
+    for al in sorted(albums().values(), key=lambda v: v["at"], reverse=True):
+        if any(it["url"] == url for it in al["items"]):
+            return al["items"]
+    return []
+
+
+def page_media(url):
+    """A file page's video address, if the page itself says it (a <video>/<source>, og:video,
+    or a link to a video file), checked by asking the host for its first byte."""
+    page, final = fetch_page(url)
+    found = re.findall(r'<(?:video|source)\b[^>]*?\ssrc="([^"]+)"', page)
+    for tag in re.findall(r"<meta\b[^>]*>", page):
+        if re.search(r'(?:property|name)="og:video(?::url|:secure_url)?"', tag):
+            found += re.findall(r'content="([^"]+)"', tag)
+    found += [m[0] for m in re.finditer(r'["\'](https?://[^"\'\s<>]+?\.(?:%s)(?:\?[^"\'\s<>]*)?)["\']' % "|".join(VIDEO_EXTS), page)]
+    for u in dict.fromkeys(urllib.parse.urljoin(final, html.unescape(x)) for x in found):
+        if not u.startswith("http"):
+            continue
+        req = urllib.request.Request(u, headers={"User-Agent": BROWSER_UA, "Referer": final, "Range": "bytes=0-0"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                ctype = r.headers.get("Content-Type") or ""
+                if ctype.startswith("video/") or (ctype.startswith(("application/octet-stream", "binary/"))
+                                                  and urlparse(r.geturl()).path.lower().endswith(VIDEO_EXTS)):
+                    return {"media": r.geturl(), "headers": {"Referer": final, "User-Agent": BROWSER_UA}}
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def locate(key):
     """Item key -> what mpv opens. A library file, else a live fetch (through our
     own /stream, which waits for pieces instead of handing mpv zeros), else a URL."""
@@ -531,7 +649,7 @@ def locate(key):
 
 def item_name(key, fallback=None):
     if key.startswith("url:"):
-        return fallback or key[4:]
+        return next((it["name"] for it in album_of(key[4:]) if it["url"] == key[4:]), None) or fallback or key[4:]
     return pretty_name(key[5:])
 
 
@@ -557,6 +675,9 @@ def playlist(key):
     """What key plays in the middle of: its show's episodes in order, else (2026-10-21)
     every video in its folder by path, a folder of lessons or clips being a playlist.
     [] for a film on its own, or one in the Pi's own films folder."""
+    if key.startswith("url:"):              # a file from an album: the album's videos (2026-10-23)
+        items = ["url:" + it["url"] for it in album_of(key[4:])]
+        return items if len(items) > 1 else []
     eps = show_episodes(key)
     if eps or not key.startswith("file:"):
         return eps
@@ -708,11 +829,17 @@ class Player:
                 self.marks.setdefault(key, {})["name"] = name
             self.session = {"state": "paused" if paused else "playing", "key": key, "name": name,
                             "position": start, "duration": mark.get("duration"),
-                            "paused": paused, "queue": following_episodes(key) if key.startswith("file:") else []}
+                            "paused": paused, "queue": following_episodes(key)}
             self._save_session()
         relay = "/relay/" in path
+        whole = LINKS.get(key[4:], {}) if key.startswith("url:") and LINKS.get(key[4:], {}).get("how") == "file" else None
+        extra = ",ytdl=no" if relay else ""
+        if whole:                          # the host wants the page's Referer (%n% quotes a value with commas)
+            h = whole.get("headers") or {}
+            extra = ",ytdl=no" + "".join(f",{o}=%{len(v.encode())}%{v}" for o, v in
+                                         (("referrer", h.get("Referer")), ("user-agent", h.get("User-Agent"))) if v)
         self.mpv.cmd("loadfile", path, "replace", -1, f"start={start:.1f},pause={'yes' if paused else 'no'},aid=auto,sid=auto,sub-delay=0"
-                     + (",ytdl=no" if relay else ""))
+                     + extra)
         # ^ every file starts clean: a track or timing picked on the last one must not carry
         #   over (mpv keeps them otherwise); this file's own choice comes back in _attach_subs
         if wake:                       # TV power/input only on behalf of a person (04-agent.md)
@@ -980,6 +1107,33 @@ class Player:
     def _play_page(self, key, why, start, wake, name, paused):
         url = key[4:]
         host = urlparse(url).netloc
+        site, one_file = file_host(url)
+        if site and not one_file:              # an album: its videos, as a playlist
+            try:
+                self.mpv.cmd("show-text", f"Opening the album on {host}…", 20000)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                items = album_files(url)
+            except (OSError, ValueError) as e:
+                items, err = [], f"couldn't open it: {e}"
+            else:
+                err = "no videos in it" if not items else None
+            if err:
+                self.link_error = {"url": url, "error": err, "at": now()}
+                event("link.failed", page=url, error=err)
+                try:
+                    self.mpv.cmd("show-text", f"Album on {host}: {err}", 6000)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+            remember_album(url, items)
+            event("link.album", page=url, videos=len(items))
+            first = "url:" + items[0]["url"]
+            r = self.play(first, why=f"{why} (album, {len(items)} videos)", wake=wake, name=items[0]["name"])
+            if not r.get("queued"):
+                self.cec._osd(f"Album · {len(items)} videos\n{items[0]['name']}", 3000)
+            return
         if mem_available_mb() < SNIFF_CAP_MB + SNIFF_ABORT_MB and self.session.get("state") in ("playing", "paused"):
             self.ctl("stop")                   # it's being replaced anyway, and the browser needs mpv's memory
             time.sleep(1.5)
@@ -997,6 +1151,10 @@ class Player:
                 self.mpv.cmd("show-text", f"Couldn't find a video on {host}\n{e}", 6000)
             except Exception:  # noqa: BLE001
                 pass
+            after = following_episodes(key)
+            if why == "auto-next" and after:   # one album video gone: on to the next
+                time.sleep(4)
+                threading.Thread(target=self.play, args=(after[0], "auto-next", None, False), daemon=True).start()
             return
         finally:
             self.link_busy = None
@@ -1005,7 +1163,7 @@ class Player:
             self.mpv.cmd("show-text", "", 1)
         except Exception:  # noqa: BLE001
             pass
-        self.play(key, why=why, start=start, wake=wake, name=name or host, paused=paused)
+        self.play(key, why=why, start=start, wake=wake, name=name or item_name(key, host), paused=paused)
 
     def resume_last(self, why):
         """Couch shortcut: OK/Play with nothing on resumes Continue Watching #1."""

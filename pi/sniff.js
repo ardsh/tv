@@ -67,6 +67,19 @@ function send(method, params = {}, sessionId) {
 }
 let pageSession = null;
 const candidates = [];
+const sent = new Map();                 // request id -> the headers it went with (for a video known by its type)
+const keep = (h) => {
+  const pick = (k) => h[k] || h[k.toLowerCase()];
+  return Object.fromEntries([["Referer", pick("Referer")], ["Origin", pick("Origin")], ["User-Agent", pick("User-Agent")]]
+    .filter(([, v]) => v));
+};
+function found(u, frame, headers) {
+  if (candidates.some((c) => c.media === u)) return;
+  candidates.push({ media: u, frame, headers });
+  const best = candidates.find((c) => /\.(m3u8|mpd)/i.test(c.media));
+  if (best) setTimeout(() => finish(best), 1500);                        // a moment for a master playlist to show up first
+  else setTimeout(() => finish(candidates[0]), 6000);
+}
 ws.onmessage = async (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); return; }
@@ -85,15 +98,15 @@ ws.onmessage = async (m) => {
     send("Page.handleJavaScriptDialog", { accept: false }, sid);
   } else if (d.method === "Network.requestWillBeSent") {
     const r = d.params.request, u = r.url;
-    if (!/^https?:/.test(u) || NOISE.test(u) || !MEDIA.test(u)) return;
-    const h = r.headers || {};
-    const pick = (k) => h[k] || h[k.toLowerCase()];
-    candidates.push({ media: u, frame: d.params.documentURL,
-      headers: Object.fromEntries([["Referer", pick("Referer")], ["Origin", pick("Origin")], ["User-Agent", pick("User-Agent")]]
-        .filter(([, v]) => v)) });
-    const best = candidates.find((c) => /\.(m3u8|mpd)/i.test(c.media));      // a playlist beats a file
-    if (best) setTimeout(() => finish(best), 1500);                        // a moment for a master playlist to show up first
-    else if (/\.(mp4|m4v|webm|mkv)/i.test(u)) setTimeout(() => finish(candidates[0]), 6000);
+    if (!/^https?:/.test(u) || NOISE.test(u)) return;
+    sent.set(d.params.requestId, { headers: keep(r.headers || {}), frame: d.params.documentURL });
+    if (sent.size > 400) sent.delete(sent.keys().next().value);
+    if (MEDIA.test(u)) found(u, d.params.documentURL, keep(r.headers || {}));
+  } else if (d.method === "Network.responseReceived") {
+    // a video whose address doesn't say so (file hosts: /d/abc, /file/123): known by its type
+    const r = d.params.response, mt = (r.mimeType || "").toLowerCase(), was = sent.get(d.params.requestId);
+    if (!was || NOISE.test(r.url) || !/^video\/|mpegurl|dash\+xml/.test(mt)) return;
+    found(r.url + (/mpegurl/.test(mt) && !/\.m3u8/i.test(r.url) ? "#.m3u8" : ""), was.frame, was.headers);
   }
 };
 
