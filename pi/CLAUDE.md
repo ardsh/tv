@@ -117,8 +117,8 @@ journalctl -u tvd -u mpv -n 50
   Rows are kept in `state/browse*.json`: Browse opens at once from them and refreshes in
   the background after an hour; `warm_browse` fetches rows + first posters at start, every 6 h.
 - TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Five items (2026-10-22), plus Episodes/Subtitles/Audio while something plays: Continue watching (+ "Pick another episode…"), Search (keyboard → sources →
-  Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Browse (Popular & new · By genre), Library (⬇ Downloads on top while any; the Pi's own, then each disk: shows → episode list, films by path under folder headings), Settings (Wi-Fi: scan, join with a password · Sound · TV box
-  (info, Restart, Shut down). Drawn with mpv `osd-overlay` id 61. The keyboard is one
+  Play/Download; a season's first item "⬇ Whole season N…" lists season packs), Browse (Popular & new · By genre), Library (⬇ Downloads on top while any; the Pi's own, then each disk: shows → episode list, films by path under folder headings), Settings (Wi-Fi: scan, join with a password · Sound · Restart ·
+  Shut down; the box's vitals as the page's note — the TV box page went 2026-10-23). Drawn with mpv `osd-overlay` id 61. The keyboard is one
   10-column grid (`kb_rows`: letters 1 column, the bottom keys 2), so ▲▼ keep the column;
   Search shows live results to the right (▶ off the right edge goes into them). Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.

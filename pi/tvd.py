@@ -3985,11 +3985,22 @@ class TvMenu:
         ])
 
     def settings_page(self):
+        """Wi-Fi, Sound, Restart, Shut down, with the box's vitals as the note (the TV box
+        page held only Restart and Shut down; folded in 2026-10-23)."""
+        h = health(self.player.mpv.connected.is_set(), self.cec)
+        st = os.statvfs(ROOT)
+        net = read_json("net.json", {})
+        note = "\n".join([
+            f"Internet: {'yes' if NET.get('ok') else 'no'}   ·   phone remote: {NET.get('addr') or '—'}",
+            f"Temperature {h.get('tempC')} °C   ·   free space {fmt_size(st.f_bavail * st.f_frsize)}",
+        ])
         self.push(Screen("Settings", [
-            item("Wi-Fi", self.wifi_page, right=read_json("net.json", {}).get("wifi") or ""),
+            item("Wi-Fi", self.wifi_page, right=net.get("wifi") or ""),
             item("Sound", self.sound_page),
-            item("TV box", self.box_page, right="restart, shut down"),
-        ]))
+            item("Restart", lambda: self.confirm("Restart the TV box?", "Restart", lambda: power("reboot"))),
+            item("Shut down", lambda: self.confirm("Shut down the TV box?", "Shut down", lambda: power("off"),
+                                                   note="To turn it back on, press the button on the Pi")),
+        ], note=note))
 
     # subtitles + audio language for what's playing
     def _tracks(self, kind):
@@ -4435,23 +4446,6 @@ class TvMenu:
         """Do it off the remote thread (a Bluetooth connect takes seconds), then redraw the page."""
         self.stack.pop()
         self.load("Sound", lambda: (fn(), self._sound_screen())[1], note="One moment…")
-
-    # TV box
-    def box_page(self):
-        h = health(self.player.mpv.connected.is_set(), self.cec)
-        st = os.statvfs(ROOT)
-        net = read_json("net.json", {})
-        note = "\n".join([
-            f"Wi-Fi: {net.get('wifi') or '—'}   ·   internet: {'yes' if NET.get('ok') else 'no'}",
-            f"Phone remote: {NET.get('addr') or '—'}",
-            f"Temperature {h.get('tempC')} °C   ·   free space {fmt_size(st.f_bavail * st.f_frsize)}",
-        ])
-        self.push(Screen("TV box", [
-            item("Restart", lambda: self.confirm("Restart the TV box?", "Restart", lambda: power("reboot"))),
-            item("Shut down", lambda: self.confirm("Shut down the TV box?", "Shut down", lambda: power("off"),
-                                                   note="To turn it back on, press the button on the Pi")),
-            item("Back", self.pop),
-        ], note=note))
 
     def confirm(self, title, verb, fn, note=None):
         def yes():
