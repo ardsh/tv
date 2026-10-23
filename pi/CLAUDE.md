@@ -89,6 +89,10 @@ journalctl -u tvd -u mpv -n 50
 - Episodes from the remote: while an episode plays ▲/▼ = previous/next episode (OSD says
   which), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
+  Its second item "⬇ Every season & episode…" (2026-10-23, `TvMenu.all_seasons`) opens the
+  show's catalog page (matched via `lib_id`; no match yet → a search for its name): seasons
+  say "N of M here", a season lists what's on the TV / a disk / downloading, the rest get
+  sources, and "⬇ Whole season N…" gets packs.
   Episode order is the show's (`show_episodes`, by show_dir), not the folder's. What's
   "next" ignores an episode opened for under 30 s (2026-10-14: 4 s of S01E04 offered S01E05).
 - Folders play as playlists (`playlist()`): a video that isn't an episode queues the rest of

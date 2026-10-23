@@ -4219,6 +4219,8 @@ class TvMenu:
                 what = {"resume": "Continue", "next": "Next", "start": "Start"}[n["kind"]]
                 items.append(item(f"▶ {what} {ep_code(n)}", lambda k=n["key"]: self.play(k),
                                   right=f"from {fmt_time(n['position'])}" if n["kind"] == "resume" else ""))
+            items.append(item("⬇ Every season & episode…", lambda: self.all_seasons(sh, tid),
+                              right="get the ones not here"))
             for e in sh["episodes"]:
                 if e["season"] != season:
                     season = e["season"]
@@ -4239,6 +4241,15 @@ class TvMenu:
             s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.episodes_page(ref, s.sel))
             return s
         self.load("Episodes", page)
+
+    def all_seasons(self, sh, tid):
+        """From a show in the library to its catalog page: every season, the episodes not
+        here yet one by one or as a season pack. Matched once in the background (lib_id);
+        until then (or with no match) it's a search for the show's name."""
+        tid = tid or lib_id(sh["dir"], sh["episodes"][0]["key"])
+        if tid:
+            return self.title_page({"id": tid, "type": "series", "name": sh["name"]})
+        self.search(sh["name"])
 
     # search → title → (season → episode) → source → play / download
     def _suggest(self, q):
@@ -4263,8 +4274,11 @@ class TvMenu:
             t = CATALOG.title(tid, kind, self.player.marks)
             if kind == "series":
                 seasons = sorted({e["season"] for e in t.get("episodes", [])})
-                return Screen(t["name"], [item(f"Season {n}", lambda n=n, t=t: self.season_page(t, tid, n),
-                                               right=f"{sum(e['season'] == n for e in t['episodes'])} episodes")
+                def count(n):
+                    eps = [e for e in t["episodes"] if e["season"] == n]
+                    have = sum(bool((e.get("local") or {}).get("key")) and not e["local"].get("skip") for e in eps)
+                    return f"{have} of {len(eps)} here" if have else f"{len(eps)} episodes"
+                return Screen(t["name"], [item(f"Season {n}", lambda n=n, t=t: self.season_page(t, tid, n), right=count(n))
                                           for n in seasons], note=(t.get("description") or "")[:150], hint="No episodes listed")
             items = []
             if (t.get("local") or {}).get("key"):
@@ -4279,10 +4293,12 @@ class TvMenu:
         for e in t["episodes"]:
             if e["season"] != n:
                 continue
-            local = (e.get("local") or {}).get("key")
+            local = (e.get("local") or {}).get("key") if not (e.get("local") or {}).get("skip") else None
             label = f"{e['episode']}. {e.get('name') or ''}".strip()
             if local:
-                items.append(item(label, lambda k=local: self.play(k), right="on the TV"))
+                where = "downloading" if (e["local"].get("state") or "done") != "done" else \
+                    f"on {local[6:].split('/', 1)[0]}" if local.startswith("file:@") else "on the TV"
+                items.append(item(label, lambda k=local: self.play(k), right=where))
             else:
                 items.append(item(label, lambda e=e: self.sources_page(f"{t['name']} S{n:02d}E{e['episode']:02d}", tid, n, e["episode"])))
         self.push(Screen(f"{t['name']} · Season {n}", items))
