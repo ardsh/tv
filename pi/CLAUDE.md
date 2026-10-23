@@ -78,8 +78,8 @@ journalctl -u tvd -u mpv -n 50
   green/yellow = speaker volume −/+ (PipeWire sink: the JBL's own volume when
   connected), red = mute, blue = TV ↔ Bluetooth speaker. Numbers never move you
   somewhere you can't come back from: playing → 0 back to where I was (toggles),
-  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → any
-  number shows Continue Watching, a number while that list is up plays it.
+  1 subtitles, 2 audio language (never off), 3 info, 4/6 subtitles earlier/later, 5 menu (its Subtitles page: ◀ ▶ timing); blank screen → 5 opens
+  the menu (2026-10-23), any other number shows Continue Watching, a number while that list is up plays it.
 - Episodes from the remote: while an episode plays ▲/▼ = previous/next episode (OSD says
   which), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
@@ -95,8 +95,8 @@ journalctl -u tvd -u mpv -n 50
 - Browse on the TV (menu → "Browse — popular films & series" / "Browse by genre"):
   Stremio-style rows of posters from the same catalogs as the phone (`CATALOG.discover`),
   ◀▶ along a row, ▲▼ rows, OK → the title's seasons/sources. Posters: fetched by
-  `PosterFetcher`, ffmpeg → raw BGRA 240×360 (2 rows × 5) in `state/posters/`, shown with mpv
-  `overlay-add` ids 1–10 (drawn above the menu's ASS layer); cleared on any other screen.
+  `PosterFetcher`, ffmpeg → raw BGRA 240×360 (2 rows × 7) in `state/posters/`, shown with mpv
+  `overlay-add` ids 1–14 (drawn above the menu's ASS layer); cleared on any other screen.
   Rows are kept in `state/browse*.json`: Browse opens at once from them and refreshes in
   the background after an hour; `warm_browse` fetches rows + first posters at start, every 6 h.
 - TV menu (remote only, `TvMenu` in tvd): ↑/↓ on the blank screen; while playing 5, or hold OK ~2 s. Five items (2026-10-22), plus Episodes/Subtitles/Audio while something plays: Continue watching (+ "Pick another episode…"), Search (keyboard → sources →

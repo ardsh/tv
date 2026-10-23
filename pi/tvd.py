@@ -3284,7 +3284,7 @@ CATALOG = None
 # mpv draws images given as raw BGRA files (overlay-add), on top of the menu's ASS layer
 # (osd.c renders OSDTYPE_EXTERNAL2 after EXTERNAL). Each poster is fetched once, scaled
 # and converted with ffmpeg, and kept under state/posters/.
-POSTER_W, POSTER_H = 240, 360          # 2 rows of 5 (2026-10-22: 3 rows of 10 were too small)
+POSTER_W, POSTER_H = 240, 360          # 2 rows of 7 (2026-10-22/23: 3 rows of 10 were too small)
 POSTERS = f"{STATE}/posters"
 
 
@@ -3549,7 +3549,7 @@ class TvMenu:
         return ev
 
     # -- poster rows (Browse): 3 rows of 10 on screen, ▲▼ rows, ◀▶ along a row, OK opens
-    P_COLS, P_ROWS, P_X0, P_Y0, P_STEP, P_ROW_H = 5, 2, 260, 160, 290, 422
+    P_COLS, P_ROWS, P_X0, P_Y0, P_STEP, P_ROW_H = 7, 2, 54, 160, 262, 422
 
     def _show_posters(self, want):
         """want: {overlay id: (file, x, y)}. Sends only what changed."""
@@ -3566,7 +3566,7 @@ class TvMenu:
         self.shown_posters = dict(want)
 
     def _draw_posters(self, s):
-        x0, x1, y0, y1 = 50, 1870, 30, 1050
+        x0, x1, y0, y1 = 20, 1900, 30, 1050      # nearly full width: 7 posters a row (2026-10-23)
         ev = [f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H101010&\\1a&H10&\\p1}}m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}",
               f"{{\\an7\\pos({self.P_X0},{y0 + 22})\\fs46\\b1\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(s.title)}"]
         want = {}
@@ -4649,8 +4649,8 @@ class Cec:
     def _digit(self, p, n, playing):
         """Numbers never move you anywhere you can't come back from (2026-10-10).
         Playing: 0 back to where I was, 1 subtitles, 2 audio language, 3 info,
-        4/6 subtitle timing, 5 the menu. Blank screen: any number shows Continue Watching; a
-        number pressed while that list is up plays that item."""
+        4/6 subtitle timing, 5 the menu. Blank screen: 5 the menu, any other number shows
+        Continue Watching; a number pressed while that list is up plays that item."""
         if playing:
             if n == 0:
                 self._osd(p.back(), 2500)
@@ -4665,6 +4665,9 @@ class Cec:
             elif n == 5 and self.menu:            # the menu while playing: Subtitles is on top (2026-10-10)
                 self.menu.open()
             return
+        listed = time.time() - getattr(self, "menu_at", 0) < 10    # the Continue list is on screen
+        if n == 5 and self.menu and not listed:  # 5 is the menu, blank screen or not (2026-10-23)
+            return self.menu.open()
         cont = p.continue_list()[:9]
         if not cont:
             return self._osd("Nothing to continue — find something on the phone"
