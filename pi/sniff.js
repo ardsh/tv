@@ -101,7 +101,8 @@ ws.onmessage = async (m) => {
     if (!/^https?:/.test(u) || NOISE.test(u)) return;
     sent.set(d.params.requestId, { headers: keep(r.headers || {}), frame: d.params.documentURL });
     if (sent.size > 400) sent.delete(sent.keys().next().value);
-    if (MEDIA.test(u)) found(u, d.params.documentURL, keep(r.headers || {}));
+    // the path, not the query: bunkr asks glb-apisign…/sign?path=…mp4 for a token first (JSON)
+    if (MEDIA.test(new URL(u).pathname)) found(u, d.params.documentURL, keep(r.headers || {}));
   } else if (d.method === "Network.responseReceived") {
     // a video whose address doesn't say so (file hosts: /d/abc, /file/123): known by its type
     const r = d.params.response, mt = (r.mimeType || "").toLowerCase(), was = sent.get(d.params.requestId);

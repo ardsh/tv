@@ -397,7 +397,7 @@ def link_how(url):
     if MEDIA_URL_RE.search(urlparse(url).path) or YTDL_HOSTS_RE.match(url):
         return url
     k = LINKS.get(url)
-    if not k or time.time() - k["at"] > LINK_TTL:
+    if not k or time.time() - k["at"] > k.get("ttl", LINK_TTL):
         return None
     if k["how"] == "file":                # a whole file: mpv itself, with the page's Referer (it can seek)
         return k["media"]
@@ -411,7 +411,7 @@ def find_link(url):
     if site:
         try:
             found = page_media(url)
-        except (OSError, ValueError):
+        except (OSError, ValueError, KeyError):
             found = None
         if found:
             LINKS[url] = {"how": "file", **found, "at": time.time()}
@@ -458,7 +458,8 @@ def find_link(url):
     if found.get("error"):
         raise LookupError(found["error"])
     if not re.search(r"(?i)\.(m3u8|mpd)(\?|#|$)", found["media"]):    # a whole file: the relay holds pieces, not films
-        LINKS[url] = {"how": "file", "media": found["media"], "headers": found.get("headers") or {}, "at": time.time()}
+        LINKS[url] = {"how": "file", "media": found["media"], "headers": found.get("headers") or {}, "at": time.time(),
+                      **({"ttl": 3600} if site else {})}    # file hosts sign their addresses for a while (bunkr: ~2 h)
         event("link.found", page=url, media=found["media"][:200], host=urlparse(found["media"]).netloc)
         return
     rid = hashlib.sha1(f"{url}{time.time()}{os.urandom(8)}".encode()).hexdigest()[:20]
@@ -620,9 +621,27 @@ def album_of(url):
     return []
 
 
+def filester_media(url):
+    """filester's own player asks POST /v2/api/public/view {file_slug} for a 30-minute token,
+    then plays <server>/v2/<file>?token=… (file_dl.js, 2026-10-23); so do we."""
+    u = urlparse(url)
+    slug = u.path.rstrip("/").rsplit("/", 1)[-1]
+    req = urllib.request.Request(f"{u.scheme}://{u.netloc}/v2/api/public/view", data=json.dumps({"file_slug": slug}).encode(),
+                                 headers={"User-Agent": BROWSER_UA, "Content-Type": "application/json", "Referer": url})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        d = json.load(r)
+    if not d.get("token") or not d.get("file"):
+        return None
+    base = d.get("server") or "https://cn1.filester.me"
+    return {"media": f"{base}/v2/{d['file']}?token={quote(d['token'], safe='')}",
+            "headers": {"Referer": url, "User-Agent": BROWSER_UA}, "ttl": max(60, (d.get("expires_in") or 1800) - 120)}
+
+
 def page_media(url):
     """A file page's video address, if the page itself says it (a <video>/<source>, og:video,
     or a link to a video file), checked by asking the host for its first byte."""
+    if file_host(url)[0] == "filester":
+        return filester_media(url)
     page, final = fetch_page(url)
     found = re.findall(r'<(?:video|source)\b[^>]*?\ssrc="([^"]+)"', page)
     for tag in re.findall(r"<meta\b[^>]*>", page):
@@ -1280,6 +1299,19 @@ class Player:
                         self.session = {"state": "stopped", "last": s.get("key")}
                         self._save_session()
                     return
+                key = s.get("key") or ""
+                if key.startswith("url:") and LINKS.get(key[4:], {}).get("how") == "file" and (
+                        ev.get("reason") == "error" or (ev.get("reason") == "eof" and (s.get("duration") or 0)
+                                                        and (s.get("position") or 0) < s["duration"] - 120)):
+                    # a file host's address gave out mid-film (its token expired: a long pause, a
+                    # seek after 30 min): a fresh one, from where we were; once a minute at most
+                    LINKS.pop(key[4:], None)
+                    self._mark_current(final=True)
+                    if time.time() - getattr(self, "relinked_at", 0) > 60:
+                        self.relinked_at = time.time()
+                        event("link.renew", key=key, position=round(s.get("position") or 0))
+                        threading.Thread(target=self.play, args=(key, "the link expired: a fresh one", None, False), daemon=True).start()
+                        return
                 if ev.get("reason") == "eof" and s.get("key"):
                     key = s["key"]
                     pos, dur = s.get("position") or 0, s.get("duration") or 0
@@ -4136,6 +4168,10 @@ class TvMenu:
             show = show_dir(p.session.get("key") or "")
             if show:                             # an episode: its show's list, right here
                 now.insert(0, item("Episodes", lambda: self.episodes_page(show), right=p.session.get("name") or ""))
+            elif playlist(p.session.get("key") or ""):   # an album's or a folder's videos (2026-10-23)
+                album = (p.session.get("key") or "").startswith("url:")
+                now.insert(0, item("This album" if album else "This folder", self.playlist_page,
+                                   right=p.session.get("name") or ""))
         # Five things on a blank screen (2026-10-22: thirteen was too many): what's on,
         # then Continue / Search / Browse / Library / Settings; the rest one level down.
         # Back (or 5) on this page closes the menu.
@@ -4456,6 +4492,22 @@ class TvMenu:
         if tid:
             return self.title_page({"id": tid, "type": "series", "name": sh["name"]})
         self.search(sh["name"])
+
+    def playlist_page(self):
+        """What's playing's album / folder, in order, opened on the one playing; OK plays one."""
+        p = self.player
+        cur = p.session.get("key") or ""
+        keys = playlist(cur)
+        items = []
+        for i, k in enumerate(keys, 1):
+            m = p.marks.get(k) or {}
+            right = "▶ playing" if k == cur else "✓ watched" if m.get("finished") else \
+                fmt_time(m["position"]) if (m.get("position") or 0) > 30 else ""
+            items.append(item(f"{i:>2}.  {item_name(k)}", lambda k=k: self.play(k), right=right))
+        s = Screen("This album" if cur.startswith("url:") else "This folder", items, hint="Nothing else here",
+                   note="▲ ▼ while it plays: previous / next")
+        s.sel = keys.index(cur) if cur in keys else 0
+        self.push(s)
 
     # search → title → (season → episode) → source → play / download
     def _suggest(self, q):
