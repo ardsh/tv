@@ -82,6 +82,13 @@ journalctl -u tvd -u mpv -n 50
   the menu (2026-10-23), any other number shows Continue Watching, a number while that list is up plays it.
 - ⏪/⏩ (2026-10-23): 1 min a press, doubling while pressed again within 2.5 s (2, 4, 8, max
   10 min), held = 10 min steps ~2/s (`Cec._big_seek`); ◀ ▶ stay 10 s (30/60 s when held).
+- ◀ ▶ with text subtitles on (2026-10-23, `sub_line_jump`): a tap goes to the next line's start /
+  back to the start of the line showing (or the one before), if that's within 30 s; else the
+  usual 10 s. ffprobe reads only the ~30 s window of subtitle packets (~0.1–0.2 s; the whole
+  file took 4–17 s); honours sub-delay; picture subs (PGS) and URL streams seek normally.
+- Continue watching: ■ Stop on the menu's Continue watching page takes the selected one off
+  the list (`Player.hide_continue`, `state/continue-hidden.json`: key → its updatedAt then);
+  its place is kept, and it's back once watched again. Elsewhere ■ still stops.
 - Shortcuts (2026-10-23): blank screen ▶ = Browse (Popular & new), ◀ = Search; while playing
   7 = Browse, 8 = Search, 9 = Library — each opens inside the menu, so Back is the main menu.
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after

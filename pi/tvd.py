@@ -662,6 +662,7 @@ class Player:
         self.cec = cec
         self.lock = threading.RLock()
         self.marks = read_json("marks.json", {})
+        self.hidden = read_json("continue-hidden.json", {})   # key -> its updatedAt when taken off Continue
         self.session = read_json("session.json", {"state": "stopped"})
         self.volume = self.session.pop("volume", 100)   # survives mpv restarts
         self.last_flush = 0
@@ -1178,8 +1179,20 @@ class Player:
             if n and n["kind"] == "next" and n["key"] not in have:
                 items.append({"key": n["key"], "name": item_name(n["key"]), "position": 0, "duration": None,
                               "updatedAt": sh["updatedAt"], "next": True})
+        items = [i for i in items if (i["updatedAt"] or "") > self.hidden.get(i["key"], "")]
         items.sort(key=lambda i: i["updatedAt"] or "", reverse=True)
         return items[:12]
+
+    def hide_continue(self, key):
+        """Off the Continue Watching list (remote ■, 2026-10-23). The place in it is kept,
+        and it's back once it's watched again (a newer updatedAt) or the show moves on."""
+        c = next((c for c in self.continue_list() if c["key"] == key), None)
+        if not c:
+            return
+        with self.lock:
+            self.hidden[key] = c["updatedAt"] or now()
+            write_json("continue-hidden.json", self.hidden)
+        event("continue.hidden", key=key)
 
     def set_watched(self, key, watched):
         with self.lock:
@@ -3459,6 +3472,7 @@ class Screen:
         self.suggest, self.results, self.rsel, self.in_results, self.gen = None, None, 0, False, 0
         self.done_label = "Done"
         self.on_lr = None                       # left/right do this instead of paging
+        self.on_stop = None                     # ■ does this here (else it stops the film)
         self.rebuild = None                     # fn() redrawing this page after a change under it
 
 
@@ -3777,6 +3791,10 @@ class TvMenu:
         with self.lock:
             if not self.stack:
                 return False
+            if name == "stop" and self.stack[-1].on_stop:
+                self.last_key = time.time()
+                self.stack[-1].on_stop()
+                return True
             if name not in ("up", "down", "left", "right", "ok", "ok_held", "back") and not (name or "").isdigit():
                 return False                    # colour + media keys keep their jobs
             self.last_key = time.time()
@@ -4091,7 +4109,7 @@ class TvMenu:
         self.close()
         self.player.play(key, why="remote menu", start=start)
 
-    def continue_page(self):
+    def continue_page(self, sel=0):
         cont = self.player.continue_list()
         items = [item(c["name"], lambda k=c["key"]: self.play(k), right=cont_right(c),
                       more=lambda k=c["key"], n=c["name"]: self.item_options(k, n)) for c in cont]
@@ -4102,8 +4120,17 @@ class TvMenu:
                 self.push(Screen("Which show?", [item(sh["name"], lambda d=sh["dir"]: self.episodes_page(d),
                                                       right=f"{len(sh['episodes'])} ep.") for sh in shows]))
             items.append(item("Pick another episode…", which))
-        s = Screen("Continue watching", items, hint="Nothing to continue yet")
-        s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.continue_page())
+        s = Screen("Continue watching", items, hint="Nothing to continue yet",
+                   note="■ Stop takes the selected one off this list" if cont else None)
+        s.sel = min(sel, max(0, len(items) - 1))
+        s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.continue_page(s.sel))
+
+        def stop():
+            if s.sel < len(cont):
+                self.player.hide_continue(cont[s.sel]["key"])
+                self.cec._osd(f"Off Continue watching: {cont[s.sel]['name']}", 2500)
+                s.rebuild()
+        s.on_stop = stop
         self.push(s)
 
     def library_page(self, sel=None):
@@ -4449,6 +4476,54 @@ KEYS = {103: "up", 108: "down", 105: "left", 106: "right", 352: "ok", 28: "ok",
 EV_KEY = 1
 EVENT = struct.Struct("llHHi")       # struct input_event on 64-bit
 
+TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+
+
+def sub_line_jump(m, fwd, reach=30):
+    """◀ ▶ with subtitles on (2026-10-23): where the next line starts (fwd), or where the
+    one showing / the one before started, if that's within reach seconds; else None (a
+    plain 10 s seek). mpv can't look ahead, so ffprobe reads the subtitle packets near
+    here: ~0.2 s, only the ~30 s window (the whole file took 4–17 s). Text subtitles
+    only: a picture track (PGS) has no clean line starts."""
+    if m.get("sid") in (None, False, "no") or not m.get("sub-visibility", True):
+        return None
+    t = next((t for t in m.get("track-list") or [] if t.get("type") == "sub" and t.get("selected")), None)
+    pos, delay, path = m.get("time-pos"), m.get("sub-delay") or 0, m.get("path") or ""
+    if not t or pos is None or (t.get("codec") or "") not in TEXT_SUBS:
+        return None
+    if t.get("external"):
+        src, sel, window = t.get("external-filename") or "", "s:0", []
+    else:
+        at = pos - delay                     # where in the file's own timeline
+        span = f"{at:.2f}%+{reach + 1}" if fwd else f"{max(0, at - reach - 2):.2f}%{at + 0.5:.2f}"
+        src, sel, window = path, str(t.get("ff-index")), ["-read_intervals", span]
+    if not src.startswith("/") or not os.path.exists(src) or sel == "None":
+        return None                          # a stream from a URL: nothing to read ahead
+    try:
+        out = subprocess.run(["nice", "ffprobe", "-v", "error", "-select_streams", sel, *window,
+                              "-show_entries", "packet=pts_time:format=start_time", "-of", "csv", src],
+                             capture_output=True, text=True, timeout=2).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    starts, zero = [], 0.0
+    for line in out.splitlines():
+        f = line.split(",")
+        try:
+            if f[0] == "packet":
+                starts.append(float(f[1]))
+            elif f[0] == "format" and not t.get("external"):
+                zero = float(f[1])           # mpv counts time from the file's start
+        except (IndexError, ValueError):
+            pass
+    starts = [x - zero + delay for x in starts]
+    if fwd:
+        x = min((x for x in starts if x > pos + 0.5), default=None)
+        ok = x is not None and x - pos <= reach
+    else:                                    # the line showing (if it began a moment ago), else the one before
+        x = max((x for x in starts if x < pos - 1.5), default=None)
+        ok = x is not None and pos - x <= reach
+    return max(0, x - 0.25) if ok else None
+
 # linux/cec.h: struct cec_msg and the three ioctls the follower needs
 CEC_MSG = struct.Struct("=QQIIII16s7Bx")
 CEC_TRANSMIT = (3 << 30) | (CEC_MSG.size << 16) | (0x61 << 8) | 5
@@ -4627,7 +4702,8 @@ class Cec:
                 held = t - first
                 step = 10 if held < 2 else 30 if held < 5 else 60
                 sign = "-" if name == "left" else "+"
-                p.ctl("seek", f"{sign}{step}")
+                to = sub_line_jump(p.mpv, name == "right") if step == 10 else None
+                p.ctl("seek", f"{to:.2f}" if to is not None else f"{sign}{step}")
                 self.hold[name] = (first, t)
                 return
             if held_again:
