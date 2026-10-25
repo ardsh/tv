@@ -121,9 +121,9 @@ DEFAULT_CONFIG = {
     "bind": ["127.0.0.1", "wlan0", "eth0", "zt*"],
     "cec": "auto",                       # or "/dev/cec1"
     "idle_standby_minutes": 0,           # 0 = never put the TV to standby
-    "upload_kbps": 300,                  # seeding cap so Wi-Fi stays usable
+    "upload_kbps": 10,                   # upload cap (kB/s): a little back to the swarm, no more
     "connections": 50,                   # the Pi's radio and the router both choke on more
-    "seed_ratio": 1.0,                   # stop seeding (keep the file) after this
+    "seed_ratio": 0,                     # stop seeding (keep the file) after this; 0 = as soon as it's done
     "stream_keep_hours": 6,              # a Play-only fetch is deleted this long after it's finished
     "subtitle_langs": ["eng", "per"],    # OpenSubtitles 3-letter codes, preferred first
     "addons": {
@@ -2013,7 +2013,7 @@ class Fetcher:
             "enable_dht": True, "enable_lsd": True,
             "enable_upnp": bool(cfg.get("port_forwarding", True)), "enable_natpmp": bool(cfg.get("port_forwarding", True)),
             "connections_limit": int(cfg.get("connections", 50)), "connection_speed": 5, "active_downloads": 4, "active_seeds": 4, "active_limit": 8,
-            "upload_rate_limit": int(cfg.get("upload_kbps", 1000)) * 1024,
+            "upload_rate_limit": int(cfg.get("upload_kbps", 10)) * 1024,
             "max_queued_disk_bytes": 16 << 20,    # this is a 1 GB board
             "aio_threads": 2, "hashing_threads": 1,
             "request_timeout": 10, "piece_timeout": 10, "strict_end_game_mode": False,
@@ -2145,10 +2145,12 @@ class Fetcher:
                 target = {"index": idx, "dest": dest_for(ident, src.get("file") or src.get("release")),
                           "size": src.get("size"), "done": False, "linked": False}
                 rec["files"].append(target)
-                if rec.get("state") == "seeding":
-                    rec["state"] = "fetching"
                 handle = self.handles.get(h)
-                if handle and rec.get("piece_length"):
+                if not handle:                 # finished and stopped: back in the session
+                    self._reopen(rec)
+                elif rec.get("piece_length"):
+                    if rec.get("state") == "seeding":
+                        rec["state"] = "fetching"
                     self._fill(rec, handle)
                     self._prioritize(rec, handle)
                 event("fetch.extended", hash=h, key=f"file:{target['dest']}", why=why)
@@ -2168,19 +2170,31 @@ class Fetcher:
         2026-10-25 this did nothing while the TV said "Downloading"."""
         h = rec["hash"]
         handle = self.handles.get(h)
-        if not handle:                         # seeded and let go: re-adding would start from an empty dir
-            raise ValueError("That download already finished — pick another season pack")
         rec["pack"] = {"season": season}
         rec["identity"] = {k: v for k, v in rec.get("identity", {}).items() if k not in ("episode", "episode_name")}
         before = len(self.wanted(rec))
-        if rec.get("piece_length"):            # no metadata yet: _on_metadata fills the season in
+        if not handle:                         # finished and stopped: back in the session
+            self._reopen(rec)
+        elif rec.get("piece_length"):          # no metadata yet: _on_metadata fills the season in
             self._fill(rec, handle)
             if len(self.wanted(rec)) > before and rec.get("state") == "seeding":
                 rec["state"] = "fetching"
             self._prioritize(rec, handle)
-        event("fetch.extended", hash=h, season=season, added=len(self.wanted(rec)) - before, why=why)
+        event("fetch.extended", hash=h, season=season, why=why,      # no metadata yet: counted on fetch.metadata
+              added=len(self.wanted(rec)) - before if rec.get("piece_length") and handle else None)
 
-    def _add(self, rec):
+    def _reopen(self, rec):
+        """A finished download (stopped seeding) wants more of its torrent. Its folder is
+        kept: libtorrent checks the files already there and fetches only the rest."""
+        rec["state"] = "fetching"
+        self._add(rec, fresh=False)
+        handle = self.handles[rec["hash"]]
+        if handle.status().has_metadata and rec.get("piece_length"):
+            self._fill(rec, handle)
+            self._prioritize(rec, handle)
+        event("fetch.reopened", hash=rec["hash"])
+
+    def _add(self, rec, fresh=True):
         h = rec["hash"]
         blob = f"{STATE}/resume/{h}.fastresume"
         atp = None
@@ -2192,7 +2206,7 @@ class Fetcher:
                 event("fetch.resume_rejected", hash=h, error=str(e))
         if atp is None:
             stale = os.path.realpath(f"{FETCH}/{h}")            # a fresh grab starts from an empty dir
-            if stale.startswith(os.path.realpath(FETCH) + os.sep) and os.path.isdir(stale):
+            if fresh and stale.startswith(os.path.realpath(FETCH) + os.sep) and os.path.isdir(stale):
                 shutil.rmtree(stale)
             trackers = "".join(f"&tr={quote(t, safe='')}" for t in (rec.get("trackers") or []) + TRACKERS)
             atp = lt.parse_magnet_uri(f"magnet:?xt=urn:btih:{h}{trackers}")
@@ -2630,7 +2644,7 @@ class Fetcher:
                 self._save_resume(h)
             # seeding enough: stop the seed, keep the files
             total = sum(f.get("size") or 0 for f in self.wanted(rec))
-            if rec.get("state") == "seeding" and total and st.all_time_upload >= self.cfg.get("seed_ratio", 1.0) * total:
+            if rec.get("state") == "seeding" and total and st.all_time_upload >= self.cfg.get("seed_ratio", 0) * total:
                 self._retire(h, rec, handle)
                 event("fetch.seeded", hash=h, uploaded=st.all_time_upload)
         # Play-only fetches go away a while after they were watched to the end
