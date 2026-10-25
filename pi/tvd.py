@@ -2152,6 +2152,8 @@ class Fetcher:
                     self._fill(rec, handle)
                     self._prioritize(rec, handle)
                 event("fetch.extended", hash=h, key=f"file:{target['dest']}", why=why)
+        elif pack and not rec.get("pack"):
+            self._to_season(rec, int(ident["season"]), why)
         elif rec.get("pack") and ident.get("episode") is not None:
             target = next((f for f in rec["files"] if f.get("episode") == int(ident["episode"])), None)
         key = f"file:{target['dest']}" if target else None
@@ -2159,6 +2161,24 @@ class Fetcher:
             rec["autoplay"] = {"key": key, "wake": wake, "why": why}
         self._save()
         return {"ok": True, "hash": h, "key": key, "existing": True}
+
+    def _to_season(self, rec, season, why):
+        """Episodes of this torrent were grabbed one by one, now its whole season is
+        wanted: it becomes a season download and gets every episode it lacks. Before
+        2026-10-25 this did nothing while the TV said "Downloading"."""
+        h = rec["hash"]
+        handle = self.handles.get(h)
+        if not handle:                         # seeded and let go: re-adding would start from an empty dir
+            raise ValueError("That download already finished — pick another season pack")
+        rec["pack"] = {"season": season}
+        rec["identity"] = {k: v for k, v in rec.get("identity", {}).items() if k not in ("episode", "episode_name")}
+        before = len(self.wanted(rec))
+        if rec.get("piece_length"):            # no metadata yet: _on_metadata fills the season in
+            self._fill(rec, handle)
+            if len(self.wanted(rec)) > before and rec.get("state") == "seeding":
+                rec["state"] = "fetching"
+            self._prioritize(rec, handle)
+        event("fetch.extended", hash=h, season=season, added=len(self.wanted(rec)) - before, why=why)
 
     def _add(self, rec):
         h = rec["hash"]
@@ -2202,17 +2222,21 @@ class Fetcher:
         ident = rec.get("identity") or {}
         vids = [i for i in range(fs.num_files()) if os.path.splitext(fs.file_path(i))[1].lower() in VIDEO_EXT
                 and not SAMPLE_RE.search(fs.file_path(i)) and fs.file_size(i) > 30 << 20]
-        if rec.get("pack") and not rec["files"]:
+        if rec.get("pack"):                    # every episode not held yet (all of them, for a new pack)
             season = rec["pack"]["season"]
             eps = {}
             for i in vids:
                 e = episode_of(fs.file_path(i), season)
                 if e is not None and (e not in eps or fs.file_size(i) > fs.file_size(eps[e])):
                     eps[e] = i
+            held = {f.get("index"): f for f in rec["files"]}
             for e, i in sorted(eps.items()):
-                rec["files"].append({"index": i, "episode": e, "done": False, "linked": False,
-                                     "dest": dest_for({**ident, "season": season, "episode": e}, fs.file_path(i))})
-            if not eps:
+                if i in held:
+                    held[i].setdefault("episode", e)     # grabbed alone before the season was
+                elif e not in {f.get("episode") for f in rec["files"]}:
+                    rec["files"].append({"index": i, "episode": e, "done": False, "linked": False,
+                                         "dest": dest_for({**ident, "season": season, "episode": e}, fs.file_path(i))})
+            if not eps and not rec["files"]:
                 event("fetch.error", hash=rec["hash"], error=f"no season {season} episodes found in the pack")
         for f in rec["files"]:
             if f.get("index") is None or f["index"] >= fs.num_files():   # a pasted magnet: the biggest video
@@ -3789,7 +3813,8 @@ class TvMenu:
                 y += 62
             if len(s.items) > rows:
                 ev.append(f"{{\\an9\\pos({x1 - 40},{y0 + 36})\\fs30\\bord0\\shad0\\1c&H909090&}}{s.sel + 1} / {len(s.items)}")
-        hint = ("OK play   ·   hold OK for more   ·   Back go back" if any(it.get("more") for it in s.items)
+        hint = ("OK play   ·   Back go back" if s.on_stop else "OK play   ·   ■ Stop for more (Delete…)   ·   Back go back")
+        hint = (hint if any(it.get("more") for it in s.items)
                 else "OK select   ·   Back go back   ·   5 close") if s.kind == "list" else \
             "Numbers type digits   ·   Back deletes, or leaves when empty" + ("   ·   ▶ from the right edge: results" if s.suggest else "")
         ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
@@ -4052,6 +4077,11 @@ class TvMenu:
             if name == "stop" and self.stack[-1].on_stop:
                 self.last_key = time.time()
                 self.stack[-1].on_stop()
+                return True
+            top = self.stack[-1]
+            if name == "stop" and top.kind == "list" and top.items and top.items[top.sel].get("more"):
+                self.last_key = time.time()         # the TV sends no hold: ■ opens a row's options
+                top.items[top.sel]["more"]()
                 return True
             if name not in ("up", "down", "left", "right", "ok", "ok_held", "back") and not (name or "").isdigit():
                 return False                    # colour + media keys keep their jobs
@@ -4646,7 +4676,11 @@ class TvMenu:
             why = f"remote menu: picked #{src.get('n')}" + (" (season pack)" if pack else "")
             if src.get("kind") == "url":
                 return self.player.play("url:" + src["url"], why=why, name=name)
-            FETCHER.grab(src, ident, why, keep=keep, play=play)
+            try:
+                FETCHER.grab(src, ident, why, keep=keep, play=play)
+            except (ValueError, OSError) as e:           # the menu is closed: say it on screen
+                event("menu.error", error=f"{type(e).__name__}: {e}")
+                return self.cec._osd(str(e), 6000)
             self.cec._osd(f"Downloading {name}" + (" — the first episode plays at ~5 %" if play else "") if keep
                           else f"Starting {name}…", 4000)
         if pack:                                 # a season is always kept: it's what was asked for
