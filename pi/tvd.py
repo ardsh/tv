@@ -2520,8 +2520,27 @@ class Fetcher:
             h = self._hash_of(a)
             self.livedata.setdefault(h, {})["error"] = a.message()
             event("fetch.error", hash=h, kind=kind, error=a.message())
+            rec, handle = self.records.get(h), self.handles.get(h)
+            if kind == "file_error_alert" and rec and handle and rec.get("state") == "seeding":
+                # Everything wanted is here; only the seed failed (2026-10-25: a piece shared
+                # with an unwanted file missing from the .parts file, 1300 errors in 2 weeks).
+                # Stop seeding, keep the files — as when the seed ratio is reached.
+                self._retire(h, rec, handle)
+                event("fetch.seed_stopped", hash=h, why="seeding failed: " + a.message()[:200])
         # torrent_finished_alert is not trusted: libtorrent says "finished" whenever
         # nothing is wanted (e.g. the instant metadata lands). _tick checks the files.
+
+    def _retire(self, h, rec, handle):
+        """Seeding is over: the torrent goes, its files stay (hardlinked in the library)."""
+        with self.lock:
+            rec["state"] = "done"
+            self.handles.pop(h, None)
+            self.ses.remove_torrent(handle)
+            try:
+                os.unlink(f"{STATE}/resume/{h}.fastresume")
+            except FileNotFoundError:
+                pass
+            self._save()
 
     def _link(self, rec, f):
         """Hardlink a finished file into the library under its real name."""
@@ -2612,15 +2631,7 @@ class Fetcher:
             # seeding enough: stop the seed, keep the files
             total = sum(f.get("size") or 0 for f in self.wanted(rec))
             if rec.get("state") == "seeding" and total and st.all_time_upload >= self.cfg.get("seed_ratio", 1.0) * total:
-                with self.lock:
-                    rec["state"] = "done"
-                    self.handles.pop(h, None)
-                    self.ses.remove_torrent(handle)
-                    try:
-                        os.unlink(f"{STATE}/resume/{h}.fastresume")
-                    except FileNotFoundError:
-                        pass
-                    self._save()
+                self._retire(h, rec, handle)
                 event("fetch.seeded", hash=h, uploaded=st.all_time_upload)
         # Play-only fetches go away a while after they were watched to the end
         keep_h = self.cfg.get("stream_keep_hours", 6)
