@@ -93,8 +93,8 @@ journalctl -u tvd -u mpv -n 50
   between Pi TV and the app (YouTube), both ways, blank screen or playing (2026-10-26, asked; it was Library).
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after
   playback stops or ends the black screen shows a 20 s hint line (`Player._idle_hint`).
-- Episodes from the remote: while an episode plays ▲/▼ = previous/next episode (OSD says
-  which), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
+- Episodes from the remote: ▲/▼ while playing = volume (2026-10-26, asked: they were previous/next
+  episode, which confused), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
   Its second item "⬇ Every season & episode…" (2026-10-23, `TvMenu.all_seasons`) opens the
   show's catalog page (matched via `lib_id`; no match yet → a search for its name): seasons
@@ -103,7 +103,7 @@ journalctl -u tvd -u mpv -n 50
   Episode order is the show's (`show_episodes`, by show_dir), not the folder's. What's
   "next" ignores an episode opened for under 30 s (2026-10-14: 4 s of S01E04 offered S01E05).
 - Folders play as playlists (`playlist()`): a video that isn't an episode queues the rest of
-  its folder in path order (auto-next at the end, ▲/▼, 3 says what's next). Not the Pi's own
+  its folder in path order (auto-next at the end, 5 → This folder, 3 says what's next). Not the Pi's own
   `Movies` (`FILM_FOLDERS`: unrelated downloaded films).
 - ■ Stop on a film or episode in the TV menu (Library, Episodes; 2026-10-25 — this TV sends no
   key-hold, so hold-OK never fired): its options — Play/Resume, Start over, Watched, Skip (a

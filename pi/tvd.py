@@ -1172,11 +1172,11 @@ class Player:
         if show_dir(s.get("key") or ""):
             q = s.get("queue") or []
             lines += ["", f"next: {item_name(q[0])}" if q else "last episode here",
-                      "▲ ▼ previous / next episode  ·  5 → Episodes"]
+                      "5 → Episodes for another  ·  ▲ ▼ volume"]
         elif playlist(s.get("key") or ""):          # a folder playing as a playlist
             q = s.get("queue") or []
             lines += ["", f"next in this folder: {item_name(q[0])}" if q else "last one in this folder",
-                      "▲ ▼ previous / next in the folder"]
+                      "5 → This folder for another  ·  ▲ ▼ volume"]
         lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 YouTube")
         return "\n".join(lines)
 
@@ -4643,7 +4643,7 @@ class TvMenu:
                 fmt_time(m["position"]) if (m.get("position") or 0) > 30 else ""
             items.append(item(f"{i:>2}.  {item_name(k)}", lambda k=k: self.play(k), right=right))
         s = Screen("This album" if cur.startswith("url:") else "This folder", items, hint="Nothing else here",
-                   note="▲ ▼ while it plays: previous / next")
+                   note="Each plays on to the next by itself")
         s.sel = keys.index(cur) if cur in keys else 0
         self.push(s)
 
@@ -4855,7 +4855,12 @@ APP_KEYS = {"up": 103, "down": 108, "left": 105, "right": 106, "ok": KEY_ENTER, 
             **{str(n): 2 + (n - 1) % 10 for n in range(10)}}
 APP_UNIT, APP_CDP_PORT = "tv-app", 9222
 APP_ABORT_MB = 100                     # the board's free memory: below this the app is closed
-APP_BG_MIN_MB, APP_BG_IDLE = 150, 30 * 60   # a background app: closed below this, or after this long
+# A background app: closed below this, or after this long. It may use (compressed) swap, and the
+# kernel moves the frozen app's cold pages there when RAM is needed (150 MB closed YouTube every
+# time a film reloaded beside it, 2026-10-26). Not pushed out on purpose (memory.reclaim): still
+# running when it was thawed, it swapped YouTube out as fast as it woke up and the screen hung.
+APP_BG_MIN_MB, APP_BG_IDLE = 100, 30 * 60
+APP_SWAP_MB = 600
 TV_VT, APP_VT = 1, 2
 APP_MARK = "/run/tv/app"               # which app is open: a restarted tvd takes it back over
 
@@ -4993,11 +4998,13 @@ class Apps:
             self._unload_film()
             self.last = app_id
             if self.running == app_id:                          # behind Pi TV: just switch to it
+                self.cec._osd(f"Opening {a['name']}…", 2000)        # every switch says where it goes (asked)
+                time.sleep(0.7)
                 t0 = time.time()
                 self._front(app_id)
                 event("app.front", app=app_id, why=why, ms=round((time.time() - t0) * 1000))
                 return {"ok": True, "app": app_id}
-            self.cec._osd(f"Opening {a['name']}…   5 comes back to Pi TV", 2500)
+            self.cec._osd(f"Opening {a['name']}…   9 comes back", 2500)
             time.sleep(1)
             self.running = app_id
             try:
@@ -5006,7 +5013,7 @@ class Apps:
                 r = sudo("systemd-run", f"--unit={APP_UNIT}", "--collect", "--quiet",
                          f"--uid={os.getuid()}", f"--gid={os.getgid()}",
                          "-p", "SupplementaryGroups=video render input audio seat",
-                         "-p", f"MemoryMax={int(a.get('memory_mb', 700))}M", "-p", "MemorySwapMax=0",
+                         "-p", f"MemoryMax={int(a.get('memory_mb', 700))}M", "-p", f"MemorySwapMax={APP_SWAP_MB}M",
                          "-E", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "-E", "LIBSEAT_BACKEND=seatd",
                          "-E", f"HOME={home}", "--", "cage", "--", *a["cmd"],
                          f"--remote-debugging-port={APP_CDP_PORT}")
@@ -5077,6 +5084,8 @@ class Apps:
             pause = threading.Thread(target=cdp_eval, args=("document.querySelectorAll('video').forEach(v => v.pause())",),
                                      kwargs={"timeout": 1}, daemon=True)
             pause.start()                       # alongside the switch; done before the freeze
+            self.toast("Opening MPV…", 2000)
+            time.sleep(0.7)
             self._to_tv()
             pause.join(2)
             # Frozen behind Pi TV: no sound, no CPU, no network, whatever its page does (2026-10-26:
@@ -5086,6 +5095,7 @@ class Apps:
             if r.returncode:                    # can't be frozen: it can't stay behind either
                 event("app.freeze_failed", app=app_id, error=(r.stderr or "").strip()[-200:])
                 threading.Thread(target=self.close, args=("couldn't be frozen behind Pi TV",), daemon=True).start()
+
         event("app.left", app=app_id, why=why, ms=round((time.time() - t0) * 1000))
         return {"ok": True}
 
@@ -5348,12 +5358,12 @@ class Cec:
                 self.hold["menu"] = (t + 3600, t)   # once per hold
                 return menu.open()
         try:
-            if name in ("green", "yellow"):            # volume, held = keeps going
-                last = self.hold.get(name, (0, 0))[1]
+            if name in ("green", "yellow") or (playing and name in ("up", "down")):   # volume, held = keeps going
+                last = self.hold.get(name, (0, 0))[1]  # ▲▼ while playing (2026-10-26, asked: was prev/next episode)
                 if t - last < 0.25:
                     return
                 self.hold[name] = (t, t)
-                dev, pct, muted = sink_volume(5 if name == "yellow" else -5)
+                dev, pct, muted = sink_volume(5 if name in ("yellow", "up") else -5)
                 self._osd(f"{dev} · {'muted' if muted else f'{pct}%'}")
                 return
             if name in ("left", "right", "rewind", "fastforward"):
@@ -5381,8 +5391,8 @@ class Cec:
                 p.ctl("pause", "toggle") if playing else p.resume_last("remote")
             elif name in ("stop", "back") and playing:
                 p.ctl("stop")
-            elif name in ("down", "next", "up", "prev") and playing:
-                fwd = name in ("down", "next")
+            elif name in ("next", "prev") and playing:
+                fwd = name == "next"
                 was = p.session.get("key")
                 r = p.ctl("next" if fwd else "prev") or {}
                 key = p.session.get("key")

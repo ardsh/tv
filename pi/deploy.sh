@@ -16,6 +16,7 @@ ssh "$HOST" 'set -e
   sudo install -d /etc/systemd/logind.conf.d && sudo install -m644 /opt/tv/systemd/logind-tv.conf /etc/systemd/logind.conf.d/tv.conf
   sudo rm -f /etc/systemd/system/mpv.service.d/vt-proto.conf
   ! systemctl is-enabled -q getty@tty1 || sudo systemctl disable -q getty@tty1    # console 1 belongs to mpv
+  sudo systemctl mask -q autovt@tty2 getty@tty2    # console 2 belongs to apps: never a login prompt there
   sudo udevadm control --reload
   # apps (YouTube) run in cage: seatd hands it the screen; tvd types into it through uinput
   sudo modprobe uinput && sudo udevadm trigger --name-match=uinput
