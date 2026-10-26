@@ -4807,54 +4807,6 @@ KEYS = {103: "up", 108: "down", 105: "left", 106: "right", 352: "ok", 28: "ok",
 EV_KEY = 1
 EVENT = struct.Struct("llHHi")       # struct input_event on 64-bit
 
-TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
-
-
-def sub_line_jump(m, fwd, reach=30):
-    """◀ ▶ with subtitles on (2026-10-23): where the next line starts (fwd), or where the
-    one showing / the one before started, if that's within reach seconds; else None (a
-    plain 10 s seek). mpv can't look ahead, so ffprobe reads the subtitle packets near
-    here: ~0.2 s, only the ~30 s window (the whole file took 4–17 s). Text subtitles
-    only: a picture track (PGS) has no clean line starts."""
-    if m.get("sid") in (None, False, "no") or not m.get("sub-visibility", True):
-        return None
-    t = next((t for t in m.get("track-list") or [] if t.get("type") == "sub" and t.get("selected")), None)
-    pos, delay, path = m.get("time-pos"), m.get("sub-delay") or 0, m.get("path") or ""
-    if not t or pos is None or (t.get("codec") or "") not in TEXT_SUBS:
-        return None
-    if t.get("external"):
-        src, sel, window = t.get("external-filename") or "", "s:0", []
-    else:
-        at = pos - delay                     # where in the file's own timeline
-        span = f"{at:.2f}%+{reach + 1}" if fwd else f"{max(0, at - reach - 2):.2f}%{at + 0.5:.2f}"
-        src, sel, window = path, str(t.get("ff-index")), ["-read_intervals", span]
-    if not src.startswith("/") or not os.path.exists(src) or sel == "None":
-        return None                          # a stream from a URL: nothing to read ahead
-    try:
-        out = subprocess.run(["nice", "ffprobe", "-v", "error", "-select_streams", sel, *window,
-                              "-show_entries", "packet=pts_time:format=start_time", "-of", "csv", src],
-                             capture_output=True, text=True, timeout=2).stdout
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    starts, zero = [], 0.0
-    for line in out.splitlines():
-        f = line.split(",")
-        try:
-            if f[0] == "packet":
-                starts.append(float(f[1]))
-            elif f[0] == "format" and not t.get("external"):
-                zero = float(f[1])           # mpv counts time from the file's start
-        except (IndexError, ValueError):
-            pass
-    starts = [x - zero + delay for x in starts]
-    if fwd:
-        x = min((x for x in starts if x > pos + 0.5), default=None)
-        ok = x is not None and x - pos <= reach
-    else:                                    # the line showing (if it began a moment ago), else the one before
-        x = max((x for x in starts if x < pos - 1.5), default=None)
-        ok = x is not None and pos - x <= reach
-    return max(0, x - 0.25) if ok else None
-
 # linux/cec.h: struct cec_msg and the three ioctls the follower needs
 CEC_MSG = struct.Struct("=QQIIII16s7Bx")
 CEC_TRANSMIT = (3 << 30) | (CEC_MSG.size << 16) | (0x61 << 8) | 5
@@ -5033,8 +4985,7 @@ class Cec:
                 held = t - first
                 step = 10 if held < 2 else 30 if held < 5 else 60
                 sign = "-" if name == "left" else "+"
-                to = sub_line_jump(p.mpv, name == "right") if step == 10 else None
-                p.ctl("seek", f"{to:.2f}" if to is not None else f"{sign}{step}")
+                p.ctl("seek", f"{sign}{step}")
                 self.hold[name] = (first, t)
                 return
             if held_again:
