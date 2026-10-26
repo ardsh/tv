@@ -6,3 +6,5 @@ Description=The TV (mpv + tvd)
 # Page cache counts here too (tvd + mpv: ~80 MB in use, ~450 MB cache after boot), and caps only
 # apply since cgroup_enable=memory (2026-10-26): 640M throttled 88 times in the first minute.
 MemoryHigh=850M
+# A child's MemoryMin only holds as far as its parent's: tvd's 100M (tvd.service).
+MemoryMin=100M

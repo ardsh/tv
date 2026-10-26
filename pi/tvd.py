@@ -487,6 +487,26 @@ def mem_available_mb():
     return 0
 
 
+def swap_free_mb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("SwapFree:"):
+                return int(line.split()[1]) // 1024
+    return 0
+
+
+def mem_stall():
+    """% of the last 10 s that every task waited on memory (PSI "full avg10")."""
+    try:
+        with open("/proc/pressure/memory") as f:
+            for line in f:
+                if line.startswith("full"):
+                    return float(line.split()[1].split("=")[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0
+
+
 def relay_fetch(rid, url):
     """GET url as the page did (its Referer/Origin/User-Agent). -> (bytes, content type)."""
     rel = RELAYS.get(rid)
@@ -4860,7 +4880,12 @@ APP_ABORT_MB = 100                     # the board's free memory: below this the
 # time a film reloaded beside it, 2026-10-26). Not pushed out on purpose (memory.reclaim): still
 # running when it was thawed, it swapped YouTube out as fast as it woke up and the screen hung.
 APP_BG_MIN_MB, APP_BG_IDLE = 100, 30 * 60
-APP_SWAP_MB = 600
+APP_SWAP_MB = 380                      # of 485 MB zram: the rest is tvd's and mpv's
+APP_SWAP_MIN_MB = 40                   # swap all but full: killed (it was at 0 when the Pi hung)
+# The board stalling for memory (/proc/pressure/memory "full", % of the last 10 s that nothing
+# could run): above this the app is killed. 2026-10-26: YouTube loading the next video took the
+# whole Pi with it — no remote, no ssh — and only the power button got it back.
+APP_PSI_FULL = 25
 TV_VT, APP_VT = 1, 2
 APP_MARK = "/run/tv/app"               # which app is open: a restarted tvd takes it back over
 
@@ -4950,6 +4975,7 @@ class Apps:
         self.running = None              # the app whose unit is up (on screen or behind Pi TV)
         self.active = None               # the app on screen: the remote's keys are its own
         self.film, self.left_at, self.why, self.last = None, 0.0, None, None
+        self.busy, self.gen = 0.0, 0     # a switch under way since; kill() ends what was under way
         self.lock = threading.RLock()
         # One keyboard from tvd's start on, never replugged: cage misses a keyboard plugged in
         # while its console is away, so one made per visit typed into nothing (2026-10-26)
@@ -4985,6 +5011,14 @@ class Apps:
                               capture_output=True, text=True).stdout.strip()
 
     def open(self, app_id, why="remote menu"):
+        self.busy, gen = time.time(), self.gen
+        try:
+            return self._open(app_id, why, gen)
+        finally:
+            if gen == self.gen:
+                self.busy = 0.0
+
+    def _open(self, app_id, why, gen):
         a = self.available().get(app_id)
         if not a:
             raise FileNotFoundError(f"no app {app_id}")
@@ -5001,24 +5035,28 @@ class Apps:
                 self.cec._osd(f"Opening {a['name']}…", 2000)        # every switch says where it goes (asked)
                 time.sleep(0.7)
                 t0 = time.time()
-                self._front(app_id)
+                self._front(app_id, gen)
                 event("app.front", app=app_id, why=why, ms=round((time.time() - t0) * 1000))
                 return {"ok": True, "app": app_id}
             self.cec._osd(f"Opening {a['name']}…   9 comes back", 2500)
             time.sleep(1)
             self.running = app_id
             try:
-                self._front(app_id)                             # seatd gives cage the console that's showing
+                self._front(app_id, gen)                        # seatd gives cage the console that's showing
                 home = os.path.expanduser("~")
                 r = sudo("systemd-run", f"--unit={APP_UNIT}", "--collect", "--quiet",
                          f"--uid={os.getuid()}", f"--gid={os.getgid()}",
                          "-p", "SupplementaryGroups=video render input audio seat",
                          "-p", f"MemoryMax={int(a.get('memory_mb', 700))}M", "-p", f"MemorySwapMax={APP_SWAP_MB}M",
+                         # above this it's slowed and swapped out itself, before it can push tvd out
+                         "-p", f"MemoryHigh={int(a.get('memory_mb', 700)) - 150}M",
                          "-E", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "-E", "LIBSEAT_BACKEND=seatd",
                          "-E", f"HOME={home}", "--", "cage", "--", *a["cmd"],
                          f"--remote-debugging-port={APP_CDP_PORT}")
                 if r.returncode:
                     raise RuntimeError(f"couldn't start {a['name']}: {(r.stderr or '').strip()[-200:]}")
+                if gen != self.gen:                     # 5 pressed while it was starting
+                    sudo("systemctl", "kill", "-s", "KILL", APP_UNIT)
             except Exception:
                 self.running = None
                 self._to_tv()
@@ -5049,8 +5087,10 @@ class Apps:
             except Exception:  # noqa: BLE001 — mpv busy or gone: the mark has the place anyway
                 pass
 
-    def _front(self, app_id):
+    def _front(self, app_id, gen=None):
         sudo("systemctl", "thaw", APP_UNIT)     # a no-op unless it was left behind Pi TV
+        if gen is not None and gen != self.gen:
+            raise RuntimeError("killed while opening")   # 5 pressed meanwhile: stay on Pi TV
         self.cec.grab(True)                     # the app must not read the remote itself
         chvt(APP_VT)
         self.active = app_id
@@ -5074,6 +5114,14 @@ class Apps:
 
     def leave(self, why="remote", film=True):
         """Back to Pi TV; the app stays behind it, its video paused."""
+        self.busy, gen = time.time(), self.gen
+        try:
+            return self._leave(why, film)
+        finally:
+            if gen == self.gen:
+                self.busy = 0.0
+
+    def _leave(self, why, film):
         with self.lock:
             app_id = self.active
             if not app_id:
@@ -5081,13 +5129,19 @@ class Apps:
             if not film:
                 self.film = None
             t0 = self.left_at = time.time()
-            pause = threading.Thread(target=cdp_eval, args=("document.querySelectorAll('video').forEach(v => v.pause())",),
-                                     kwargs={"timeout": 1}, daemon=True)
+            answer = []
+            pause = threading.Thread(target=lambda: answer.append(cdp_eval(
+                "document.querySelectorAll('video').forEach(v => v.pause()), 1", timeout=1)), daemon=True)
             pause.start()                       # alongside the switch; done before the freeze
             self.toast("Opening MPV…", 2000)
             time.sleep(0.7)
             self._to_tv()
             pause.join(2)
+            if answer != [1]:                   # its page didn't answer: hung, not worth keeping
+                threading.Thread(target=self.kill, args=("it wasn't responding",),
+                                 daemon=True).start()
+                event("app.left", app=app_id, why=why, hung=True)
+                return {"ok": True}
             # Frozen behind Pi TV: no sound, no CPU, no network, whatever its page does (2026-10-26:
             # a video that started after the pause played on under a film). After the console
             # switch: cage has to let go of the screen first, and a frozen one can't.
@@ -5113,15 +5167,33 @@ class Apps:
                 time.sleep(0.25)
         return {"ok": True}
 
+    def kill(self, why, say=None):
+        """The way out of a hung app: ended at once (SIGKILL, frozen or not), Pi TV on screen.
+        No lock: whatever hung may be holding it."""
+        app_id = self.running
+        self.gen += 1                           # an open() still under way won't switch back to it
+        self.busy, self.why = 0.0, why
+        r = sudo("systemctl", "kill", "-s", "KILL", APP_UNIT)
+        if self.active or vt_active() == APP_VT:
+            self._to_tv()
+        name = (self.cfg.get(app_id) or {}).get("name", "The app")
+        if say:
+            self.cec._osd(f"{name} closed — {say}", 3500)
+        event("app.killed", app=app_id, why=why, error=(r.stderr or "").strip()[-200:] or None)
+        return {"ok": True}
+
     def _watch(self, app_id):
         time.sleep(2)
         why = "it exited"
         while self._state() in ("active", "activating", "reloading"):
-            free = mem_available_mb()
-            stop = (f"the board ran low on memory ({free} MB free)" if free < (APP_ABORT_MB if self.active else APP_BG_MIN_MB)
-                    else "unused for 30 min" if not self.active and time.time() - self.left_at > APP_BG_IDLE else None)
-            if stop:
-                why = stop
+            free, swap, stall = mem_available_mb(), swap_free_mb(), mem_stall()
+            if (stall >= APP_PSI_FULL or swap < APP_SWAP_MIN_MB
+                    or free < (APP_ABORT_MB if self.active else APP_BG_MIN_MB)):
+                self.kill(f"the Pi ran out of memory ({free} MB free, {swap} MB swap, stalled {stall:.0f}%)",
+                          say=self.active and "the Pi ran out of memory")
+                break
+            if not self.active and time.time() - self.left_at > APP_BG_IDLE:
+                why = "unused for 30 min"
                 sudo("systemctl", "thaw", APP_UNIT)
                 sudo("systemctl", "stop", APP_UNIT)
                 break
@@ -5161,6 +5233,11 @@ class Apps:
 
     def key(self, name, held_again):
         """A remote key while an app is on screen: True if it was the app's."""
+        if name in ("5", "9") and not held_again and self.busy and time.time() - self.busy > 1.5:
+            threading.Thread(target=self.kill, args=(f"{name} pressed while it hung", "it was stuck"), daemon=True).start()
+            return True                             # the emergency exit: a switch that's stuck
+        if not self.active:
+            return name in ("5", "9")               # mid-switch: no second switch on top
         if name in ("red", "green", "yellow", "blue"):
             return False                            # volume, mute, speaker: tvd's in an app too (asked)
         if held_again and name not in ("up", "down", "left", "right"):
@@ -5332,7 +5409,7 @@ class Cec:
         t = time.time()
         if not held_again and AUTO_OFF and AUTO_OFF.cancel(f"remote {name}"):
             return                     # the key only meant "stay on"
-        if APPS and APPS.active and APPS.key(name, held_again):
+        if APPS and (APPS.active or APPS.busy) and APPS.key(name, held_again):
             return                     # an app has the screen: the key was typed into it
         playing = p.session.get("state") in ("playing", "paused")
         if self._power_key(name, t, held_again):
