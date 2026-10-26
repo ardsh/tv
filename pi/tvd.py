@@ -127,8 +127,11 @@ DEFAULT_CONFIG = {
     "stream_keep_hours": 6,              # a Play-only fetch is deleted this long after it's finished
     # Apps (2026-10-26): run in cage while open, mpv steps aside. VacuumTube = YouTube's TV app
     # with an ad blocker; pinned (v2.0.0, tested here: 1080p60, ~400 MB), updated on purpose.
+    # Scale 1.5: the page sees a 1280x720 screen, and VacuumTube caps videos at the screen's size
+    # (720p: the TV's own, and less memory; 2026-10-26 a 1080p next-video load hung the Pi).
     "apps": {"youtube": {"name": "YouTube", "memory_mb": 700,
-                         "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland"]}},
+                         "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland",
+                                 "--force-device-scale-factor=1.5"]}},
     "subtitle_langs": ["eng", "per"],    # OpenSubtitles 3-letter codes, preferred first
     "addons": {
         "catalog": "https://v3-cinemeta.strem.io",   # titles, meta, search
