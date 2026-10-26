@@ -1,0 +1,2 @@
+# tvd types into an app (YouTube) with a virtual keyboard: /dev/uinput for the input group
+KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

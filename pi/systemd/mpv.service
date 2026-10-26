@@ -1,12 +1,26 @@
 [Unit]
 Description=mpv — the TV output (idle player, IPC at /run/tv/mpv.sock)
 After=systemd-tmpfiles-setup.service sound.target
+# Console 1 is mpv's (2026-10-26): apps (YouTube) run on console 2 and the screen is switched
+# between them with chvt. mpv lets go of the display when its console is switched away and takes
+# it back on return, which needs its console as its terminal; no login prompt there.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
 
 [Service]
 User=alarm
 Group=alarm
 SupplementaryGroups=video render audio
 Slice=tv.slice
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=no
+TTYVHangup=no
+TTYVTDisallocate=no
+# graphics mode: the kernel paints no text (an old login prompt flashed on every switch back)
+ExecStartPre=+/usr/bin/python3 -c "import fcntl, os; fcntl.ioctl(os.open('/dev/tty1', os.O_RDWR), 0x4B3A, 1)"
 ExecStart=/usr/local/bin/mpv --config-dir=/opt/tv/mpv
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Restart=always

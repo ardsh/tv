@@ -3,4 +3,6 @@ Description=The TV (mpv + tvd)
 
 [Slice]
 # Throttle, don't kill: a stutter beats an OOM mid-movie (docs/pi/02-stack.md).
-MemoryHigh=640M
+# Page cache counts here too (tvd + mpv: ~80 MB in use, ~450 MB cache after boot), and caps only
+# apply since cgroup_enable=memory (2026-10-26): 640M throttled 88 times in the first minute.
+MemoryHigh=850M

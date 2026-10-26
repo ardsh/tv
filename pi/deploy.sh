@@ -11,10 +11,20 @@ ssh "$HOST" 'set -e
   sudo systemd-tmpfiles --create /etc/tmpfiles.d/tv.conf
   sudo ln -sf /opt/tv/tv /usr/local/bin/tv
   ln -sf /opt/tv/CLAUDE.md /media/tv/CLAUDE.md
-  sudo install -m644 /opt/tv/systemd/90-tv-disks.rules /etc/udev/rules.d/
+  sudo install -m644 /opt/tv/systemd/90-tv-disks.rules /opt/tv/systemd/91-tv-uinput.rules /etc/udev/rules.d/
+  sudo install -m644 /opt/tv/systemd/tv-modules.conf /etc/modules-load.d/tv.conf
+  sudo install -d /etc/systemd/logind.conf.d && sudo install -m644 /opt/tv/systemd/logind-tv.conf /etc/systemd/logind.conf.d/tv.conf
+  sudo rm -f /etc/systemd/system/mpv.service.d/vt-proto.conf
+  ! systemctl is-enabled -q getty@tty1 || sudo systemctl disable -q getty@tty1    # console 1 belongs to mpv
   sudo udevadm control --reload
+  # apps (YouTube) run in cage: seatd hands it the screen; tvd types into it through uinput
+  sudo modprobe uinput && sudo udevadm trigger --name-match=uinput
+  id -nG alarm | grep -qw seat || sudo gpasswd -a alarm seat >/dev/null
+  sudo systemctl enable -q --now seatd
   sudo systemctl daemon-reload
-  sudo systemctl enable -q --now mpv tvd librespot
+  sudo systemctl enable -q mpv tvd librespot
+  sudo systemctl start tvd librespot
+  [ "$(cat /sys/class/tty/tty0/active)" != tty1 ] || sudo systemctl start mpv    # an app has the screen (console 2)
   # plug-in disks: mount any already in (udev only acts on the next plug-in); it skips
   # the Pi'"'"'s own disk and anything already mounted
   for k in $(lsblk -rno NAME,TRAN | awk '"'"'$2 == "usb" {print $1}'"'"'); do
@@ -32,7 +42,9 @@ fi
 # config change (2026-10-10 that restarted mpv under a film). And never under someone
 # watching: with something playing or paused the restart waits, the new config applies
 # the next time mpv starts (or run this again when nothing's on).
-if ! ssh "$HOST" systemctl is-active -q mpv; then
+if [ "$(ssh "$HOST" cat /sys/class/tty/tty0/active)" != tty1 ]; then
+  echo "an app (YouTube) has the screen: mpv left alone (its config applies at its next start)"
+elif ! ssh "$HOST" systemctl is-active -q mpv; then
   ssh "$HOST" 'sudo systemctl restart mpv; sleep 3'
 elif grep -qE '^[<>c]f\S* (mpv/|systemd/mpv)' /tmp/tv-deploy.$$; then
   if ssh "$HOST" 'tv status' | grep -qE '"state": "(playing|paused)"'; then

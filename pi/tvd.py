@@ -125,6 +125,10 @@ DEFAULT_CONFIG = {
     "connections": 50,                   # the Pi's radio and the router both choke on more
     "seed_ratio": 0,                     # stop seeding (keep the file) after this; 0 = as soon as it's done
     "stream_keep_hours": 6,              # a Play-only fetch is deleted this long after it's finished
+    # Apps (2026-10-26): run in cage while open, mpv steps aside. VacuumTube = YouTube's TV app
+    # with an ad blocker; pinned (v2.0.0, tested here: 1080p60, ~400 MB), updated on purpose.
+    "apps": {"youtube": {"name": "YouTube", "memory_mb": 700,
+                         "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland"]}},
     "subtitle_langs": ["eng", "per"],    # OpenSubtitles 3-letter codes, preferred first
     "addons": {
         "catalog": "https://v3-cinemeta.strem.io",   # titles, meta, search
@@ -874,6 +878,10 @@ class Player:
     # -- verbs
 
     def play(self, key, why="request", start=None, wake=True, name=None, paused=False):
+        if APPS and APPS.active:              # something to watch: the app steps behind Pi TV
+            if why.startswith("recover"):     # ...but not for a reload nobody asked for
+                return {"ok": False, "error": f"{APPS.active} has the screen"}
+            APPS.leave(f"something to play ({why})", film=False)
         f = None
         if FETCHER and key.startswith("file:"):
             try:
@@ -1169,7 +1177,7 @@ class Player:
             q = s.get("queue") or []
             lines += ["", f"next in this folder: {item_name(q[0])}" if q else "last one in this folder",
                       "▲ ▼ previous / next in the folder"]
-        lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 Library")
+        lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 YouTube")
         return "\n".join(lines)
 
     def _idle_hint(self):
@@ -1179,7 +1187,7 @@ class Player:
             cec = getattr(self, "cec", None)
             if self.session.get("state") in ("playing", "paused") or not cec or (cec.menu and cec.menu.is_open):
                 return
-            cec._osd("▲ ▼ menu    ▶ Browse    ◀ Search    1–9 Continue watching    OK resume", 20000)
+            cec._osd("▲ ▼ menu    ▶ Browse    ◀ Search    1–8 Continue watching    9 YouTube    OK resume", 20000)
         threading.Thread(target=show, daemon=True, name="idle-hint").start()
 
     def _play_page(self, key, why, start, wake, name, paused):
@@ -1482,7 +1490,9 @@ class Player:
             "disk": {"free": du.free, "total": du.total},
             "auto_off": AUTO_OFF.view() if AUTO_OFF else {"armed": False},
             "moves": MOVER.view() if MOVER else [],
-            "health": health(self.mpv.connected.is_set(), self.cec),
+            "health": health(self.mpv.connected.is_set() or bool(APPS and APPS.active), self.cec),
+            "app": APPS.active if APPS else None,
+            "app_running": APPS.running if APPS else None,
         }
 
 
@@ -3611,6 +3621,7 @@ ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rec
 <path d="M226 186v100l84-50z" fill="#e8a33d"/><path d="M176 400h160" stroke="#e8a33d" stroke-width="28" stroke-linecap="round"/></svg>"""
 
 FETCHER = None
+APPS = None
 CATALOG = None
 
 
@@ -4290,7 +4301,7 @@ class TvMenu:
         # Back (or 5) on this page closes the menu.
         downloading = sum(1 for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching")
         on = p.session.get("state") in ("playing", "paused")     # which shortcut keys apply right now
-        key_for = {"search": "8" if on else "◀", "browse": "7" if on else "▶", "library": "9" if on else ""}
+        key_for = {"search": "8" if on else "◀", "browse": "7" if on else "▶", "library": ""}
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
             item("Search", self.search_keyboard, right=key_for["search"]),
@@ -4298,8 +4309,22 @@ class TvMenu:
                 item("Popular & new", lambda: self.browse_page(), right="films and series"),
                 item("By genre", self.genres_page)]))),
             item("Library", self.library_page, right=f"⬇ {downloading} downloading" if downloading else key_for["library"]),
+            *([item("Apps", self.apps_page, right=" · ".join(a["name"] for a in APPS.available().values()) + "   9")]
+              if APPS and APPS.available() else []),
             item("Settings", self.settings_page, right=read_json("net.json", {}).get("wifi") or ""),
         ])
+
+    def apps_page(self):
+        """Other programs on the screen (2026-10-26). mpv steps aside while one is open."""
+        items = []
+        for k, a in APPS.available().items():
+            items.append(item(a["name"], lambda k=k: threading.Thread(target=APPS.open, args=(k,), daemon=True).start(),
+                              right="open — back to it at once" if APPS.running == k else ""))
+            if APPS.running == k:
+                items.append(item(f"Close {a['name']}", lambda: (APPS.close("remote menu"), self.pop()),
+                                  right="frees its memory"))
+        self.push(Screen("Apps", items, note="9 switches between Pi TV and the app; 5 — or Back on its home screen — comes back too.\n"
+                                             "An app you leave stays open for 30 min."))
 
     def settings_page(self):
         """Wi-Fi, Sound, Restart, Shut down, with the box's vitals as the note (the TV box
@@ -4807,6 +4832,354 @@ KEYS = {103: "up", 108: "down", 105: "left", 106: "right", 352: "ok", 28: "ok",
 EV_KEY = 1
 EVENT = struct.Struct("llHHi")       # struct input_event on 64-bit
 
+# ---------------------------------------------------------------- apps (2026-10-26)
+#
+# Other programs on the screen: YouTube first (VacuumTube, the TV app with its ad blocker).
+# mpv stays the default and never stops. It owns console 1; an app runs in cage (a one-window
+# Wayland compositor; seatd hands it the screen) on console 2, and the screen is switched with
+# chvt (< 0.1 s; both let go of the display when switched away and take it back on return).
+# One app at a time, kept running in the background after you leave it (instant to come back
+# to), closed after 30 min unused or at once when memory runs short. A film playing when an
+# app opens is unloaded at its place (~90 MB) and comes back paused there. tvd keeps the
+# remote: while an app is on screen it grabs the CEC key device and types into the app
+# through a virtual keyboard. 5, or Back on the app's home screen, goes back to Pi TV.
+
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_DEV_CREATE, UI_DEV_DESTROY = 0x40045564, 0x40045565, 0x5501, 0x5502
+EVIOCGRAB = 0x40044590
+EV_SYN = 0
+KEY_ESC, KEY_ENTER, KEY_PLAYPAUSE, KEY_REWIND, KEY_FASTFORWARD = 1, 28, 164, 168, 208
+# remote key -> keyboard key. ⏸ alone does nothing in YouTube's TV app, ▶ toggles: both send
+# play/pause. OK arrives as KEY_OK, which browsers ignore (2026-10-26: OK did nothing).
+APP_KEYS = {"up": 103, "down": 108, "left": 105, "right": 106, "ok": KEY_ENTER, "back": KEY_ESC,
+            "play": KEY_PLAYPAUSE, "pause": KEY_PLAYPAUSE, "rewind": KEY_REWIND, "fastforward": KEY_FASTFORWARD,
+            **{str(n): 2 + (n - 1) % 10 for n in range(10)}}
+APP_UNIT, APP_CDP_PORT = "tv-app", 9222
+APP_ABORT_MB = 100                     # the board's free memory: below this the app is closed
+APP_BG_MIN_MB, APP_BG_IDLE = 150, 30 * 60   # a background app: closed below this, or after this long
+TV_VT, APP_VT = 1, 2
+APP_MARK = "/run/tv/app"               # which app is open: a restarted tvd takes it back over
+
+
+class VKeyboard:
+    """A keyboard made of /dev/uinput (group input, 91-tv-uinput.rules)."""
+
+    def __init__(self, codes, name="Pi TV remote"):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+        for c in codes:
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, c)
+        # struct uinput_user_dev: name, input_id (usb bus), ff_effects_max, 4 x 64 absolute axes
+        os.write(self.fd, struct.pack("80sHHHHI", name.encode(), 0x03, 0x7476, 0x0001, 1, 0) + bytes(4 * 64 * 4))
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+
+    def tap(self, code):
+        for v in (1, 0):
+            os.write(self.fd, EVENT.pack(0, 0, EV_KEY, code, v) + EVENT.pack(0, 0, EV_SYN, 0, 0))
+            time.sleep(0.02)
+
+    def close(self):
+        try:
+            fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        finally:
+            os.close(self.fd)
+
+
+def cdp_eval(expr, port=APP_CDP_PORT, timeout=1.5):
+    """One Runtime.evaluate in the app's page over its DevTools port (loopback only), or
+    None. A minimal WebSocket client: one masked text frame out, frames in until ours."""
+    s = None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=timeout) as r:
+            page = next(t for t in json.load(r) if t.get("type") == "page")
+        u = urlparse(page["webSocketDebuggerUrl"])
+        s = socket.create_connection((u.hostname, u.port), timeout=timeout)
+        key = hashlib.sha1(os.urandom(16)).hexdigest()[:22] + "=="
+        s.sendall(f"GET {u.path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = s.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        head, buf = buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            return None
+        msg = json.dumps({"id": 1, "method": "Runtime.evaluate",
+                          "params": {"expression": expr, "returnByValue": True}}).encode()
+        mask = os.urandom(4)
+        size = bytes([0x80 | len(msg)]) if len(msg) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(msg))
+        s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(msg)))
+
+        def need(n):
+            nonlocal buf
+            while len(buf) < n:
+                chunk = s.recv(65536)
+                if not chunk:
+                    raise OSError("closed")
+                buf += chunk
+        while True:
+            need(2)
+            n, off = buf[1] & 0x7F, 2
+            if n == 126:
+                need(4)
+                n, off = struct.unpack(">H", buf[2:4])[0], 4
+            elif n == 127:
+                need(10)
+                n, off = struct.unpack(">Q", buf[2:10])[0], 10
+            need(off + n)
+            payload, buf = buf[off:off + n], buf[off + n:]
+            m = json.loads(payload)
+            if m.get("id") == 1:
+                return ((m.get("result") or {}).get("result") or {}).get("value")
+    except (OSError, ValueError, StopIteration, KeyError):
+        return None
+    finally:
+        if s:
+            s.close()
+
+
+class Apps:
+    def __init__(self, cfg, player, cec, menu):
+        self.cfg, self.player, self.cec, self.menu = cfg.get("apps") or {}, player, cec, menu
+        self.running = None              # the app whose unit is up (on screen or behind Pi TV)
+        self.active = None               # the app on screen: the remote's keys are its own
+        self.film, self.left_at, self.why, self.last = None, 0.0, None, None
+        self.lock = threading.RLock()
+        # One keyboard from tvd's start on, never replugged: cage misses a keyboard plugged in
+        # while its console is away, so one made per visit typed into nothing (2026-10-26)
+        try:
+            self.kb = VKeyboard(set(APP_KEYS.values()))
+        except OSError as e:
+            self.kb = None
+            event("app.keyboard_failed", error=str(e))
+        if self._state() not in ("inactive", "failed", ""):     # tvd restarted (a deploy): adopt it
+            try:
+                app_id = open(APP_MARK).read().strip()
+            except OSError:
+                app_id = None
+            if app_id in self.available():
+                self.running, self.left_at = app_id, time.time()
+                if vt_active() == APP_VT:              # on screen: cage picks up the new keyboard
+                    self._front(app_id)
+                    event("app.adopted", app=app_id)
+                    threading.Thread(target=self._watch, args=(app_id,), daemon=True, name="app").start()
+                else:                                  # behind Pi TV it wouldn't: end it, reopening is quick
+                    self.running = None
+                    sudo("systemctl", "stop", APP_UNIT)
+                    event("app.closed", app=app_id, why="tvd restarted with the app behind Pi TV")
+            else:
+                sudo("systemctl", "stop", APP_UNIT)
+                chvt(TV_VT)
+
+    def available(self):
+        return {k: a for k, a in self.cfg.items() if a.get("cmd") and os.path.exists(a["cmd"][0])}
+
+    def _state(self):
+        return subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", APP_UNIT],
+                              capture_output=True, text=True).stdout.strip()
+
+    def open(self, app_id, why="remote menu"):
+        a = self.available().get(app_id)
+        if not a:
+            raise FileNotFoundError(f"no app {app_id}")
+        if self.running and self.running != app_id:
+            self.close(f"opening {app_id}", wait=True)           # one app at a time (memory)
+        with self.lock:
+            if self.active == app_id:
+                return {"ok": True, "already": app_id}
+            if self.menu:
+                self.menu.close()
+            self._unload_film()
+            self.last = app_id
+            if self.running == app_id:                          # behind Pi TV: just switch to it
+                t0 = time.time()
+                self._front(app_id)
+                event("app.front", app=app_id, why=why, ms=round((time.time() - t0) * 1000))
+                return {"ok": True, "app": app_id}
+            self.cec._osd(f"Opening {a['name']}…   5 comes back to Pi TV", 2500)
+            time.sleep(1)
+            self.running = app_id
+            try:
+                self._front(app_id)                             # seatd gives cage the console that's showing
+                home = os.path.expanduser("~")
+                r = sudo("systemd-run", f"--unit={APP_UNIT}", "--collect", "--quiet",
+                         f"--uid={os.getuid()}", f"--gid={os.getgid()}",
+                         "-p", "SupplementaryGroups=video render input audio seat",
+                         "-p", f"MemoryMax={int(a.get('memory_mb', 700))}M", "-p", "MemorySwapMax=0",
+                         "-E", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "-E", "LIBSEAT_BACKEND=seatd",
+                         "-E", f"HOME={home}", "--", "cage", "--", *a["cmd"],
+                         f"--remote-debugging-port={APP_CDP_PORT}")
+                if r.returncode:
+                    raise RuntimeError(f"couldn't start {a['name']}: {(r.stderr or '').strip()[-200:]}")
+            except Exception:
+                self.running = None
+                self._to_tv()
+                raise
+            with open(APP_MARK, "w") as f:
+                f.write(app_id)
+        event("app.opened", app=app_id, why=why)
+        threading.Thread(target=self._watch, args=(app_id,), daemon=True, name="app").start()
+        return {"ok": True, "app": app_id}
+
+    def switch(self, why="remote 9"):
+        """9: to the app (the open one, else the last used, else the first) and back."""
+        if self.active:
+            return self.leave(why)
+        app_id = self.running or self.last or next(iter(self.available()), None)
+        if not app_id:
+            return self.cec._osd("No apps here yet", 2000)
+        threading.Thread(target=self.open, args=(app_id, why), daemon=True).start()
+
+    def _unload_film(self):
+        """A film playing or paused goes out of memory, its place kept, until Pi TV is back."""
+        p = self.player
+        s = p.session
+        if s.get("state") in ("playing", "paused") and s.get("key"):
+            self.film = (s["key"], s.get("position") or 0)
+            try:
+                p.ctl("stop")
+            except Exception:  # noqa: BLE001 — mpv busy or gone: the mark has the place anyway
+                pass
+
+    def _front(self, app_id):
+        sudo("systemctl", "thaw", APP_UNIT)     # a no-op unless it was left behind Pi TV
+        self.cec.grab(True)                     # the app must not read the remote itself
+        chvt(APP_VT)
+        self.active = app_id
+
+    def _to_tv(self):
+        """The screen back to Pi TV: console 1, the remote back to tvd, a film where it was."""
+        self.active = None
+        self.cec.grab(False)
+        chvt(TV_VT)
+        film, self.film = self.film, None
+        if film:
+            threading.Thread(target=self._refilm, args=film, daemon=True).start()
+        elif self.menu:
+            threading.Timer(0.5, self.menu.open).start()
+
+    def _refilm(self, key, pos):
+        try:
+            self.player.play(key, why="back from an app", start=pos, wake=False, paused=True)
+        except Exception as e:  # noqa: BLE001 — it's on Continue watching either way
+            event("app.refilm_failed", key=key, error=str(e))
+
+    def leave(self, why="remote", film=True):
+        """Back to Pi TV; the app stays behind it, its video paused."""
+        with self.lock:
+            app_id = self.active
+            if not app_id:
+                return {"ok": True, "noop": True}
+            if not film:
+                self.film = None
+            t0 = self.left_at = time.time()
+            pause = threading.Thread(target=cdp_eval, args=("document.querySelectorAll('video').forEach(v => v.pause())",),
+                                     kwargs={"timeout": 1}, daemon=True)
+            pause.start()                       # alongside the switch; done before the freeze
+            self._to_tv()
+            pause.join(2)
+            # Frozen behind Pi TV: no sound, no CPU, no network, whatever its page does (2026-10-26:
+            # a video that started after the pause played on under a film). After the console
+            # switch: cage has to let go of the screen first, and a frozen one can't.
+            r = sudo("systemctl", "freeze", APP_UNIT)
+            if r.returncode:                    # can't be frozen: it can't stay behind either
+                event("app.freeze_failed", app=app_id, error=(r.stderr or "").strip()[-200:])
+                threading.Thread(target=self.close, args=("couldn't be frozen behind Pi TV",), daemon=True).start()
+        event("app.left", app=app_id, why=why, ms=round((time.time() - t0) * 1000))
+        return {"ok": True}
+
+    def close(self, why="request", wait=False):
+        """The app ends (memory back); Pi TV if it was on screen."""
+        if not self.running:
+            return {"ok": True, "noop": True}
+        self.why = why
+        sudo("systemctl", "thaw", APP_UNIT)    # a frozen one never sees the stop signal
+        sudo("systemctl", "stop", APP_UNIT)    # _watch sees it go and cleans up
+        if wait:
+            for _ in range(80):
+                if not self.running:
+                    break
+                time.sleep(0.25)
+        return {"ok": True}
+
+    def _watch(self, app_id):
+        time.sleep(2)
+        why = "it exited"
+        while self._state() in ("active", "activating", "reloading"):
+            free = mem_available_mb()
+            stop = (f"the board ran low on memory ({free} MB free)" if free < (APP_ABORT_MB if self.active else APP_BG_MIN_MB)
+                    else "unused for 30 min" if not self.active and time.time() - self.left_at > APP_BG_IDLE else None)
+            if stop:
+                why = stop
+                sudo("systemctl", "thaw", APP_UNIT)
+                sudo("systemctl", "stop", APP_UNIT)
+                break
+            time.sleep(1)
+        for _ in range(40):                     # gone, not "deactivating": it still holds the screen
+            if self._state() in ("inactive", "failed", ""):
+                break
+            time.sleep(0.25)
+        with self.lock:
+            if self.running != app_id:
+                return
+            on_screen = self.active == app_id
+            self.running = None
+            try:
+                os.unlink(APP_MARK)
+            except FileNotFoundError:
+                pass
+            if on_screen:
+                self._to_tv()
+        event("app.closed", app=app_id, why=self.why or why, on_screen=on_screen)
+        self.why = None
+
+    def toast(self, text, ms=2000):
+        """tvd's OSD while an app is on screen (mpv is behind it): a box drawn in the app's page."""
+        js = ("(()=>{let d=document.getElementById('tvd-toast');if(!d){d=document.createElement('div');"
+              "d.id='tvd-toast';d.style.cssText='position:fixed;top:48px;right:48px;z-index:2147483647;"
+              "background:rgba(0,0,0,.8);color:#fff;font:600 34px sans-serif;padding:18px 30px;"
+              "border-radius:14px;white-space:pre-line;pointer-events:none';document.body.appendChild(d)}"
+              f"d.textContent={json.dumps(text)};d.style.display='block';clearTimeout(window.__tvdToast);"
+              f"window.__tvdToast=setTimeout(()=>d.style.display='none',{int(ms)})}})()")
+        threading.Thread(target=cdp_eval, args=(js,), daemon=True).start()
+
+    def at_home(self):
+        """The app's own start page (YouTube TV: '#/', which is also its account screen),
+        where Back has nowhere left to go."""
+        return cdp_eval("location.hash") in ("#/", "")
+
+    def key(self, name, held_again):
+        """A remote key while an app is on screen: True if it was the app's."""
+        if name in ("red", "green", "yellow", "blue"):
+            return False                            # volume, mute, speaker: tvd's in an app too (asked)
+        if held_again and name not in ("up", "down", "left", "right"):
+            return True                             # a held OK/Back must not press twice
+        if name in ("5", "9"):                      # 5 the way back, 9 the switch (both ways)
+            threading.Thread(target=self.leave, args=(f"remote {name}",), daemon=True).start()
+        elif name == "back" and self.at_home():
+            threading.Thread(target=self.leave, args=("Back on its home screen",), daemon=True).start()
+        elif name in APP_KEYS and self.kb:
+            self.kb.tap(APP_KEYS[name])
+        return True
+
+
+def vt_active():
+    try:
+        return int(open("/sys/class/tty/tty0/active").read().strip()[3:])
+    except (OSError, ValueError):
+        return None
+
+
+def chvt(n):
+    if vt_active() != n:
+        sudo("chvt", str(n))
+
+
+def sudo(*args):
+    return subprocess.run(["sudo", "-n", *args], capture_output=True, text=True, timeout=30)
+
+
 # linux/cec.h: struct cec_msg and the three ioctls the follower needs
 CEC_MSG = struct.Struct("=QQIIII16s7Bx")
 CEC_TRANSMIT = (3 << 30) | (CEC_MSG.size << 16) | (0x61 << 8) | 5
@@ -4895,7 +5268,9 @@ class Cec:
                 continue
             try:
                 with open(evdev, "rb", buffering=0) as f:
-                    self.ok = True
+                    self.ok, self.input = True, f
+                    if APPS and APPS.active:        # reopened under an open app: still the app's
+                        self.grab(True)
                     while True:
                         data = f.read(EVENT.size)
                         _, _, etype, code, value = EVENT.unpack(data)
@@ -4908,6 +5283,16 @@ class Cec:
                 self.ok = False
                 event("cec.error", error=str(e))
                 time.sleep(5)
+
+    def grab(self, on):
+        """Only tvd reads the remote (an app's compositor would read it too: cage picks up
+        every keyboard, and YouTube got arrows straight from the TV but not OK)."""
+        f = getattr(self, "input", None)
+        try:
+            if f and not f.closed:
+                fcntl.ioctl(f.fileno(), EVIOCGRAB, 1 if on else 0)
+        except OSError as e:
+            event("cec.grab_failed", on=on, error=str(e))
 
     def _find_input(self):
         try:
@@ -4937,6 +5322,8 @@ class Cec:
         t = time.time()
         if not held_again and AUTO_OFF and AUTO_OFF.cancel(f"remote {name}"):
             return                     # the key only meant "stay on"
+        if APPS and APPS.active and APPS.key(name, held_again):
+            return                     # an app has the screen: the key was typed into it
         playing = p.session.get("state") in ("playing", "paused")
         if self._power_key(name, t, held_again):
             return
@@ -5085,10 +5472,14 @@ class Cec:
                 p.ctl("subdelay", "-0.5" if n == 4 else "+0.5")
             elif n == 5 and self.menu:            # the menu while playing: Subtitles is on top (2026-10-10)
                 self.menu.open()
-            elif n in (7, 8, 9) and self.menu:   # shortcuts (2026-10-23): Browse, Search, Library
-                self.menu.open_to({7: self.menu.browse_page, 8: self.menu.search_keyboard, 9: self.menu.library_page}[n])
+            elif n in (7, 8) and self.menu:      # shortcuts (2026-10-23): Browse, Search
+                self.menu.open_to({7: self.menu.browse_page, 8: self.menu.search_keyboard}[n])
+            elif n == 9 and APPS:                # 9 switches to the app and back (2026-10-26; was Library)
+                APPS.switch()
             return
         listed = time.time() - getattr(self, "menu_at", 0) < 10    # the Continue list is on screen
+        if n == 9 and APPS and APPS.available() and not listed:
+            return APPS.switch()
         if n == 5 and self.menu and not listed:  # 5 is the menu, blank screen or not (2026-10-23)
             return self.menu.open()
         cont = p.continue_list()[:9]
@@ -5105,6 +5496,8 @@ class Cec:
         self._osd("Continue watching — press a number\n\n" + "\n".join(rows) + addr, 10000)
 
     def _osd(self, text, ms=2000):
+        if APPS and APPS.active:
+            return APPS.toast(text, ms)
         try:
             self.player.mpv.cmd("show-text", text, ms)
         except Exception:  # noqa: BLE001 — the OSD is a courtesy
@@ -5279,6 +5672,9 @@ class Api(BaseHTTPRequestHandler):
                 self._send(200, f.read(), "text/html; charset=utf-8")
         elif u.path == "/status":
             self._send(200, p.status())
+        elif u.path == "/apps":
+            self._send(200, {"apps": [{"id": k, "name": a["name"]} for k, a in (APPS.available() if APPS else {}).items()],
+                             "active": APPS.active if APPS else None, "running": APPS.running if APPS else None})
         elif u.path == "/library":
             marks = p.marks
             self._send(200, [{**i, "mark": marks.get(i["key"])} for i in library()])
@@ -5506,6 +5902,10 @@ class Api(BaseHTTPRequestHandler):
             self._send(200, MOVER.add(keys, b["disk"], why=b.get("why") or "phone"))
         elif m := re.fullmatch(r"/disk/([^/]+)/eject", u.path):
             self._send(200, eject_drive(p, unquote(m[1])))
+        elif u.path == "/apps/leave":       # back to Pi TV, the app frozen behind it
+            self._send(200, APPS.leave(b.get("why") or "phone"))
+        elif m := re.fullmatch(r"/apps/([\w-]+)", u.path):
+            self._send(200, APPS.open(m[1], why=b.get("why") or "phone"))
         elif u.path == "/cec/claim":       # a person's "reconnect the remote": may switch the TV to us
             if not p.cec.dev:
                 raise ConnectionError("no CEC adapter (is the TV on?)")
@@ -5585,6 +5985,8 @@ class Api(BaseHTTPRequestHandler):
         p = self.player
         if u.path.startswith("/move/"):
             return self._send(200, MOVER.cancel(u.path[6:]))
+        if u.path == "/apps":                     # end the app (its memory back); Pi TV if it was on
+            return self._send(200, APPS.close("phone"))
         if u.path == "/albums":                   # off the phone's Albums list (the videos' places stay)
             url = parse_qs(u.query).get("url", [""])[0]
             gone = albums().pop(url, None)
@@ -5624,7 +6026,7 @@ def bind_addresses(patterns):
 def main():
     os.makedirs(STATE, exist_ok=True)
     os.makedirs(LIB, exist_ok=True)
-    global FETCHER, CATALOG, AUTO_OFF
+    global FETCHER, CATALOG, AUTO_OFF, APPS
     cfg = load_config()
     CATALOG = Catalog(cfg)
     if lt:
@@ -5635,6 +6037,7 @@ def main():
     AUTO_OFF = AutoOff()
     AUTO_OFF.player = player
     cec.menu = TvMenu(player, cec)
+    APPS = Apps(cfg, player, cec, cec.menu)
     POSTER_Q.on_ready = cec.menu.posters_landed
     global MOVER
     MOVER = Mover()

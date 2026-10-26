@@ -1,7 +1,9 @@
 [Unit]
 Description=tvd — the TV daemon (API :7676, CEC remote, marks)
 After=network-online.target mpv.service
-Wants=network-online.target mpv.service
+# Not Wants=mpv: mpv is enabled on its own, and a tvd restart under an open app (YouTube)
+# must not start mpv over it (2026-10-26).
+Wants=network-online.target
 
 [Service]
 User=alarm
@@ -13,7 +15,8 @@ ExecStart=/usr/bin/python3 /opt/tv/tvd.py
 Restart=always
 RestartSec=2
 # The one hard cap: in-process libtorrent (milestone 4) is the only plausible runaway.
-MemoryMax=384M
+# Page cache counts too (downloads write through it), so it sits well above tvd's ~50 MB.
+MemoryMax=600M
 
 [Install]
 WantedBy=multi-user.target
