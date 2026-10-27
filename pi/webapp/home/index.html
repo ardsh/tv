@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web</title>
+<!-- WebApp's home (webapp://home/): search, bookmarks, recent sites; the remote moves between
+     them (sites/_tv.js tv.nav), OK opens. Data from webapp://home/data (main.js). -->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #101114; color: #eee; font: 500 26px system-ui, sans-serif; padding: 56px 72px; }
+  h1 { font-size: 40px; margin: 0 0 28px; font-weight: 700; }
+  h2 { font-size: 26px; color: #9aa0a6; font-weight: 600; margin: 40px 0 16px; }
+  #search { display: block; width: 100%; box-sizing: border-box; text-align: left; font: inherit; font-size: 30px;
+            background: #1e2025; color: #aaa; border: 2px solid #33363d; border-radius: 40px; padding: 22px 36px; }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 22px; }
+  .tile { position: relative; background: #1e2025; border-radius: 16px; padding: 26px 18px 20px; text-align: center;
+          color: #eee; text-decoration: none; display: block; }
+  .tile img, .tile .letter { width: 64px; height: 64px; border-radius: 14px; display: block; margin: 0 auto 14px; }
+  .tile .letter { background: #3b4a6b; font-size: 38px; line-height: 64px; font-weight: 700; }
+  .tile .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; }
+  .star { position: absolute; top: 8px; right: 8px; font: inherit; font-size: 26px; line-height: 1; background: none;
+          border: 0; color: #ffd75e; padding: 6px 8px; border-radius: 10px; }
+  .empty { color: #777; font-size: 22px; grid-column: 1 / -1; }
+  /* the keyboard: a fixed box, so tv.nav's stops are only its keys while it's open */
+  #kb { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: flex; flex-direction: column;
+        align-items: center; justify-content: center; }
+  #kb[hidden] { display: none; }
+  #text { width: 1240px; min-height: 64px; background: #1e2025; border-radius: 16px; padding: 14px 28px;
+          font-size: 36px; margin-bottom: 26px; box-sizing: border-box; white-space: pre; overflow: hidden; }
+  #text:empty::before { content: 'Search Google or type an address'; color: #666; }
+  .row { display: flex; gap: 10px; margin: 5px 0; }
+  .key { width: 104px; height: 76px; font: inherit; font-size: 30px; background: #2a2d34; color: #eee;
+         border: 0; border-radius: 12px; }
+  .key.wide { width: 218px; } .key.go { background: #2f6f3e; }
+  .hint { color: #888; font-size: 20px; margin-top: 20px; }
+</style>
+<h1>Web</h1>
+<button id="search"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+  stroke-linecap="round" style="vertical-align:-5px;margin-right:14px"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>Search Google or type an address</button>
+<h2>Bookmarks</h2>
+<div class="grid" id="bookmarks"></div>
+<h2>Recent sites</h2>
+<div class="grid" id="recent"></div>
+<div id="kb" hidden>
+  <div id="text"></div>
+  <div id="keys"></div>
+  <div class="hint">Number keys type digits · Back closes</div>
+</div>
+<script src="webapp://home/_tv.js"></script>
+<script>
+const $ = (s) => document.querySelector(s)
+const host = (u) => { try { return new URL(u).hostname.replace(/^(www|m)\./, '') } catch { return u } }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+let data = { bookmarks: [], recent: [] }
+
+const tile = (item, starred) => `<a class="tile" href="${esc(item.url)}">
+    <img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(host(item.url))}&sz=64" alt=""
+         onerror="this.outerHTML='<span class=letter>${esc(host(item.url)[0] || '?').toUpperCase()}</span>'">
+    <span class="name">${esc(item.title || host(item.url))}</span></a>`
+const render = () => {
+  const marked = new Set(data.bookmarks.map((b) => b.url))
+  $('#bookmarks').innerHTML = data.bookmarks.map((b) => `<div style="position:relative">${tile(b)}
+      <button class="star" data-url="${esc(b.url)}" data-on="0" title="Remove bookmark">★</button></div>`).join('')
+    || '<div class="empty">Nothing yet — ☆ a recent site to keep it here.</div>'
+  const rec = data.recent.filter((r) => !data.bookmarks.some((b) => host(b.url) === host(r.url)))
+  $('#recent').innerHTML = rec.map((r) => `<div style="position:relative">${tile(r)}
+      <button class="star" data-url="${esc(r.url)}" data-title="${esc(r.title || '')}" data-on="1" title="Bookmark">☆</button></div>`).join('')
+    || '<div class="empty">Sites you visit show up here.</div>'
+}
+const load = async () => { data = await (await fetch('webapp://home/data')).json(); render() }
+document.addEventListener('click', async (e) => {
+  const star = e.target.closest('.star')
+  if (!star) return
+  e.preventDefault()
+  const q = new URLSearchParams({ url: star.dataset.url, title: star.dataset.title || '', on: star.dataset.on })
+  data.bookmarks = (await (await fetch('webapp://home/bookmark?' + q)).json()).bookmarks
+  render()
+  tv.focusFirst('#bookmarks .tile')
+})
+
+// the keyboard
+const ROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl-', 'zxcvbnm./:']
+let text = ''
+const show = () => { $('#text').textContent = text }
+$('#keys').innerHTML = ROWS.map((r) => `<div class="row">${[...r].map((c) => `<button class="key" data-k="${c}">${c}</button>`).join('')}</div>`).join('')
+  + `<div class="row"><button class="key wide" data-k=".com">.com</button><button class="key wide" data-k=" ">space</button>
+     <button class="key wide" data-k="⌫">⌫</button><button class="key wide go" data-k="go">Go</button></div>`
+const go = () => {
+  const t = text.trim()
+  if (!t) return
+  const url = /^[a-z]+:\/\//i.test(t) ? t
+    : (!/\s/.test(t) && /^[^.]+\.[^.]{2,}/.test(t)) ? 'https://' + t
+    : 'https://www.google.com/search?q=' + encodeURIComponent(t)
+  location.href = url
+}
+const type = (k) => {
+  if (k === 'go') return go()
+  text = k === '⌫' ? text.slice(0, -1) : text + k
+  show()
+}
+$('#keys').addEventListener('click', (e) => { const k = e.target.closest('.key'); if (k) type(k.dataset.k) })
+const openKb = () => { text = ''; show(); $('#kb').hidden = false; tv.focusFirst('#keys .key[data-k="q"]') }
+const closeKb = () => { $('#kb').hidden = true; tv.focusFirst('#search') }
+$('#search').addEventListener('click', openKb)
+document.addEventListener('keydown', (e) => {                 // the remote's digits, while typing
+  if (!$('#kb').hidden && /^[0-9]$/.test(e.key)) { type(e.key); e.preventDefault() }
+})
+// Back (tvd asks the page first): closes the keyboard instead of leaving the app
+window.__tvBack = () => { if ($('#kb').hidden) return false; closeKb(); return true }
+
+tv.nav('#search, .tile, .star, #kb .key')
+load().then(() => tv.focusFirst(data.bookmarks.length ? '#bookmarks .tile' : '#search'))
+</script>

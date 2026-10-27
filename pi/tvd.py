@@ -129,8 +129,11 @@ DEFAULT_CONFIG = {
     # with an ad blocker; pinned (v2.0.0, tested here: 1080p60, ~400 MB), updated on purpose.
     # Videos capped at 720p (the TV's own; less memory — 2026-10-26 a 1080p next-video load hung
     # the Pi): its app.asar is patched, see pi/CLAUDE.md "apps" (a scale factor drew a quarter screen).
+    # Web (2026-10-27): WebApp (pi/webapp) on its home page — search, bookmarks, recent sites.
     "apps": {"youtube": {"name": "YouTube", "memory_mb": 700,
-                         "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland"]}},
+                         "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland"]},
+             "web": {"name": "Web", "memory_mb": 700, "web": "webapp://home/",
+                     "cmd": ["/home/alarm/apps/webapp/vacuumtube", "--ozone-platform=wayland", "--name=web"]}},
     "subtitle_langs": ["eng", "per"],    # OpenSubtitles 3-letter codes, preferred first
     "addons": {
         "catalog": "https://v3-cinemeta.strem.io",   # titles, meta, search
@@ -5243,7 +5246,8 @@ class Apps:
               ".sort((a,b)=>b.offsetWidth*b.offsetHeight-a.offsetWidth*a.offsetHeight);"
               "const v=vs.find(v=>!v.paused)||vs[0];"
               "const fs=document.fullscreenElement;const k=%s;const a=document.activeElement;"
-              "if(k==='back'){if(fs){document.exitFullscreen();return 'fs'}"
+              "if(k==='back'){if(window.__tvBack&&window.__tvBack())return 'fs';"   # the page's own Back first
+              "if(fs){document.exitFullscreen();return 'fs'}"
               f"if(location.href.replace(/\\/$/,'')==={json.dumps(home)})return 'home';history.back();return 'back'}}"
               "if(k==='fs'&&fs){document.exitFullscreen();return 'ok'}"
               "if(!v)return 'none';"
