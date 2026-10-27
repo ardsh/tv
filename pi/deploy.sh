@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HOST=${1:-tv}
-rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount sniff.js CLAUDE.md mpv systemd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
+rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount sniff.js CLAUDE.md mpv systemd webapp "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
 ssh "$HOST" 'set -e
   sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/librespot.service /etc/systemd/system/
   sudo install -m644 /opt/tv/systemd/tv.tmpfiles /etc/tmpfiles.d/tv.conf
@@ -23,6 +23,13 @@ ssh "$HOST" 'set -e
   sudo modprobe uinput && sudo udevadm trigger --name-match=uinput
   id -nG alarm | grep -qw seat || sudo gpasswd -a alarm seat >/dev/null
   sudo systemctl enable -q --now seatd
+  # websites (apps with "web" in config): VacuumTube runs webapp/ instead of itself, from a
+  # hard-linked copy of it (no extra disk)
+  vt=/home/alarm/apps/vacuumtube-2.0.0 ws=/home/alarm/apps/web-shell
+  if [ -x $vt/vacuumtube ] && [ ! -e $ws ]; then
+    cp -al $vt $ws && rm -f $ws/resources/app.asar $ws/resources/app.asar.orig $ws/resources/app-update.yml
+    ln -s /opt/tv/webapp $ws/resources/app
+  fi
   sudo systemctl daemon-reload
   sudo systemctl enable -q mpv tvd librespot
   sudo systemctl start tvd librespot

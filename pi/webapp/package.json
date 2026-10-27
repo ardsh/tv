@@ -1,0 +1,6 @@
+{
+  "name": "tv-web",
+  "version": "1.0.0",
+  "description": "One website full screen on the TV, driven by the remote through tvd",
+  "main": "main.js"
+}

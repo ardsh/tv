@@ -4938,7 +4938,7 @@ def cdp_eval(expr, port=APP_CDP_PORT, timeout=1.5):
         if b" 101 " not in head.split(b"\r\n", 1)[0]:
             return None
         msg = json.dumps({"id": 1, "method": "Runtime.evaluate",
-                          "params": {"expression": expr, "returnByValue": True}}).encode()
+                          "params": {"expression": expr, "returnByValue": True, "userGesture": True}}).encode()
         mask = os.urandom(4)
         size = bytes([0x80 | len(msg)]) if len(msg) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(msg))
         s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(msg)))
@@ -5233,6 +5233,28 @@ class Apps:
         where Back has nowhere left to go."""
         return cdp_eval("location.hash") in ("#/", "")
 
+    def _web(self, name):
+        """A website (config "web": its home page, in pi/webapp): pages have no TV keys of their
+        own, so ▶/⏸ ⏪/⏩ act on its biggest video, which plays full screen, and Back steps
+        out of full screen, then back a page, and from its home page back to Pi TV."""
+        home = self.cfg[self.active]["web"].rstrip("/")
+        js = ("(()=>{const v=[...document.querySelectorAll('video')].filter(v=>v.offsetWidth)"
+              ".sort((a,b)=>b.offsetWidth*b.offsetHeight-a.offsetWidth*a.offsetHeight)[0];"
+              "const fs=document.fullscreenElement;const k=%s;"
+              "if(k==='back'){if(fs){document.exitFullscreen();return 'fs'}"
+              f"if(location.href.replace(/\\/$/,'')==={json.dumps(home)})return 'home';history.back();return 'back'}}"
+              "if(!v)return 'none';"
+              "if(k==='toggle'||(k==='ok'&&fs)){if(v.paused){v.play();if(!fs)v.requestFullscreen()}else v.pause();return 'ok'}"
+              "if(typeof k==='number'&&(fs||k%%30===0)){v.currentTime=Math.max(0,v.currentTime+k);return 'ok'}"
+              "return 'none'})()")
+        k = {"play": "'toggle'", "pause": "'toggle'", "ok": "'ok'", "back": "'back'",
+             "left": "-10", "right": "10", "rewind": "-30", "fastforward": "30"}[name]
+        r = cdp_eval(js % k)
+        if r == "home":
+            self.leave("Back on its home page")
+        elif r == "none" and name in ("ok", "left", "right") and self.kb:
+            self.kb.tap(APP_KEYS[name])         # not a full-screen video: the page's own focus moves
+
     def key(self, name, held_again):
         """A remote key while an app is on screen: True if it was the app's."""
         if name in ("5", "9") and not held_again and self.busy and time.time() - self.busy > 1.5:
@@ -5246,6 +5268,9 @@ class Apps:
             return True                             # a held OK/Back must not press twice
         if name in ("5", "9"):                      # 5 the way back, 9 the switch (both ways)
             threading.Thread(target=self.leave, args=(f"remote {name}",), daemon=True).start()
+        elif self.cfg.get(self.active, {}).get("web") and name in ("play", "pause", "ok", "back", "left", "right",
+                                                                       "rewind", "fastforward"):
+            threading.Thread(target=self._web, args=(name,), daemon=True).start()
         elif name == "back" and self.at_home():
             threading.Thread(target=self.leave, args=("Back on its home screen",), daemon=True).start()
         elif name in APP_KEYS and self.kb:
