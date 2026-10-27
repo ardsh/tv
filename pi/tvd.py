@@ -4883,7 +4883,8 @@ APP_ABORT_MB = 100                     # the board's free memory: below this the
 # running when it was thawed, it swapped YouTube out as fast as it woke up and the screen hung.
 APP_BG_MIN_MB, APP_BG_IDLE = 100, 30 * 60
 APP_SWAP_MB = 380                      # of 485 MB zram: the rest is tvd's and mpv's
-APP_SWAP_MIN_MB = 40                   # swap all but full: killed (it was at 0 when the Pi hung)
+APP_SWAP_MIN_MB = 40                   # swap all but full *and* RAM short: killed (both at 0 when the Pi
+APP_SWAP_RAM_MB = 200                  # hung; swap alone ran low with 297 MB free, 2026-10-27: no danger)
 # The board stalling for memory (/proc/pressure/memory "full", % of the last 10 s that nothing
 # could run): above this the app is killed. 2026-10-26: YouTube loading the next video took the
 # whole Pi with it — no remote, no ssh — and only the power button got it back.
@@ -5189,7 +5190,7 @@ class Apps:
         why = "it exited"
         while self._state() in ("active", "activating", "reloading"):
             free, swap, stall = mem_available_mb(), swap_free_mb(), mem_stall()
-            if (stall >= APP_PSI_FULL or swap < APP_SWAP_MIN_MB
+            if (stall >= APP_PSI_FULL or (swap < APP_SWAP_MIN_MB and free < APP_SWAP_RAM_MB)
                     or free < (APP_ABORT_MB if self.active else APP_BG_MIN_MB)):
                 self.kill(f"the Pi ran out of memory ({free} MB free, {swap} MB swap, stalled {stall:.0f}%)",
                           say=self.active and "the Pi ran out of memory")
@@ -5235,24 +5236,29 @@ class Apps:
 
     def _web(self, name):
         """A website (config "web": its home page, in pi/webapp): pages have no TV keys of their
-        own, so ▶/⏸ ⏪/⏩ act on its biggest video, which plays full screen, and Back steps
+        own, so ▶/⏸ ⏪/⏩ (and OK on its player) act on its biggest video, which plays full screen, and Back steps
         out of full screen, then back a page, and from its home page back to Pi TV."""
         home = self.cfg[self.active]["web"].rstrip("/")
-        js = ("(()=>{const v=[...document.querySelectorAll('video')].filter(v=>v.offsetWidth)"
-              ".sort((a,b)=>b.offsetWidth*b.offsetHeight-a.offsetWidth*a.offsetHeight)[0];"
-              "const fs=document.fullscreenElement;const k=%s;"
+        js = ("(()=>{const vs=[...document.querySelectorAll('video')].filter(v=>v.offsetWidth>=400)"   # not tile previews
+              ".sort((a,b)=>b.offsetWidth*b.offsetHeight-a.offsetWidth*a.offsetHeight);"
+              "const v=vs.find(v=>!v.paused)||vs[0];"
+              "const fs=document.fullscreenElement;const k=%s;const a=document.activeElement;"
               "if(k==='back'){if(fs){document.exitFullscreen();return 'fs'}"
               f"if(location.href.replace(/\\/$/,'')==={json.dumps(home)})return 'home';history.back();return 'back'}}"
+              "if(k==='fs'&&fs){document.exitFullscreen();return 'ok'}"
               "if(!v)return 'none';"
-              "if(k==='toggle'||(k==='ok'&&fs)){if(v.paused){v.play();if(!fs)v.requestFullscreen()}else v.pause();return 'ok'}"
+              "if(k==='fs'){v.requestFullscreen();if(v.paused)v.play();return 'ok'}"
+              "if(k==='toggle'||(k==='ok'&&(fs||(a!==document.body&&(a.contains(v)||v.contains(a)))))){if(v.paused){v.play();if(!fs)v.requestFullscreen()}else v.pause();return 'ok'}"
               "if(typeof k==='number'&&(fs||k%%30===0)){v.currentTime=Math.max(0,v.currentTime+k);return 'ok'}"
               "return 'none'})()")
-        k = {"play": "'toggle'", "pause": "'toggle'", "ok": "'ok'", "back": "'back'",
+        k = {"play": "'toggle'", "pause": "'toggle'", "ok": "'ok'", "back": "'back'", "blue": "'fs'",
              "left": "-10", "right": "10", "rewind": "-30", "fastforward": "30"}[name]
         r = cdp_eval(js % k)
+        if r == "none" and name == "blue":
+            self.toast("No video on this page")
         if r == "home":
             self.leave("Back on its home page")
-        elif r == "none" and name in ("ok", "left", "right") and self.kb:
+        elif r in ("none", None) and name in ("ok", "left", "right") and self.kb:   # None: page slow to answer
             self.kb.tap(APP_KEYS[name])         # not a full-screen video: the page's own focus moves
 
     def key(self, name, held_again):
@@ -5262,13 +5268,17 @@ class Apps:
             return True                             # the emergency exit: a switch that's stuck
         if not self.active:
             return name in ("5", "9")               # mid-switch: no second switch on top
+        web = self.cfg.get(self.active, {}).get("web")
+        if name == "blue" and web and not held_again:   # D on a website: its video full screen (asked 2026-10-27)
+            threading.Thread(target=self._web, args=(name,), daemon=True).start()
+            return True
         if name in ("red", "green", "yellow", "blue"):
             return False                            # volume, mute, speaker: tvd's in an app too (asked)
         if held_again and name not in ("up", "down", "left", "right"):
             return True                             # a held OK/Back must not press twice
         if name in ("5", "9"):                      # 5 the way back, 9 the switch (both ways)
             threading.Thread(target=self.leave, args=(f"remote {name}",), daemon=True).start()
-        elif self.cfg.get(self.active, {}).get("web") and name in ("play", "pause", "ok", "back", "left", "right",
+        elif web and name in ("play", "pause", "ok", "back", "left", "right",
                                                                        "rewind", "fastforward"):
             threading.Thread(target=self._web, args=(name,), daemon=True).start()
         elif name == "back" and self.at_home():
