@@ -1,0 +1,32 @@
+/* Pornhub on the TV (mobile site, --ua=mobile): video + thumbnails, nothing else.
+   Ad slots carry random class names, so they are hidden by what they are not: a list item
+   without a video id, a container holding ad markup. */
+
+/* ads and fluff */
+ins, [class*="adsbytrafficjunky"], .tjListItem, .adsRemoveButtonWrapper, .tjLinksWrapper,
+.videoList > li:not([id^="v"]), #mobileContainer > div:not([id]):not(.pageWrapper),
+.pwa-banner, .js-pwaPrompt, #shortiesListSection, #recommendedCarouselContainer,
+.footer, footer, #footer, .cookiesBanner, .ageDisclaimer .ad,
+/* the watch page: only the player and what to watch next */
+.abovePlayerButtonsWrapper, .stickyTooltipWrapper, .categoryTags, .mostPopularComment,
+#tabFilters, .underThumbButtonsWrapper, .commentsSection, #comments, #recommend, #playlist,
+.webm-preloadLine, .js-preloadLineWebm { display: none !important; }
+
+/* the category chips: at the top of the page, never stuck over the video */
+.bottomNav, #mobileHeader { position: static !important; }
+body, #mobileContainer { padding-top: 0 !important; margin-top: 0 !important; }
+
+/* every list of videos: a grid, four across, one remote stop per tile */
+ul.videoList {
+  display: grid !important; grid-template-columns: repeat(4, 1fr); gap: 20px;
+  padding: 12px 16px !important; margin: 0 !important; width: auto !important;
+}
+ul.videoList::before, ul.videoList::after { display: none !important; }   /* clearfix: a grid cell each */
+ul.videoList > li[id^="v"] { width: auto !important; float: none !important; margin: 0 !important; }
+ul.videoList .videoWrapper, ul.videoList .singleVideo, ul.videoList .imageLink { width: 100% !important; }
+ul.videoList img.videoThumb { width: 100% !important; height: auto !important; aspect-ratio: 16 / 9; object-fit: cover; }
+ul.videoList .vidTitleWrapper { width: auto !important; font-size: 15px; line-height: 1.3; }
+ul.videoList .imageLink:focus { outline-offset: -6px !important; }
+
+/* the player as wide as the screen */
+.playerWrapper, .playerWrapper .imageWrapper, #videoPlayerPlaceholder { width: 100% !important; }

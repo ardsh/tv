@@ -49,6 +49,25 @@ const startBlocker = async (ses) => {
   }
 }
 
+// Site scripts (asked 2026-10-27): sites/<domain>.css and .js for a page on that domain or a
+// subdomain of it, the .js after sites/_tv.js (its helpers). Read on every page load, so a deploy
+// and a reload apply a change without restarting the app.
+const SITES = path.join(__dirname, 'sites')
+const siteFiles = (host, ext) => {
+  try {
+    return fs.readdirSync(SITES).filter((f) => f.endsWith(ext) && !f.startsWith('_'))
+      .filter((f) => within(host, [f.slice(0, -ext.length)])).map((f) => fs.readFileSync(path.join(SITES, f), 'utf8'))
+  } catch { return [] }
+}
+const injectSite = (wc) => {
+  const host = hostOf(wc.getURL())
+  siteFiles(host, '.css').forEach((css) => wc.insertCSS(css).catch(() => {}))
+  const js = siteFiles(host, '.js')
+  if (!js.length) return
+  const helpers = fs.readFileSync(path.join(SITES, '_tv.js'), 'utf8')
+  js.forEach((code) => wc.executeJavaScript(`${helpers}\n;(() => {\n${code}\n})()`).catch((e) => console.error('site script:', e.message)))
+}
+
 // Where it was: a site closed (memory, or another app opened) reopens on its last page.
 const lastFile = path.join(app.getPath('userData'), 'last-url')
 const lastUrl = () => {
@@ -112,6 +131,7 @@ app.whenReady().then(async () => {
     // where the focus is, visible from the sofa
     wc.insertCSS(':focus{outline:6px solid #ffc400 !important;outline-offset:2px !important}')
     wc.executeJavaScript(PAGE_JS).catch(() => {})
+    injectSite(wc)
   })
   const remember = (e, url, ...rest) => {
     const mainFrame = typeof rest[1] === 'boolean' ? rest[1] : true   // did-navigate-in-page: (e, url, isMainFrame)
