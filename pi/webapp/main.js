@@ -58,10 +58,23 @@ const lastUrl = () => {
   } catch { return start }
 }
 
-// In every page: a full-screen video that ends leaves full screen.
+// In every page: a full-screen video that ends leaves full screen, and the main video (half the
+// screen wide or more) asks for full screen the first time it plays — however it was started
+// (asked 2026-10-27). Only the shell may grant it (a page needs a fresh click), hence the message;
+// left with D or Back, that video stays out.
 const PAGE_JS = `(() => {
   if (window.__tvShell) return; window.__tvShell = 1
   document.addEventListener('ended', () => { if (document.fullscreenElement) document.exitFullscreen() }, true)
+  document.addEventListener('playing', (e) => {
+    const v = e.target
+    if (v.tagName !== 'VIDEO' || v.__tvFs || document.fullscreenElement || v.offsetWidth < innerWidth * 0.5) return
+    v.__tvFs = 1
+    console.log('__tv:fullscreen')
+  }, true)
+})()`
+const FULLSCREEN_JS = `(() => {
+  const v = [...document.querySelectorAll('video')].find((v) => !v.paused && v.offsetWidth >= innerWidth * 0.5)
+  if (v && !document.fullscreenElement) v.requestFullscreen()
 })()`
 
 // Where to click: the focused element's centre (OK), or the page's main video (autoplay), in
@@ -143,6 +156,9 @@ app.whenReady().then(async () => {
     }).catch(() => {})
     setTimeout(look, 1500)
   }
+  wc.on('console-message', (e, level, message) => {
+    if ((e.message ?? message) === '__tv:fullscreen') wc.executeJavaScript(FULLSCREEN_JS, true).catch(() => {})
+  })
   wc.on('did-finish-load', () => autoplay(wc.getURL()))
   wc.on('did-navigate-in-page', (e, url, isMainFrame) => { if (isMainFrame) autoplay(url) })
   win.loadURL(lastUrl())
