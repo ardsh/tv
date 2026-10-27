@@ -129,11 +129,15 @@ const FULLSCREEN_JS = `(() => {
 })()`
 
 // Where to click: the focused element's centre (OK), or the page's main video (autoplay), in
-// CSS px (× the page's zoom for the window). Text fields keep their Enter.
+// CSS px (× the page's zoom for the window). A text field gets the keyboard (keyboard.js), and
+// while that's open OK presses its key.
+const KEYBOARD_JS = fs.readFileSync(path.join(__dirname, 'keyboard.js'), 'utf8')
+const TEXT_FIELD = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=submit]):not([type=button]),textarea,[contenteditable]'
 const FOCUS_JS = `(() => {
+  if (window.__tvKeyboard && window.__tvKeyboard.isOpen()) return 'kb'
   const el = document.activeElement
   if (!el || el === document.body) return null
-  if (el.matches('input,textarea,select,[contenteditable]')) return 'type'
+  if (el.matches('${TEXT_FIELD}')) return 'type'
   const r = el.getBoundingClientRect()
   return r.width ? [r.left + r.width / 2, r.top + r.height / 2] : null
 })()`
@@ -179,6 +183,7 @@ app.whenReady().then(async () => {
     // where the focus is, visible from the sofa (sites with a script draw their own)
     wc.insertCSS(':focus{outline:4px solid #ffe8a3 !important;outline-offset:2px !important}')
     wc.executeJavaScript(PAGE_JS).catch(() => {})
+    wc.executeJavaScript(KEYBOARD_JS).catch(() => {})
     injectSite(wc)
   })
   wc.on('did-navigate', (e, url) => visited(url, wc.getTitle()))
@@ -186,24 +191,29 @@ app.whenReady().then(async () => {
 
   // OK → a real click (trusted, like a finger): a mobile site's buttons and players answer clicks
   // and taps, not Enter, and ignore a page script's .click() (2026-10-27: its play buttons did nothing)
+  let typing = 0                                                // our own Enter, passed through
   const click = ([x, y]) => {
     const z = wc.getZoomFactor()
     x = Math.round(x * z); y = Math.round(y * z)
     wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
     wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+    // a click that left a text field focused (a site's search button): the keyboard, at once
+    setTimeout(() => wc.executeJavaScript(`(() => { const el = document.activeElement
+      return !!(el && el.matches('${TEXT_FIELD}') && window.__tvKeyboard && window.__tvKeyboard.open()) })()`).catch(() => {}), 400)
   }
-  let typing = 0                                                // our own Enter, passed through
+  const enter = () => {                                         // a real Enter, past our own OK handling
+    typing = Date.now()
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+    wc.sendInputEvent({ type: 'char', keyCode: '\r' })
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+  }
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Enter' || Date.now() - typing < 300) return
     e.preventDefault()
     wc.executeJavaScript(FOCUS_JS).then((at) => {
       if (Array.isArray(at)) return click(at)
-      if (at === 'type') {                                       // a search box: its own Enter
-        typing = Date.now()
-        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
-        wc.sendInputEvent({ type: 'char', keyCode: '\r' })
-        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
-      }
+      if (at === 'type') wc.executeJavaScript('window.__tvKeyboard && window.__tvKeyboard.open()').catch(() => {})
+      if (at === 'kb') wc.executeJavaScript('window.__tvKeyboard.pressCurrent()').catch(() => {})
     }).catch(() => {})
   })
 
@@ -224,7 +234,9 @@ app.whenReady().then(async () => {
     setTimeout(look, 1500)
   }
   wc.on('console-message', (e, level, message) => {
-    if ((e.message ?? message) === '__tv:fullscreen') wc.executeJavaScript(FULLSCREEN_JS, true).catch(() => {})
+    const m = e.message ?? message
+    if (m === '__tv:fullscreen') wc.executeJavaScript(FULLSCREEN_JS, true).catch(() => {})
+    if (m === '__tv:enter') enter()                             // the keyboard's Done
   })
   wc.on('did-finish-load', () => autoplay(wc.getURL()))
   wc.on('did-navigate-in-page', (e, url, isMainFrame) => { if (isMainFrame) autoplay(url) })

@@ -8,9 +8,21 @@ ins, [class*="adsbytrafficjunky"], .tjListItem, .adsRemoveButtonWrapper, .tjLink
 .pwa-banner, .js-pwaPrompt, #shortiesListSection, #recommendedCarouselContainer,
 .footer, footer, #footer, .cookiesBanner, .ageDisclaimer .ad,
 /* the watch page: only the player and what to watch next */
-.abovePlayerButtonsWrapper, .stickyTooltipWrapper, .categoryTags, .mostPopularComment,
+.abovePlayerButtonsWrapper, .stickyTooltipWrapper, .mostPopularComment,
 #tabFilters, .underThumbButtonsWrapper, .commentsSection, #comments, #recommend, #playlist,
 .webm-preloadLine, .js-preloadLineWebm { display: none !important; }
+
+/* under the player: its title, who uploaded it, the performers and tags (2026-10-27: performers
+   couldn't be reached) — the rest of that box (ratings, buttons, share, promos) hidden */
+.categoryTags > :not(.headerWrap):not(.categoryRow.parent):not(.targetContainer),
+.categoryTags .ratingDetails, .categoryTags .fanClubButtons, .categoryTags .externalSubscribeWrapper,
+.categoryTags .profileLinkDrawerSocialMedias, .categoryTags .promotionalContentText, .categoryTags .imageContainer,
+.categoryTags .tooltipWrapper { display: none !important; }
+.categoryTags .headerWrap { font-size: 26px !important; padding: 14px 16px 0 !important; }
+.categoryTags .usernameWrapper a { font-size: 22px !important; padding: 6px 12px; display: inline-block; }
+.categoryTags .tags { width: auto !important; display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 16px 12px; }
+.categoryTags .tags a { font-size: 20px !important; padding: 10px 18px !important; border-radius: 22px;
+  background: #2a2a2a !important; color: #eee !important; display: inline-block; margin: 0 !important; }
 
 /* the category chips: at the top of the page, never stuck over the video */
 .bottomNav, #mobileHeader { position: static !important; }

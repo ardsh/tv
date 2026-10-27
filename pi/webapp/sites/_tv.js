@@ -81,6 +81,8 @@ window.tv = window.tv || (() => {
       }
       const own = [...document.querySelectorAll(selector)].filter(visible)
       if (!own.length) return [...document.querySelectorAll(CLICKABLE)].filter(visible)
+      // a visible search box is always a stop (OK on it opens the keyboard)
+      own.push(...[...document.querySelectorAll('input[type=search],input[type=text],input:not([type])')].filter((el) => visible(el) && !own.includes(el)))
       const head = chrome ? [...document.querySelectorAll(chrome)].filter(visible) : []
       const bars = [...document.querySelectorAll('button,[role="button"]')]
         .filter((el) => !own.includes(el) && !head.includes(el) && visible(el) && fixedAncestor(el))
