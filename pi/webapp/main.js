@@ -129,7 +129,7 @@ app.whenReady().then(async () => {
   wc.on('will-redirect', (e) => { if (e.isMainFrame) stay(e) })
   wc.on('dom-ready', () => {
     // where the focus is, visible from the sofa
-    wc.insertCSS(':focus{outline:6px solid #ffc400 !important;outline-offset:2px !important}')
+    wc.insertCSS(':focus{outline:7px solid #00e5ff !important;outline-offset:2px !important}')
     wc.executeJavaScript(PAGE_JS).catch(() => {})
     injectSite(wc)
   })

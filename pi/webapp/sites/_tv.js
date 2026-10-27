@@ -43,13 +43,57 @@ window.tv = window.tv || (() => {
   // wandered into hidden links and menus, and the videos weren't reachable): the nearest visible
   // match in the arrow's direction gets focus, a yellow ring, and the middle of the screen.
   // OK then clicks it (the shell). Anything else on the page is never a stop.
-  tv.nav = (selector) => {
-    tv.css(`.tv-focus { outline: 6px solid #ffc400 !important; outline-offset: 3px !important;
-      box-shadow: 0 0 0 10px rgba(255,196,0,.25) !important; border-radius: 6px; }`)
-    const stops = () => [...document.querySelectorAll(selector)].filter((el) => {
+  // main: the content stops (videos, the player); chrome: the site's header bits (logo, search),
+  // stops too but never where the remote starts. A page with no main stops at all (an
+  // interstitial "Continue to video", an error, a login) gets every visible button and link.
+  tv.nav = (selector, chrome = '') => {
+    // cyan, thick, glowing, a little larger: yellow read as faint brown on a dark site (2026-10-27)
+    tv.css(`.tv-focus { outline: 7px solid #00e5ff !important; outline-offset: 2px !important;
+      box-shadow: 0 0 0 12px rgba(0,229,255,.35), 0 0 40px 8px rgba(0,229,255,.6) !important;
+      border-radius: 6px; transform: scale(1.04); transition: transform .12s; position: relative; z-index: 5; }`)
+    const visible = (el) => {
       const r = el.getBoundingClientRect()
       return r.width > 4 && r.height > 4 && getComputedStyle(el).visibility !== 'hidden'
-    })
+    }
+    const CLICKABLE = 'a[href],button,[role="button"],input:not([type="hidden"]),select,[tabindex]:not([tabindex="-1"])'
+    const fixedAncestor = (el) => {
+      for (let p = el; p && p !== document.body; p = p.parentElement) {
+        if (getComputedStyle(p).position === 'fixed') return p
+      }
+      return null
+    }
+    // A pop-up over the page (a fixed box covering the screen's middle: "Continue to video", an
+    // age check, a consent wall): its buttons are the only stops (2026-10-27: a pop-up's button
+    // was unreachable). Otherwise the site's own stops plus any button in a fixed bar (banners).
+    const popup = () => {
+      const hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
+      const box = hit && fixedAncestor(hit)
+      if (!box) return null
+      const r = box.getBoundingClientRect()
+      return r.width * r.height > innerWidth * innerHeight * 0.15 ? box : null
+    }
+    const stops = () => {
+      const p = popup()
+      if (p) {
+        const inside = [...p.querySelectorAll(CLICKABLE)].filter(visible)
+        if (inside.length) return inside
+      }
+      const own = [...document.querySelectorAll(selector)].filter(visible)
+      if (!own.length) return [...document.querySelectorAll(CLICKABLE)].filter(visible)
+      const head = chrome ? [...document.querySelectorAll(chrome)].filter(visible) : []
+      const bars = [...document.querySelectorAll('button,[role="button"]')]
+        .filter((el) => !own.includes(el) && !head.includes(el) && visible(el) && fixedAncestor(el))
+      return [...new Set(own.concat(head, bars))]
+    }
+    // where the first arrow lands: a "go on" button if there is one, else the first main stop on
+    // screen, else the first stop at all
+    const GO_ON = /^\s*(continue|enter|play|watch|accept|agree|ok|yes|i am 18)/i
+    const firstStop = (all) => {
+      const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight }
+      const head = chrome ? new Set(document.querySelectorAll(chrome)) : new Set()
+      return all.find((el) => GO_ON.test(el.textContent || el.value || ''))
+        || all.find((el) => !head.has(el) && onScreen(el)) || all.find(onScreen) || all[0]
+    }
     let cur = null
     const go = (el) => {
       if (cur) cur.classList.remove('tv-focus')
@@ -68,9 +112,8 @@ window.tv = window.tv || (() => {
       e.stopImmediatePropagation()
       const all = stops()
       if (!cur || !cur.isConnected || !all.includes(cur)) {
-        // nothing chosen yet: the first stop on screen
-        const seen = all.find((el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight })
-        if (seen || all[0]) go(seen || all[0])
+        const first = firstStop(all)                            // nothing chosen yet
+        if (first) go(first)
         return
       }
       const a = cur.getBoundingClientRect()
