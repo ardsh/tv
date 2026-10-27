@@ -1,5 +1,5 @@
-// The TV's web shell (2026-10-27): one site full screen in cage, the remote driving it through
-// tvd (uinput keys + DevTools). Runs on VacuumTube's Electron: ~/apps/web-shell is a hard-linked
+// WebApp, the TV's web app (2026-10-27): one site full screen in cage, the remote driving it through
+// tvd (uinput keys + DevTools). Runs on VacuumTube's Electron: ~/apps/webapp is a hard-linked
 // copy of it whose resources/app is this folder (deploy.sh). Nothing site-specific lives here:
 //   --start-url=URL  --name=ID (its own profile)  --allow=a.com,b.com  --block=ads.com,... (extra)
 //   --zoom=1.5 (pages read from the sofa; 1.5 lays a 1920 screen out like the TV's own 1280)
@@ -18,7 +18,7 @@ const zoom = Number(arg('zoom')) || 1.5
 const within = (host, domains) => domains.some((d) => host === d || host.endsWith('.' + d))
 const hostOf = (url) => { try { return new URL(url).hostname } catch { return '' } }
 
-app.setPath('userData', path.join(app.getPath('appData'), `tv-web-${arg('name') || 'site'}`))
+app.setPath('userData', path.join(app.getPath('appData'), `webapp-${arg('name') || 'site'}`))
 const chrome = (process.versions.chrome || '152.0.0.0').split('.')[0] + '.0.0.0'
 const UAS = {
   desktop: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`,
@@ -34,7 +34,7 @@ app.commandLine.appendSwitch('disable-features', 'WaylandWpColorManagerV1')   //
 // scriptlets, and an ad *video* answered with blank media (a pre-roll that just failed left the
 // player "loading" for ever). Prebuilt and cached (weekly refresh); --block adds hosts of our own.
 const { ElectronBlocker } = require('@ghostery/adblocker-electron')
-const engineFile = path.join(app.getPath('appData'), 'tv-web-adblock.bin')   // shared by all sites
+const engineFile = path.join(app.getPath('appData'), 'webapp-adblock.bin')   // shared by all sites
 const startBlocker = async (ses) => {
   try {
     if (Date.now() - fs.statSync(engineFile).mtimeMs > 7 * 864e5) fs.unlinkSync(engineFile)
@@ -129,7 +129,7 @@ app.whenReady().then(async () => {
   wc.on('will-redirect', (e) => { if (e.isMainFrame) stay(e) })
   wc.on('dom-ready', () => {
     // where the focus is, visible from the sofa
-    wc.insertCSS(':focus{outline:7px solid #00e5ff !important;outline-offset:2px !important}')
+    wc.insertCSS(':focus{outline:4px solid #ffe8a3 !important;outline-offset:2px !important}')
     wc.executeJavaScript(PAGE_JS).catch(() => {})
     injectSite(wc)
   })

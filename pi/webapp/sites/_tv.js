@@ -47,10 +47,11 @@ window.tv = window.tv || (() => {
   // stops too but never where the remote starts. A page with no main stops at all (an
   // interstitial "Continue to video", an error, a login) gets every visible button and link.
   tv.nav = (selector, chrome = '') => {
-    // cyan, thick, glowing, a little larger: yellow read as faint brown on a dark site (2026-10-27)
-    tv.css(`.tv-focus { outline: 7px solid #00e5ff !important; outline-offset: 2px !important;
-      box-shadow: 0 0 0 12px rgba(0,229,255,.35), 0 0 40px 8px rgba(0,229,255,.6) !important;
-      border-radius: 6px; transform: scale(1.04); transition: transform .12s; position: relative; z-index: 5; }`)
+    // pale yellow, a thin ring with a soft glow, a little larger (2026-10-27: a dark yellow read as
+    // brown; cyan with a heavy glow was too much)
+    tv.css(`.tv-focus { outline: 4px solid #ffe8a3 !important; outline-offset: 2px !important;
+      box-shadow: 0 0 18px 2px rgba(255,232,163,.45) !important;
+      border-radius: 6px; transform: scale(1.03); transition: transform .12s; position: relative; z-index: 5; }`)
     const visible = (el) => {
       const r = el.getBoundingClientRect()
       return r.width > 4 && r.height > 4 && getComputedStyle(el).visibility !== 'hidden'

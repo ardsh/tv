@@ -25,7 +25,7 @@ ssh "$HOST" 'set -e
   sudo systemctl enable -q --now seatd
   # websites (apps with "web" in config): VacuumTube runs webapp/ instead of itself, from a
   # hard-linked copy of it (no extra disk)
-  vt=/home/alarm/apps/vacuumtube-2.0.0 ws=/home/alarm/apps/web-shell
+  vt=/home/alarm/apps/vacuumtube-2.0.0 ws=/home/alarm/apps/webapp
   if [ -x $vt/vacuumtube ] && [ ! -e $ws ]; then
     cp -al $vt $ws && rm -f $ws/resources/app.asar $ws/resources/app.asar.orig $ws/resources/app-update.yml
     ln -s /opt/tv/webapp $ws/resources/app
