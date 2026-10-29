@@ -42,7 +42,7 @@
 <div id="kb" hidden>
   <div id="text"></div>
   <div id="keys"></div>
-  <div class="hint">Number keys type digits · Back closes</div>
+  <div class="hint">◀◀ delete · ▶▶ space · ■ clear · ▶ done · digits type · Back closes</div>
 </div>
 <script src="webapp://home/_tv.js"></script>
 <script>
@@ -103,6 +103,13 @@ $('#search').addEventListener('click', openKb)
 document.addEventListener('keydown', (e) => {                 // the remote's digits, while typing
   if (!$('#kb').hidden && /^[0-9]$/.test(e.key)) { type(e.key); e.preventDefault() }
 })
+// the remote's media keys while typing (tvd asks the page first), as on every keyboard
+window.__tvKbKey = (name) => {
+  if ($('#kb').hidden) return false
+  const k = { rewind: '⌫', fastforward: ' ', play: 'go', pause: 'go' }[name]
+  if (name === 'stop') { text = ''; show() } else if (k) type(k); else return false
+  return true
+}
 // Back (tvd asks the page first): closes the keyboard instead of leaving the app
 window.__tvBack = () => { if ($('#kb').hidden) return false; closeKb(); return true }
 

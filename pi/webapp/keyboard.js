@@ -34,7 +34,7 @@
       button.on { outline: 4px solid #ffe8a3; outline-offset: 2px; box-shadow: 0 0 18px 2px rgba(255,232,163,.45); }
       .hint { color: #888; font-size: 18px; margin-top: 12px; }
     </style><div class="back"><div id="text"></div><div id="keys"></div>
-      <div class="hint">Number keys type digits · Done searches · Back closes</div></div>`
+      <div class="hint">◀◀ delete · ▶▶ space · ■ clear · ▶ done · digits type · Back closes</div></div>`
     const box = root.getElementById('keys')
     keys = ROWS.map((r) => {
       const row = document.createElement('div')
@@ -105,4 +105,12 @@
     return true
   }
   window.__tvKeyboard = { open, isOpen: () => !!(host && host.isConnected), pressCurrent: () => press(keys[at[0]][at[1]].dataset.k) }
+  // The remote's media keys while it's open (tvd asks first, 2026-10-29): ⏪ delete, ⏩ space,
+  // ■ clear, ▶/⏸ Done — as on the TV menu's keyboard
+  const MEDIA = { rewind: '⌫', fastforward: 'space', stop: 'Clear', play: 'Done', pause: 'Done' }
+  window.__tvKbKey = (name) => {
+    if (!window.__tvKeyboard.isOpen() || !MEDIA[name]) return false
+    press(MEDIA[name])
+    return true
+  }
 })()

@@ -3771,6 +3771,9 @@ KEYBOARDS = {
 }
 KB_CONTROLS = ["Shift", "#+=", "Space", "Delete", "Done"]
 KB_COLS = 10                                    # one grid: a letter is 1 column, a control 2
+# The remote's media keys on every keyboard (2026-10-29, asked: deleting meant Back or a trip to
+# the bottom row): ⏪ delete (held: on), ⏩ space, ■ clear, ▶/⏸ Done. Back always leaves.
+KB_MEDIA = ("rewind", "fastforward", "stop", "play", "pause")
 
 
 def kb_rows(kb):
@@ -3877,7 +3880,8 @@ class TvMenu:
         hint = ("OK play   ·   Back go back" if s.on_stop else "OK play   ·   ■ Stop for more (Delete…)   ·   Back go back")
         hint = (hint if any(it.get("more") for it in s.items)
                 else "OK select   ·   Back go back   ·   5 close") if s.kind == "list" else \
-            "Numbers type digits   ·   Back deletes, or leaves when empty" + ("   ·   ▶ from the right edge: results" if s.suggest else "")
+            f"◀◀ delete   ·   ▶▶ space   ·   ■ clear   ·   ▶ {(s.done_label or 'Done').lower()}   ·   Back leaves" \
+            + ("   ·   → off the right edge: results" if s.suggest else "")
         ev.append(f"{{\\an1\\pos({x0 + 40},{y1 - 24})\\fs28\\bord0\\shad0\\1c&H909090&}}{hint}")
         self._overlay("ass-events", "\n".join(ev))
 
@@ -4144,10 +4148,14 @@ class TvMenu:
                 self.last_key = time.time()         # the TV sends no hold: ■ opens a row's options
                 top.items[top.sel]["more"]()
                 return True
+            s = self.stack[-1]
+            if s.kind == "keyboard" and name in KB_MEDIA:
+                self.last_key = time.time()         # typing: the media keys are the keyboard's
+                self._kb_key(s, name)
+                return True
             if name not in ("up", "down", "left", "right", "ok", "ok_held", "back") and not (name or "").isdigit():
                 return False                    # colour + media keys keep their jobs
             self.last_key = time.time()
-            s = self.stack[-1]
             if s.kind == "posters":
                 return self._poster_key(s, name)
             if s.kind == "keyboard":
@@ -4271,11 +4279,16 @@ class TvMenu:
             return
         row = rows[s.row]
         key = kb_at(row, s.col)
-        if name == "back":
-            if s.text:
-                s.text = s.text[:-1]
-            else:
-                return self.pop()
+        if name == "back":                              # always out (2026-10-29: it deleted first,
+            return self.pop()                           # so leaving took a press per letter)
+        elif name == "rewind":
+            s.text = s.text[:-1]
+        elif name == "fastforward":
+            s.text += " "
+        elif name == "stop":
+            s.text = ""
+        elif name in ("play", "pause"):
+            return s.on_text(s.text)
         elif name.isdigit():
             s.text += name
         elif name in ("up", "down"):                    # straight up/down: the column is kept
@@ -4640,7 +4653,7 @@ class TvMenu:
                                   right=right, more=lambda k=e["key"], n=f"{sh['name']} {ep_code(e)}": self.item_options(k, n)))
                 if e["key"] == (now or (n or {}).get("key")) and sel is None:
                     sel = len(items) - 1
-            s = Screen(sh["name"], items, note="OK plays  ·  hold OK: watched, skip, delete")
+            s = Screen(sh["name"], items, note="OK plays  ·  ■ Stop: watched, skip, delete")
             s.sel = keep_sel if keep_sel is not None else 0 if items and items[0]["label"].startswith("▶") and not now else (sel or 0)
             s.sel = min(s.sel, max(0, len(items) - 1))
             s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.episodes_page(ref, s.sel))
@@ -5055,6 +5068,7 @@ class Apps:
                          f"--uid={os.getuid()}", f"--gid={os.getgid()}",
                          "-p", "SupplementaryGroups=video render input audio seat",
                          "-p", f"MemoryMax={int(a.get('memory_mb', 700))}M", "-p", f"MemorySwapMax={APP_SWAP_MB}M",
+                         "-p", "LimitCORE=0",           # a crash dump took 33 s and 178 MB (2026-10-29)
                          # above this it's slowed and swapped out itself, before it can push tvd out
                          "-p", f"MemoryHigh={int(a.get('memory_mb', 700)) - 150}M",
                          "-E", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "-E", "LIBSEAT_BACKEND=seatd",
@@ -5099,19 +5113,19 @@ class Apps:
         if gen is not None and gen != self.gen:
             raise RuntimeError("killed while opening")   # 5 pressed meanwhile: stay on Pi TV
         self.cec.grab(True)                     # the app must not read the remote itself
-        chvt(APP_VT)
-        self.active = app_id
-        threading.Thread(target=self._mpv_stop, daemon=True).start()
+        self._mpv_stop()                        # gone *before* the switch: a quitting mpv touching the
+        chvt(APP_VT)                            # screen as the app took it (2026-10-29: YouTube
+        self.active = app_id                    # crashed, SIGTRAP, as both happened at once)
 
     def _mpv_stop(self):
         """mpv out of memory while an app has the screen (2026-10-29: idle, it still held ~225 MB
         of RAM and ~275 MB of swap from earlier films, and the apps were killed for want of swap).
         Its film was unloaded at its place already; it's started fresh on the way back."""
-        if not self.active or self.player.session.get("state") in ("playing", "paused"):
+        if self.player.session.get("state") in ("playing", "paused"):
             return
         if sudo("systemctl", "stop", "mpv").returncode == 0:
             self.mpv_off = True
-            event("app.mpv_stopped", app=self.active)
+            event("app.mpv_stopped")
 
     def _mpv_start(self):
         """mpv back on console 1 (it must be the one showing: mpv takes the screen as it starts),
@@ -5269,6 +5283,7 @@ class Apps:
               ".sort((a,b)=>b.offsetWidth*b.offsetHeight-a.offsetWidth*a.offsetHeight);"
               "const v=vs.find(v=>!v.paused)||vs[0];"
               "const fs=document.fullscreenElement;const k=%s;const a=document.activeElement;"
+              "if(window.__tvKbKey&&window.__tvKbKey(%s))return 'ok';"   # an open keyboard takes media keys
               "if(k==='back'){if(window.__tvBack&&window.__tvBack())return 'fs';"   # the page's own Back first
               "if(fs){document.exitFullscreen();return 'fs'}"
               f"if(location.href.replace(/\\/$/,'')==={json.dumps(home)})return 'home';history.back();return 'back'}}"
@@ -5278,9 +5293,9 @@ class Apps:
               "if(k==='toggle'||(k==='ok'&&(fs||(a!==document.body&&(a.contains(v)||v.contains(a)))))){if(v.paused){v.play();if(!fs)v.requestFullscreen()}else v.pause();return 'ok'}"
               "if(typeof k==='number'&&(fs||k%%30===0)){v.currentTime=Math.max(0,v.currentTime+k);return 'ok'}"
               "return 'none'})()")
-        k = {"play": "'toggle'", "pause": "'toggle'", "ok": "'ok'", "back": "'back'", "blue": "'fs'",
+        k = {"play": "'toggle'", "pause": "'toggle'", "ok": "'ok'", "back": "'back'", "blue": "'fs'", "stop": "'stop'",
              "left": "-10", "right": "10", "rewind": "-30", "fastforward": "30"}[name]
-        r = cdp_eval(js % k)
+        r = cdp_eval(js % (k, json.dumps(name)))
         if r == "none" and name == "blue":
             self.toast("No video on this page")
         if r == "home":
@@ -5301,12 +5316,12 @@ class Apps:
             return True
         if name in ("red", "green", "yellow", "blue"):
             return False                            # volume, mute, speaker: tvd's in an app too (asked)
-        if held_again and name not in ("up", "down", "left", "right"):
-            return True                             # a held OK/Back must not press twice
+        if held_again and name not in ("up", "down", "left", "right", "rewind"):
+            return True                             # a held OK/Back must not press twice (⏪ held: deletes on)
         if name in ("5", "9"):                      # 5 the way back, 9 the switch (both ways)
             threading.Thread(target=self.leave, args=(f"remote {name}",), daemon=True).start()
         elif web and name in ("play", "pause", "ok", "back", "left", "right",
-                                                                       "rewind", "fastforward"):
+                                                                       "rewind", "fastforward", "stop"):
             threading.Thread(target=self._web, args=(name,), daemon=True).start()
         elif name == "back" and self.at_home():
             threading.Thread(target=self.leave, args=("Back on its home screen",), daemon=True).start()
@@ -5480,7 +5495,7 @@ class Cec:
             return
         menu = self.menu
         if menu and menu.is_open:
-            if name in ("up", "down", "left", "right") or not held_again:   # arrows may be held to scroll
+            if name in ("up", "down", "left", "right", "rewind") or not held_again:   # arrows held scroll, ⏪ held deletes
                 if menu.key(name):
                     return
             elif name == "ok":
