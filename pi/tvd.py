@@ -4885,7 +4885,7 @@ APP_ABORT_MB = 100                     # the board's free memory: below this the
 # time a film reloaded beside it, 2026-10-26). Not pushed out on purpose (memory.reclaim): still
 # running when it was thawed, it swapped YouTube out as fast as it woke up and the screen hung.
 APP_BG_MIN_MB, APP_BG_IDLE = 100, 30 * 60
-APP_SWAP_MB = 380                      # of 485 MB zram: the rest is tvd's and mpv's
+APP_SWAP_MB = 700                      # of ~970 MB zram (zram-tv.conf; mpv is stopped meanwhile)
 APP_SWAP_MIN_MB = 40                   # swap all but full *and* RAM short: killed (both at 0 when the Pi
 APP_SWAP_RAM_MB = 200                  # hung; swap alone ran low with 297 MB free, 2026-10-27: no danger)
 # The board stalling for memory (/proc/pressure/memory "full", % of the last 10 s that nothing
@@ -4982,6 +4982,7 @@ class Apps:
         self.active = None               # the app on screen: the remote's keys are its own
         self.film, self.left_at, self.why, self.last = None, 0.0, None, None
         self.busy, self.gen = 0.0, 0     # a switch under way since; kill() ends what was under way
+        self.mpv_off = False             # we stopped mpv for the app: started again on the way back
         self.lock = threading.RLock()
         # One keyboard from tvd's start on, never replugged: cage misses a keyboard plugged in
         # while its console is away, so one made per visit typed into nothing (2026-10-26)
@@ -5100,12 +5101,34 @@ class Apps:
         self.cec.grab(True)                     # the app must not read the remote itself
         chvt(APP_VT)
         self.active = app_id
+        threading.Thread(target=self._mpv_stop, daemon=True).start()
+
+    def _mpv_stop(self):
+        """mpv out of memory while an app has the screen (2026-10-29: idle, it still held ~225 MB
+        of RAM and ~275 MB of swap from earlier films, and the apps were killed for want of swap).
+        Its film was unloaded at its place already; it's started fresh on the way back."""
+        if not self.active or self.player.session.get("state") in ("playing", "paused"):
+            return
+        if sudo("systemctl", "stop", "mpv").returncode == 0:
+            self.mpv_off = True
+            event("app.mpv_stopped", app=self.active)
+
+    def _mpv_start(self):
+        """mpv back on console 1 (it must be the one showing: mpv takes the screen as it starts),
+        and connected before anything is played on it (~1 s)."""
+        self.mpv_off = False                    # asked of systemd, not the flag: a tvd restarted
+        if subprocess.run(["systemctl", "is-active", "-q", "mpv"]).returncode == 0:   # meanwhile forgot it
+            return
+        sudo("systemctl", "start", "mpv")
+        if not self.player.mpv.connected.wait(10):
+            event("app.mpv_slow", seconds=10)
 
     def _to_tv(self):
         """The screen back to Pi TV: console 1, the remote back to tvd, a film where it was."""
         self.active = None
         self.cec.grab(False)
         chvt(TV_VT)
+        self._mpv_start()
         film, self.film = self.film, None
         if film:
             threading.Thread(target=self._refilm, args=film, daemon=True).start()

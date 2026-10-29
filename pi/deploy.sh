@@ -14,6 +14,7 @@ ssh "$HOST" 'set -e
   sudo install -m644 /opt/tv/systemd/90-tv-disks.rules /opt/tv/systemd/91-tv-uinput.rules /etc/udev/rules.d/
   sudo install -m644 /opt/tv/systemd/tv-modules.conf /etc/modules-load.d/tv.conf
   sudo install -m644 /opt/tv/systemd/sysctl-tv.conf /etc/sysctl.d/90-tv.conf && sudo sysctl -q -p /etc/sysctl.d/90-tv.conf
+  sudo install -d /etc/systemd/zram-generator.conf.d && sudo install -m644 /opt/tv/systemd/zram-tv.conf /etc/systemd/zram-generator.conf.d/tv.conf
   sudo install -d /etc/systemd/logind.conf.d && sudo install -m644 /opt/tv/systemd/logind-tv.conf /etc/systemd/logind.conf.d/tv.conf
   sudo rm -f /etc/systemd/system/mpv.service.d/vt-proto.conf
   ! systemctl is-enabled -q getty@tty1 || sudo systemctl disable -q getty@tty1    # console 1 belongs to mpv
