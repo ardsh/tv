@@ -576,15 +576,16 @@ FILE_HOSTS = {   # name: (host, a file page's path, a link to one in a page)
     # link closes each item's box, 2026-10-23 — after it comes the next file's name)
     "bunkr": (re.compile(r"(?i)^https?://([^/]*\.)?bunkr+[a-z0-9-]*\.[a-z]{2,}/"), re.compile(r"^/(f|v)/[^/]+/?$"),
               re.compile(r'href="((?:https?://[^"/]+)?/(?:f|v)/[\w.-]+)"')),     # not the page script's '/f/' + file.slug
+    # filester (.me, .gg): /d/<slug> a file, /f/<id> a folder — read by filester_folder (2026-11-21)
     "filester": (re.compile(r"(?i)^https?://([^/]*\.)?filester\.[a-z]{2,}/"), re.compile(r"^/d/[^/]+/?$"),
-                 re.compile(r'href="((?:https?://[^"/]+)?/d/[\w.-]+)"')),
+                 re.compile(r"""(?:href="|location\.href=')((?:https?://[^"'/]+)?/d/[\w.-]+)""")),
 }
 NAME_BEFORE = {"bunkr"}
 VIDEO_EXTS = ("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "wmv", "flv", "mpg", "mpeg", "3gp")
 NAME_RE = re.compile(r">\s*([^<>]{1,200}?\.([A-Za-z0-9]{2,4}))\s*<")
 BROWSER_UA = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
 ALBUMS = None                           # album page -> {"at", "items": [{"url", "name", "thumb"}], "title", "v"}
-ALBUM_V = 2                             # how album_files reads a page; an album saved by an older one is read again
+ALBUM_V = 3                             # how album_files reads a page; an album saved by an older one is read again
 
 
 def file_host(url):
@@ -613,10 +614,41 @@ def fetch_page(url):
         return fetch_page(u._replace(netloc=BUNKR_MIRROR).geturl())
 
 
+def filester_folder(url):
+    """A filester folder (/f/<id>; 2026-11-21 its links had become this, and "no videos in it"):
+    each file is a <div class="file-item" data-type="videos" data-name="…" onclick="…'/d/<slug>'">
+    with a /t/ thumbnail — no links. Long folders come in pages: its own "Load all" button
+    (data-total) fetches ?page=2…N, and so do we (at most 40)."""
+    page, final = fetch_page(url)
+    m = re.search(r'id="loadAllPagesBtn"[^>]*?data-total="(\d+)"', page) or re.search(r'data-total="(\d+)"[^>]*?id="loadAllPagesBtn"', page)
+    pages = [page] + [fetch_page(f"{final.split('?')[0]}?page={n}")[0] for n in range(2, min(int(m[1]) if m else 1, 40) + 1)]
+    out, seen = [], set()
+    for p in pages:
+        for chunk in p.split('<div class="file-item"')[1:]:
+            d = re.search(r"location\.href='(/d/[\w.-]+)'", chunk)
+            if not d:
+                continue
+            u = urllib.parse.urljoin(final, d[1])
+            name = re.search(r'data-name="([^"]*)"', chunk)
+            name = html.unescape(name[1]).strip() if name else d[1].rsplit("/", 1)[-1]
+            kind = re.search(r'data-type="([^"]*)"', chunk)
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if u in seen or (kind[1] != "videos" if kind else ext and ext not in VIDEO_EXTS):
+                continue
+            seen.add(u)
+            img = re.search(r'<img\b[^>]*?\ssrc="([^"]+)"', chunk)
+            out.append({"url": u, "name": name, "thumb": urllib.parse.urljoin(final, html.unescape(img[1])) if img else None})
+    t = re.search(r'<meta\b[^>]*property="og:title"[^>]*content="([^"]+)"', page) or re.search(r"<title>([^<]+)</title>", page)
+    title = re.sub(r"\s*[|·–-]\s*Filester\b.*$", "", html.unescape(t[1]).strip(), flags=re.I) if t else ""
+    return out, title or urlparse(final).path.rstrip("/").rsplit("/", 1)[-1]
+
+
 def album_files(url):
     """The videos an album page lists, in its order: [{"url", "name", "thumb"}], and the album's
     title. A file whose name says it's a picture or an archive is left out; one without a name is kept."""
     site, _ = file_host(url)
+    if site == "filester":
+        return filester_folder(url)
     page, final = fetch_page(url)
     links = list(FILE_HOSTS[site][2].finditer(page))
     out, seen = [], set()
