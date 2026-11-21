@@ -5020,6 +5020,111 @@ def cdp_eval(expr, port=APP_CDP_PORT, timeout=1.5):
             s.close()
 
 
+# Web's bookmarks and recent sites from the phone (2026-11-21, asked: on the TV only ★/☆ could
+# change them, and recent sites couldn't be removed at all). The same files WebApp's home page
+# reads (webapp/main.js; it re-reads them on every /data, and the page polls), in its profile.
+WEB_APP = "web"
+
+
+def web_dir():
+    cmd = ((APPS.cfg if APPS else {}).get(WEB_APP) or {}).get("cmd") or []
+    name = next((x.split("=", 1)[1] for x in cmd if x.startswith("--name=")), "web")
+    return os.path.expanduser(f"~/.config/webapp-{name}")
+
+
+def web_lists():
+    def rd(n, dflt):
+        try:
+            with open(os.path.join(web_dir(), n)) as f:
+                v = json.load(f)
+            return v if isinstance(v, list) else dflt
+        except (OSError, ValueError):
+            return dflt
+    return {"bookmarks": rd("bookmarks.json", [{"url": "https://www.google.com/", "title": "Google"}]),
+            "recent": rd("recent.json", [])}
+
+
+def web_url(url):
+    url = (url or "").strip()
+    if url and not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
+        url = "https://" + url
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname or "." not in u.hostname:
+        raise ValueError("That isn't a web address")
+    return url
+
+
+def web_edit(b):
+    """{op: add|remove|move|forget|clear, url, title, dir}: add also renames one that's there."""
+    d, op = web_lists(), b.get("op")
+    bm, rec = d["bookmarks"], d["recent"]
+    url = b.get("url") or ""
+    if op == "add":
+        url = web_url(url)
+        title = (b.get("title") or "").strip() or urlparse(url).hostname.removeprefix("www.")
+        old = next((x for x in bm if x.get("url") == url), None)
+        if old:
+            old["title"] = title
+        else:
+            bm.append({"url": url, "title": title})
+    elif op == "remove":
+        bm = [x for x in bm if x.get("url") != url]
+    elif op == "move":
+        i = next((i for i, x in enumerate(bm) if x.get("url") == url), None)
+        j = None if i is None else i + (1 if b.get("dir") == 1 else -1)
+        if i is not None and 0 <= j < len(bm):
+            bm[i], bm[j] = bm[j], bm[i]
+    elif op == "forget":
+        rec = [x for x in rec if x.get("url") != url]
+    elif op == "clear":
+        rec = []
+    else:
+        raise ValueError(f"unknown op {op!r}")
+    os.makedirs(web_dir(), exist_ok=True)
+    for n, v in (("bookmarks.json", bm), ("recent.json", rec)):
+        tmp = os.path.join(web_dir(), f".{n}.tmp")
+        with open(tmp, "w") as f:
+            json.dump(v, f, indent=1)
+        os.replace(tmp, os.path.join(web_dir(), n))
+    event("web.edited", op=op, why="phone")      # no address: what's visited stays off the log
+    return {"ok": True, "bookmarks": bm, "recent": rec}
+
+
+def web_now():
+    """The page Web shows on the TV, if it's on screen (a frozen app answers nothing)."""
+    if not APPS or APPS.active != WEB_APP:
+        return None
+    r = cdp_eval("JSON.stringify({url: location.href, title: document.title})")
+    try:
+        r = json.loads(r)
+    except (TypeError, ValueError):
+        return None
+    return r if r.get("url", "").startswith("http") else None
+
+
+def web_open(url, why="phone"):
+    """Web on the TV at this address: opened (or brought back) first, then sent there."""
+    url = web_url(url)
+    if WEB_APP not in (APPS.available() if APPS else {}):
+        raise FileNotFoundError("Web isn't set up on this Pi")
+
+    def go():
+        try:
+            APPS.open(WEB_APP, why)
+            for _ in range(60):                       # a fresh start: wait for its first page
+                if APPS.active != WEB_APP:
+                    return
+                if (cdp_eval("location.href") or "about:blank") != "about:blank":
+                    cdp_eval(f"location.href = {json.dumps(url)}; 1")
+                    return event("web.opened", why=why)
+                time.sleep(0.5)
+            event("web.open_failed", why=why, error="no page")
+        except Exception as e:  # noqa: BLE001 — the phone already has its answer
+            event("web.open_failed", why=why, error=str(e)[:200])
+    threading.Thread(target=go, daemon=True, name="web-open").start()
+    return {"ok": True}
+
+
 class Apps:
     def __init__(self, cfg, player, cec, menu):
         self.cfg, self.player, self.cec, self.menu = cfg.get("apps") or {}, player, cec, menu
@@ -5873,6 +5978,8 @@ class Api(BaseHTTPRequestHandler):
         elif u.path == "/apps":
             self._send(200, {"apps": [{"id": k, "name": a["name"]} for k, a in (APPS.available() if APPS else {}).items()],
                              "active": APPS.active if APPS else None, "running": APPS.running if APPS else None})
+        elif u.path == "/web":                    # Web's bookmarks + recent sites, and the page it shows
+            self._send(200, {**web_lists(), "now": web_now(), "ready": WEB_APP in (APPS.available() if APPS else {})})
         elif u.path == "/library":
             marks = p.marks
             self._send(200, [{**i, "mark": marks.get(i["key"])} for i in library()])
@@ -6100,6 +6207,10 @@ class Api(BaseHTTPRequestHandler):
             self._send(200, MOVER.add(keys, b["disk"], why=b.get("why") or "phone"))
         elif m := re.fullmatch(r"/disk/([^/]+)/eject", u.path):
             self._send(200, eject_drive(p, unquote(m[1])))
+        elif u.path == "/web":               # {op: add|remove|move|forget|clear, url, title, dir}
+            self._send(200, web_edit(b))
+        elif u.path == "/web/open":          # a person's tap: Web on the TV at {url}
+            self._send(200, web_open(b["url"], why=b.get("why") or "phone"))
         elif u.path == "/apps/leave":       # back to Pi TV, the app frozen behind it
             self._send(200, APPS.leave(b.get("why") or "phone"))
         elif m := re.fullmatch(r"/apps/([\w-]+)", u.path):

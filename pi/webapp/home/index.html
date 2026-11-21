@@ -65,7 +65,23 @@ const render = () => {
       <button class="star" data-url="${esc(r.url)}" data-title="${esc(r.title || '')}" data-on="1" title="Bookmark">☆</button></div>`).join('')
     || '<div class="empty">Sites you visit show up here.</div>'
 }
-const load = async () => { data = await (await fetch('webapp://home/data')).json(); render() }
+let seen = ''
+const load = async () => {
+  const t = await (await fetch('webapp://home/data')).text()
+  if (t === seen) return false
+  seen = t; data = JSON.parse(t); render()
+  return true
+}
+// The phone can change them too (Pi TV page → 🌐): read again every few seconds while showing,
+// and the remote keeps its place (the same tile, else the first one).
+setInterval(async () => {
+  if (document.hidden || !$('#kb').hidden) return
+  const f = document.querySelector('.tv-focus') || document.activeElement      // tv.nav's stop
+  const was = f?.matches?.('.tile') ? `.tile[href="${CSS.escape(f.getAttribute('href'))}"]`
+    : f?.matches?.('.star') ? `.star[data-url="${CSS.escape(f.dataset.url)}"]` : null
+  if (!(await load().catch(() => false)) || !was) return
+  tv.focusFirst(document.querySelector(was) ? was : data.bookmarks.length ? '#bookmarks .tile' : '#search')
+}, 3000)
 document.addEventListener('click', async (e) => {
   const star = e.target.closest('.star')
   if (!star) return

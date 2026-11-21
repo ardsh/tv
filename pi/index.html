@@ -159,13 +159,23 @@
   .sheet .panel .t .x { min-height: 36px; padding: 4px 14px; font-size: 16px; }
   .sheet .panel .chips { flex-wrap: wrap; margin-top: 0; }
   body:has(#sheet:not([hidden])) { overflow: hidden; }
+  .web { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; }
+  .web .wt { flex: 1; min-width: 0; cursor: pointer; }
+  .web .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .web .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .web button { flex: none; min-height: 0; width: 38px; height: 38px; padding: 0; font-size: 15px; }
+  .web button.on { color: var(--accent); }
+  .webadd { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .webadd input { min-width: 0; color: var(--text); background: var(--bg, #15171c); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
+  .webadd input[name=title] { grid-column: 1; }
+  .webadd button { grid-row: 1 / span 2; grid-column: 2; padding: 0 16px; }
   .toast { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + var(--tabs) + var(--mini) + 14px); background: #2d313b;
     padding: 12px 14px; border-radius: 10px; z-index: 10; box-shadow: 0 6px 24px #0008; }
 </style>
 </head>
 <body>
 <header><h1>TV</h1><span class="health" id="health"></span>
-  <button class="hbtn" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn" data-powersheet aria-label="TV box">⏻</button></header>
+  <button class="hbtn" data-websheet aria-label="Web bookmarks and history">🌐</button><button class="hbtn" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn" data-powersheet aria-label="TV box">⏻</button></header>
 
 <div id="home">
   <div id="remotehint"></div>
@@ -576,10 +586,94 @@ function powerSheet() {
   };
 }
 
+// ---------------------------------------------------------------- Web: bookmarks + recent sites
+// The TV's Web app keeps them (GET/POST /web); here they're added, renamed, ordered, removed,
+// and any of them opened on the TV (2026-11-21, asked: on the TV only ★/☆ could change them).
+const webHost = (u) => { try { return new URL(u).hostname.replace(/^(www|m)\./, ""); } catch { return u; } };
+const ago = (t) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago";
+};
+let webArmed = 0;
+async function webSheet(d) {
+  playerOpen = false;
+  d = d || await api("GET", "/web");
+  if (!d.bookmarks) return;
+  const keep = $("#sheet").hidden ? 0 : $("#sheet .panel")?.scrollTop || 0;
+  const marked = new Set(d.bookmarks.map((b) => b.url));
+  const row = (x, acts, meta) => `<div class="tile web" data-url="${esc(x.url)}" data-title="${esc(x.title || "")}">
+      <div class="wt" data-w="open"><div class="name">${esc(x.title || webHost(x.url))}</div>
+        <div class="meta">${esc(webHost(x.url))}${meta ? " · " + meta : ""}</div></div>${acts}</div>`;
+  const n = d.bookmarks.length;
+  const el = openSheet(`${sheetHead("Web — bookmarks & recent sites")}
+    ${d.ready ? "" : `<div class="danger" style="font-size:13px">The Web app isn't set up on this Pi.</div>`}
+    ${d.now && !marked.has(d.now.url) ? `<button data-w="addnow" style="text-align:left;padding:10px 12px">☆ Bookmark what's on the TV
+        <div style="font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.now.title || d.now.url)}</div></button>` : ""}
+    <h2 style="margin:6px 0 0">Bookmarks</h2>
+    <div class="list">${d.bookmarks.map((b, i) => row(b,
+        `<button data-w="up" ${i ? "" : "disabled"} aria-label="Move up">↑</button>
+         <button data-w="down" ${i < n - 1 ? "" : "disabled"} aria-label="Move down">↓</button>
+         <button data-w="rename" aria-label="Rename">✎</button>
+         <button data-w="remove" aria-label="Remove bookmark">✕</button>`)).join("")
+      || `<div class="idle">No bookmarks yet.</div>`}</div>
+    <form class="webadd" id="webadd">
+      <input name="url" type="url" inputmode="url" placeholder="Add a bookmark: its address" autocomplete="off" autocapitalize="off" required>
+      <input name="title" placeholder="Name (optional)" autocomplete="off">
+      <button class="primary">Add</button></form>
+    <h2 style="margin:10px 0 0">Recent sites</h2>
+    <div class="list">${d.recent.map((r) => row(r,
+        `<button data-w="${marked.has(r.url) ? "remove" : "star"}" class="${marked.has(r.url) ? "on" : ""}"
+             aria-label="${marked.has(r.url) ? "Remove bookmark" : "Bookmark"}">${marked.has(r.url) ? "★" : "☆"}</button>
+         <button data-w="forget" aria-label="Remove from recent sites">✕</button>`, r.at ? ago(r.at) : "")).join("")
+      || `<div class="idle">Nothing here — sites opened on the TV show up here.</div>`}</div>
+    ${d.recent.length ? `<button data-w="clear" class="danger">Clear recent sites</button>` : ""}
+    <div class="idle" style="font-size:12px">Tap a site to open it on the TV.</div>`);
+  el.querySelector(".panel").scrollTop = keep;
+  const edit = async (body, msg) => {
+    buzz();
+    const r = await api("POST", "/web", body);
+    if (r.ok) { if (msg) toast(msg); webSheet({...d, ...r}); }
+  };
+  el.querySelector("#webadd").onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    edit({op: "add", url: f.url.value, title: f.title.value}, "Bookmarked");
+  };
+  el.onclick = async (e) => {
+    const w = e.target.closest("[data-w]")?.dataset.w, t = e.target.closest(".web")?.dataset;
+    if (!w) return;
+    if (w === "addnow") return edit({op: "add", url: d.now.url, title: d.now.title}, "Bookmarked");
+    if (w === "clear") {
+      if (Date.now() - webArmed > 4000) {
+        webArmed = Date.now();
+        e.target.textContent = `Tap again to clear all ${d.recent.length}`;
+        return;
+      }
+      return edit({op: "clear"}, "Recent sites cleared");
+    }
+    if (!t) return;
+    if (w === "open") {
+      buzz(); closeSheet();
+      const r = await api("POST", "/web/open", {url: t.url});
+      if (r.ok) toast(`Opening ${webHost(t.url)} on the TV`);
+      return refresh();
+    }
+    if (w === "up" || w === "down") return edit({op: "move", url: t.url, dir: w === "up" ? -1 : 1});
+    if (w === "remove") return edit({op: "remove", url: t.url}, "Bookmark removed");
+    if (w === "star") return edit({op: "add", url: t.url, title: t.title}, "Bookmarked");
+    if (w === "forget") return edit({op: "forget", url: t.url});
+    if (w === "rename") {
+      const name = prompt("Name", t.title || webHost(t.url));
+      if (name != null && name.trim()) return edit({op: "add", url: t.url, title: name.trim()});
+    }
+  };
+}
+
 // one click handler for everything that isn't inside a view's own handler
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-powersheet]")) return powerSheet();
   if (e.target.closest("[data-soundsheet]")) return soundSheet();
+  if (e.target.closest("[data-websheet]")) return webSheet();
   const dv = e.target.closest("button[data-dvol]");
   if (dv) return deviceVolume({step: +dv.dataset.dvol});
   const b = e.target.closest("button[data-c]");
