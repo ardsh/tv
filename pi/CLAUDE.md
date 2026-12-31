@@ -67,8 +67,8 @@ journalctl -u tvd -u mpv -n 50
   `linux-rpi-16k` cannot mount this root.
 - Start (`PI_TV.md` section 5, laptop repo): no initramfs (`config.txt`; stick and F2FS drivers are in the kernel; `cmdline.txt`
   has `root=PARTUUID=`, so a copy on another stick needs its own there). tvd answers ~10 s after Linux starts; Bluetooth, Spotify and
-  PipeWire start after it (`Type=notify`). `tv-preload.service` reads what tvd and mpv need in one go; `/opt/tv/boot-files` learns the list
-  60 s after each start (`/var/lib/tv-preload`). F2FS notes an error → `tv-stick-check.service` restarts once through `tryboot.txt`
+  PipeWire start after it (`Type=notify`). The stick reads 128 kB ahead (`92-tv-stick.rules`; the kernel's 2 MB doubles what a start
+  reads). F2FS notes an error → `tv-stick-check.service` restarts once through `tryboot.txt`
   (initramfs, checks and repairs the stick). By hand: `sudo systemctl reboot --reboot-argument="0 tryboot"`.
 - The stick: Installed 2026-10-10 after the SD
   card broke. A system snapshot (no films) lives on the laptop: `.pi-image/backup-pi.sh`

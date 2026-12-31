@@ -168,7 +168,7 @@ mount disks, power.
 |---|---|
 | `mpv.service`, `tvd.service`, `librespot.service` | the services |
 | `tv.slice` | their common memory limits (section 24) |
-| `tv-preload.service`, `92-tv-stick.rules`, `tv-stick-check.service` | the fast start (section 5) |
+| `92-tv-stick.rules`, `tv-stick-check.service` | the fast start (section 5) |
 | `90-tv-disks.rules` | mounts plug-in disks (section 18) |
 | `91-tv-uinput.rules`, `tv-modules.conf` | tvd's virtual keyboard for apps |
 | `sysctl-tv.conf`, `zram-tv.conf` | memory reserve; compressed swap in RAM |
@@ -183,39 +183,38 @@ The aim is the shortest time until the remote works. Measured on this box, with 
 
 | Step | Done after |
 |---|---|
-| Firmware, before it reads the stick | 6.3 s (12.0 s after connecting the power, see below) |
-| Firmware hands over to Linux | 9.0 s |
+| Firmware, before it reads the stick | 6.3 s |
+| Firmware hands over to Linux | 8.9 s |
 | *Linux starts to count here* | *0 s* |
-| systemd runs from the stick | 4.3 s |
-| mpv runs | 8.0 s |
-| **tvd answers: remote and menu work** | **9.5 to 10.6 s** |
-| Sound system ready | 11 to 12.5 s |
-| Wi-Fi connected | 13.1 s |
-| **The phone page answers** | **13.6 s** |
+| The stick is mounted | 1.9 s |
+| systemd runs | 3 to 4.5 s |
+| mpv runs | 6.5 s |
+| **tvd answers: remote and menu work** | **9.9 s** |
+| Wi-Fi connected | 11.4 s |
+| **The phone page answers** | **11.9 s** |
+| Sound system ready | 12.5 s |
 
-From the restart command to an answering phone page: 25 s.
+From the restart command to an answering phone page: 23 s.
 
 ### How the time is saved
 
 The limit is the stick, not the processor. tvd's own work at its start is 0.7 s; the rest is waiting for
-small reads, and every other program that reads at the same moment makes that longer.
+small reads, and every other program that reads at the same moment makes that longer. A start is about 5,500 reads.
 
-1. **No start system (initramfs).** The drivers for the stick and for F2FS are built into the kernel, so it
+1. **Small read-ahead.** `92-tv-stick.rules` sets it to 128 kB. The kernel picks 2 MB for this stick, and then
+   each small read brings up to 2 MB along. With 128 kB, tvd and mpv read half as much and start 1.5 to 2 s earlier.
+2. **No start system (initramfs).** The drivers for the stick and for F2FS are built into the kernel, so it
    mounts the stick itself. `config.txt` names no initramfs, and `cmdline.txt` finds the stick by partition
    number (`root=PARTUUID=…`), because labels need an initramfs.
-2. **No waiting for the stick.** `usb-storage.delay_use=0` removes the kernel's pause of one second.
-3. **Quiet.** No serial console and few messages (`quiet loglevel=3`). Each line on a serial console holds the kernel up.
-4. **Order.** tvd is `Type=notify`: it reports when it answers. Bluetooth, Spotify and the user session with
+3. **No waiting for the stick.** `usb-storage.delay_use=0` removes the kernel's pause of one second.
+4. **Quiet.** No serial console and few messages (`quiet loglevel=3`). Each line on a serial console holds the kernel up.
+5. **Order.** tvd is `Type=notify`: it reports when it answers. Bluetooth, Spotify and the user session with
    PipeWire start only then (`Before=` in `tvd.service`). tvd waits for no network; it looks for its address
    every second until it has one.
-5. **One go.** `tv-preload.service` reads the parts of the files that tvd and mpv need, before they ask for them.
-   60 s after each start, `boot-files` learns the list again: it asks the kernel which parts of the files of the two
-   running programs are in memory (`mincore`) and writes them to `/var/lib/tv-preload` as `offset length size path`.
-   A part stays on the list while its file keeps its size, because a start with the TV off never loads mpv's
-   graphics libraries.
-6. **Small read-ahead.** `92-tv-stick.rules` sets it to 128 kB. The kernel picks 2 MB for this stick, and then
-   reads twice as much for the same start.
-7. **Compiled Python.** tvd runs as a module (`python3 -m tvd`), so Python keeps the compiled file.
+6. **Compiled Python.** tvd runs as a module (`python3 -m tvd`), so Python keeps the compiled file.
+
+What does not help here, measured: reading all needed files in one go before (it holds up everything else), a compressed kernel (unpacking
+takes what loading saves), writing the log to the stick later, and setting the read-ahead before systemd starts (0.2 s).
 
 ### If the stick has an error
 
@@ -245,11 +244,17 @@ The Pi keeps its firmware settings in a chip on the board, not on the stick:
 ```
 BOOT_UART=1                  its log goes over the slow serial line
 BOOT_ORDER=0xf461            tries SD card, then NVMe, then USB
-NET_INSTALL_AT_POWER_ON=1    offers a network installation each time the power is connected
+NET_INSTALL_AT_POWER_ON=0    no offer of a network installation each time the power is connected (it takes 5.7 s)
 ```
 
-The last one costs about 5.7 s at each power-on (a restart does not have it). Its own log is in memory, at the address in
-`/proc/device-tree/chosen/log`, with a time in microseconds before each line.
+Any stick, SD card or NVMe disk with a system on it starts: that is `BOOT_ORDER`. The SD card stays first, as it is the way to
+repair the chip. The network installation is still there if nothing is found to start from.
+
+To change a setting: read the chip (`/dev/spidev10.0`), change the copy with `rpi-eeprom-config` from Raspberry Pi's `rpi-eeprom`
+repository, make the checksum file with `rpi-eeprom-digest`, put both as `pieeprom.upd` and `pieeprom.sig` in `/boot`, and restart. The firmware
+writes it by itself. Then remove the two files. A copy of the chip is on the laptop: `~/.local/share/pi-tv/pi-firmware-chip-backup.bin`.
+
+The firmware's own log is in memory, at the address in `/proc/device-tree/chosen/log`, with a time in microseconds before each line.
 
 ### When the TV comes on later than the Pi
 
@@ -713,8 +718,8 @@ on `TVBOOT`.
 ## 28. Known limits and open points
 
 **Start**
-- The firmware's network-install offer costs about 5.7 s at each power-on. Turning it off, and trying USB first, means writing new settings to the chip on the board.
-- The rest is mostly the stick. An SSD or NVMe disk answers small reads many times faster.
+- The rest is mostly the stick, which takes one request at a time. A small USB SSD answers small reads many times faster, and can still be put in a computer.
+- A Pi that stays on needs no start at all; without a film or download it uses about 3 W.
 
 **Network cable**
 - The port is called `end0`, but `bind` lists `eth0`: the phone page does not answer over the cable.
