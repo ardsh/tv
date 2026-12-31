@@ -8,7 +8,7 @@
 // TV"; lighter too) at 1.5× zoom. Per site, sites/<domain>.json may say otherwise:
 //   {"ua": "desktop"|"mobile"|"<string>", "zoom": 1.25}
 // and sites/<domain>.css/.js fix the site up for the remote (see sites/_tv.js).
-const { app, BrowserWindow, session, net, protocol } = require('electron')
+const { app, BrowserWindow, session, net, protocol, screen } = require('electron')
 const fs = require('fs')
 const path = require('path')
 
@@ -179,7 +179,8 @@ app.whenReady().then(async () => {
     cb({ requestHeaders: { ...d.requestHeaders, 'User-Agent': pageUA } })
   })
   wc.on('dom-ready', () => {
-    wc.setZoomFactor(wc.getURL().startsWith(HOME) ? 1 : siteConf(hostOf(wc.getURL())).zoom)
+    // zooms are for a 1920-wide screen: the same layout on any TV
+    wc.setZoomFactor((wc.getURL().startsWith(HOME) ? 1 : siteConf(hostOf(wc.getURL())).zoom) * screen.getPrimaryDisplay().size.width / 1920)
     // where the focus is, visible from the sofa (sites with a script draw their own)
     wc.insertCSS(':focus{outline:4px solid #ffe8a3 !important;outline-offset:2px !important}')
     wc.executeJavaScript(PAGE_JS).catch(() => {})

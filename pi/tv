@@ -14,6 +14,7 @@
   tv stream <n> [--no-wake]      Play without keeping: temporary, deleted after it's watched
   tv grab <magnet|infohash>      a pasted magnet always works
   tv fetches                     what's downloading (progress, buffer, playable, rate)
+  tv fetches pause|resume <hash> hold a download / let it go on
   tv keep <hash>                 a Play-only fetch becomes a library item
   tv unfetch <hash>              stop + delete the data and its library name
   tv play <key|name words>       e.g. `tv play enola` (unique match) — resumes automatically
@@ -25,7 +26,8 @@
   tv next | tv prev | tv stop
   tv vol +5 | -5 | 80
   tv sub [next|<id>|no] | tv aud [next|<id>]     cycle/select tracks already there
-  tv subs [lang] [--key K]       find subtitles for what's playing (your languages first), numbered
+  tv subs [lang] [--key K]       find subtitles for what's playing (your languages first), numbered;
+                                 "langs" in the answer is every language there is
   tv subs get <n>                download #n and switch to it live
   tv audio                       outputs (TV, Bluetooth speaker) and known speakers
   tv audio <id>                  send sound there
@@ -132,6 +134,10 @@ def main(a):
         else:
             body["hash"] = target
         out(call("POST", "/fetch", body))
+    elif cmd == "fetches" and rest:
+        if len(rest) != 2 or rest[0] not in ("pause", "resume"):
+            out({"ok": False, "error": "tv fetches [pause|resume <hash>]"})
+        out(call("POST", f"/fetch/{rest[1]}/pause", {"paused": rest[0] == "pause", "why": "cli"}))
     elif cmd == "fetches":
         out(call("GET", "/fetches"))
     elif cmd == "keep":

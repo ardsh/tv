@@ -12,7 +12,7 @@ Verbs: find, fetch, play, remember (docs/pi/01-domain.md).
 
 Everything tvd knows is in GET /status or a file under state/.
 """
-import fcntl, hashlib, html, json, math, os, re, shutil, signal, socket, string, struct, subprocess, sys, threading, time
+import collections, fcntl, hashlib, html, json, math, os, re, shutil, signal, socket, string, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,9 +30,11 @@ FETCH = f"{ROOT}/fetch"
 SUBS = f"{ROOT}/subs"
 THUMBS = f"{ROOT}/thumbs"
 STATE = f"{ROOT}/state"
+DRM = "/sys/class/drm"
 MPV_SOCK = os.environ.get("TV_MPV_SOCK", "/run/tv/mpv.sock")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 7676
+PC = False                             # run by pc.py on a computer: the page hides what only the Pi has
 VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".webm", ".ts", ".wmv"}
 EPISODE_RE = re.compile(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})")
 FLUSH_EVERY = 30          # seconds between mark flushes while playing
@@ -41,6 +43,8 @@ FINISHED_FRACTION = 0.95  # stopping past this counts as finished
 PLAYABLE_FRACTION = 0.05  # a fetch plays once this much of its start is contiguous...
 PLAYABLE_CAP = 200 << 20  # ...or this many bytes, whichever is smaller
 RESUME_SAVE_EVERY = 300   # seconds between fastresume writes per active torrent
+AHEAD_LOW, AHEAD_OK = 10 * 60, 20 * 60   # seconds in hand of what's being watched: under the first the other
+HELD_RATE = 16 << 10                     # downloads wait (at this speed: their peers stay), from the second they go on
 STREAM_STALL = 300        # a waiting /stream gives up after this long without data
 
 
@@ -122,7 +126,7 @@ DEFAULT_CONFIG = {
     "cec": "auto",                       # or "/dev/cec1"
     "idle_standby_minutes": 0,           # 0 = never put the TV to standby
     "upload_kbps": 10,                   # upload cap (kB/s): a little back to the swarm, no more
-    "connections": 50,                   # the Pi's radio and the router both choke on more
+    "connections": 200,                  # peers at once, over all downloads
     "seed_ratio": 0,                     # stop seeding (keep the file) after this; 0 = as soon as it's done
     "stream_keep_hours": 6,              # a Play-only fetch is deleted this long after it's finished
     # Apps (2026-10-26): run in cage while open, mpv steps aside. VacuumTube = YouTube's TV app
@@ -134,7 +138,7 @@ DEFAULT_CONFIG = {
                          "cmd": ["/home/alarm/apps/vacuumtube-2.0.0/vacuumtube", "--ozone-platform=wayland"]},
              "web": {"name": "Web", "memory_mb": 700, "web": "webapp://home/",
                      "cmd": ["/home/alarm/apps/webapp/vacuumtube", "--ozone-platform=wayland", "--name=web"]}},
-    "subtitle_langs": ["eng", "per"],    # OpenSubtitles 3-letter codes, preferred first
+    "subtitle_langs": ["eng", "sqi"],    # OpenSubtitles 3-letter codes, preferred first
     "addons": {
         "catalog": "https://v3-cinemeta.strem.io",   # titles, meta, search
         # every catalog in these manifests becomes a Find row (like the laptop app)
@@ -429,7 +433,7 @@ def find_link(url, before_browser=None):
     try:
         if site:
             raise OSError("yt-dlp doesn't know it")
-        r = subprocess.run(["/usr/local/bin/yt-dlp", "--simulate", "--quiet", "--no-warnings", "--no-playlist",
+        r = subprocess.run([shutil.which("yt-dlp") or "/usr/local/bin/yt-dlp", "--simulate", "--quiet", "--no-warnings", "--no-playlist",
                             "--socket-timeout", "10", url], capture_output=True, text=True, timeout=40)
         if r.returncode == 0:
             LINKS[url] = {"how": "direct", "at": time.time()}
@@ -945,6 +949,8 @@ class Player:
                 resolve(key)
             except FileNotFoundError:
                 f = FETCHER.by_key(key)
+        if f and FETCHER.records[f["hash"]].get("paused"):
+            FETCHER.pause(f["hash"], False, f"playing it ({why})")
         if f and not FETCHER.live(f).get("playable"):
             FETCHER.autoplay(f["hash"], wake, why, key=key)    # starts by itself at ~5 %
             return {"ok": True, "key": key, "queued": "plays when enough is buffered"}
@@ -1119,7 +1125,7 @@ class Player:
         langs = CATALOG.cfg.get("subtitle_langs", ["eng"]) if CATALOG else ["eng"]
         want_file, want_lang = None, None
         if isinstance(pick, dict) and pick.get("file"):
-            want_file = pick["file"]
+            want_file = here(pick["file"])
         elif pick is None and inherited:
             ip = inherited["sub"]
             if ip == "off":
@@ -1140,8 +1146,12 @@ class Player:
         try:
             for path in files:
                 lang = sub_file_lang(path)
-                m.cmd("sub-add", path, "select" if path == want_file else "auto",
-                      f"{LANG_NAMES.get(lang, lang)} (downloaded)", lang)
+                name = os.path.splitext(os.path.basename(path))[0][len(lang) + 1:]   # an id, or a name a person gave it
+                try:
+                    m.cmd("sub-add", path, "select" if path == want_file else "auto",
+                          name if re.search("[a-z]", name) else f"{LANG_NAMES.get(lang, lang)} (downloaded)", lang)
+                except RuntimeError as e:          # a damaged file: the others still come
+                    event("subs.unreadable", key=key, file=os.path.basename(path), error=str(e))
             if want_file and want_file not in files and os.path.exists(want_file):
                 m.cmd("sub-add", want_file, "select")      # a sidecar next to the file
             if pick == "off":
@@ -1167,11 +1177,16 @@ class Player:
                     self._auto_sub(nxt, cur.get("lang") or want_lang or langs[0], ahead=True)
 
     def _auto_sub(self, key, lang, delay=None, ahead=False):
-        """Download the best subtitle in lang for key; switch it on if key is playing."""
+        """Download the best subtitle in lang for key, else in the next preferred language
+        there is one in; switch it on if key is playing."""
         name = LANG_NAMES.get(lang, lang)
         try:
-            r = find_subs(key, CATALOG.cfg, lang, save=False, player=self)
-            if not r["subs"]:
+            for code in [lang] + [c for c in CATALOG.cfg.get("subtitle_langs", []) if not same_lang(c, lang)]:
+                r = find_subs(key, CATALOG.cfg, code, save=False, player=self)
+                if r["subs"]:
+                    name = LANG_NAMES.get(code, code)
+                    break
+            else:
                 raise FileNotFoundError(f"no {name} subtitles online")
             best = r["subs"][0]
             res = install_sub(key, best, self, why="ahead" if ahead else "auto")
@@ -1548,6 +1563,7 @@ class Player:
             "auto_off": AUTO_OFF.view() if AUTO_OFF else {"armed": False},
             "moves": MOVER.view() if MOVER else [],
             "health": health(self.mpv.connected.is_set() or bool(APPS and APPS.active), self.cec),
+            "pc": PC,
             "app": APPS.active if APPS else None,
             "app_running": APPS.running if APPS else None,
         }
@@ -1702,6 +1718,42 @@ def http_json(url, ttl=0, timeout=15):
     return data
 
 
+def kept_json(url, name, ttl):
+    """http_json kept on the disk (state/meta/<name>.json): the copy at once, and a new one
+    fetched behind it when it's older than ttl. Waits for the internet only the first time."""
+    path = f"{STATE}/meta/{name}.json"
+    try:
+        old = time.time() - os.path.getmtime(path) > ttl
+        with open(path, "rb") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = None
+
+    def fetch():
+        try:
+            new = http_json(url)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write_durable(path, json.dumps(new, ensure_ascii=False).encode(), backup=False)
+            return new
+        finally:
+            _fetching.discard(path)
+    if data is None:
+        return fetch()
+    if old and path not in _fetching:
+        _fetching.add(path)
+
+        def behind():
+            try:
+                fetch()
+            except (OSError, ValueError):          # offline: the copy will do
+                pass
+        threading.Thread(target=behind, daemon=True).start()
+    return data
+
+
+_fetching = set()
+
+
 def title_card(m):
     return {"id": m.get("imdb_id") or m.get("id"), "type": m.get("type"), "name": m.get("name"),
             "year": m.get("releaseInfo") or m.get("year"), "poster": m.get("poster"),
@@ -1797,7 +1849,7 @@ class Catalog:
         type given ask both and keep the one that is really there."""
         def one(t):
             try:
-                return http_json(f"{self.base}/meta/{t}/{tid}.json", ttl=6 * 3600).get("meta") or {}
+                return kept_json(f"{self.base}/meta/{t}/{tid}.json", f"{t}-{clean(tid)}", 6 * 3600).get("meta") or {}
             except urllib.error.HTTPError:
                 return {}
         if kind:
@@ -2079,8 +2131,11 @@ class Fetcher:
             # too, so the two sides never meet. config.json "port_forwarding": false turns it off.
             "enable_dht": True, "enable_lsd": True,
             "enable_upnp": bool(cfg.get("port_forwarding", True)), "enable_natpmp": bool(cfg.get("port_forwarding", True)),
-            "connections_limit": int(cfg.get("connections", 50)), "connection_speed": 5, "active_downloads": 4, "active_seeds": 4, "active_limit": 8,
+            "connections_limit": int(cfg.get("connections", 200)), "connection_speed": 5, "active_downloads": 4, "active_seeds": 4, "active_limit": 8,
             "upload_rate_limit": int(cfg.get("upload_kbps", 10)) * 1024,
+            # The cap is for what we share. libtorrent also counts the acknowledgements of what
+            # we download against it by default: 10 kB/s of those holds downloads to ~0.4 MB/s.
+            "rate_limit_ip_overhead": False,
             "max_queued_disk_bytes": 16 << 20,    # this is a 1 GB board
             "aio_threads": 2, "hashing_threads": 1,
             "request_timeout": 10, "piece_timeout": 10, "strict_end_game_mode": False,
@@ -2203,6 +2258,8 @@ class Fetcher:
     def _extend(self, rec, src, ident, idx, pack, keep, play, wake, why):
         """The torrent is already here: want one more file of it (or the whole season)."""
         h = rec["hash"]
+        if rec.get("paused"):                  # picked again: it's wanted now
+            self.pause(h, False, why)
         if keep and not rec.get("keep"):
             self.keep(h)
         target = None
@@ -2287,6 +2344,9 @@ class Fetcher:
         atp.save_path = f"{FETCH}/{h}"
         atp.flags |= lt.torrent_flags.sequential_download
         atp.flags &= ~lt.torrent_flags.auto_managed & ~lt.torrent_flags.paused
+        atp.download_limit = -1                # a wait for the film on the TV isn't kept
+        if rec.get("paused"):
+            atp.flags |= lt.torrent_flags.paused
         handle = self.ses.add_torrent(atp)
         for t in TRACKERS:                      # resumed torrents get the newer trackers too
             handle.add_tracker({"url": t})
@@ -2341,7 +2401,7 @@ class Fetcher:
             self._fill(rec, handle)
             self._save()
         self._prioritize(rec, handle)
-        handle.save_resume_data(lt.torrent_handle.save_info_dict)   # restarts never re-ask the swarm for metadata
+        self._save_resume(h)                   # restarts never re-ask the swarm for metadata
         event("fetch.metadata", hash=h, files=len(rec["files"]),
               size=sum(f.get("size") or 0 for f in rec["files"]), pack=bool(rec.get("pack")))
 
@@ -2404,6 +2464,8 @@ class Fetcher:
         handle = self.handles.get(v["hash"])
         if not handle or not v.get("piece_length"):
             return
+        if self.records[v["hash"]].get("paused") and self.player and self.player.mpv.get("paused-for-cache"):
+            self.pause(v["hash"], False, "the film on the TV caught up with it")   # else it freezes there
         last = self._piece_range(v)[1]
         p = (v["offset"] + pos) // v["piece_length"]
         for i in range(6):
@@ -2431,6 +2493,26 @@ class Fetcher:
             rec["autoplay"] = {"key": key or (f"file:{rec['files'][0]['dest']}" if rec["files"] else None),
                                "wake": wake, "why": why}
             self._save()
+
+    def pause(self, h, on=True, why="request"):
+        """Hold a download, or let it go on. It stays held across restarts, what's here stays
+        playable; playing it, or picking it again, lets it go on."""
+        with self.lock:
+            rec = self.records.get(h)
+            if not rec:
+                raise FileNotFoundError(h)
+            if rec.get("state") != "fetching":
+                raise ValueError("that download has finished")
+            if bool(rec.get("paused")) == on:
+                return {"ok": True, "hash": h, "paused": on, "noop": True}
+            rec["paused"] = on
+            handle = self.handles.get(h)
+            if handle:
+                handle.pause() if on else handle.resume()
+                self._save_resume(h)
+            self._save()
+        event("fetch.paused" if on else "fetch.resumed", hash=h, why=why)
+        return {"ok": True, "hash": h, "paused": on}
 
     def keep(self, h):
         """Play -> Download: a streaming fetch becomes a library item."""
@@ -2650,9 +2732,29 @@ class Fetcher:
             handle.save_resume_data(lt.torrent_handle.save_info_dict)
             self.last_resume[h] = time.time()
 
+    def _goes_first(self, playing):
+        """The download someone watches (or waits to watch) while it's not far enough ahead of
+        them: the others wait for it. None: nothing to wait for."""
+        v = self.by_key(playing) if playing else None
+        if not v or v["state"] != "fetching":
+            v = next((self.by_key(r["autoplay"]["key"]) for r in self.records.values() if r.get("state") == "fetching"
+                      and not r.get("paused") and (r.get("autoplay") or {}).get("key")), None)
+        if not v or v["state"] != "fetching":
+            return None
+        if time.time() - self.livedata.get(v["hash"], {}).get("moving_at", time.time()) > 60:
+            return None                        # nobody shares it: the others' waiting wouldn't help
+        s = self.player.session
+        ahead = 0
+        if f"file:{v['dest']}" == playing and s.get("duration") and v.get("piece_length"):
+            pos = int(v["size"] * min(1, (s.get("position") or 0) / s["duration"]))
+            ahead = self.ready(v, pos) / v["size"] * s["duration"]
+        waiting = any(d.get("held") for d in self.livedata.values())
+        return v["hash"] if ahead < (AHEAD_OK if waiting else AHEAD_LOW) else None
+
     def _tick(self):
         p = self.player
         playing = p.session.get("key") if p and p.session.get("state") in ("playing", "paused") else None
+        first = self._goes_first(playing) if p else None
         for h, handle in list(self.handles.items()):
             rec = self.records.get(h)
             if not rec:
@@ -2663,8 +2765,12 @@ class Fetcher:
                 d.pop("error", None)
             d.update(rate=st.download_payload_rate, up=st.upload_payload_rate, peers=st.num_peers,
                      seeds=st.num_seeds, metadata=st.has_metadata, uploaded=st.all_time_upload)
+            held = bool(first) and h != first and rec.get("state") == "fetching"
+            if held != d.get("held", False):
+                handle.set_download_limit(HELD_RATE if held else -1)
+                d["held"] = held
             d.setdefault("moving_at", time.time())
-            if st.download_payload_rate > 30_000 or rec.get("state") != "fetching":
+            if st.download_payload_rate > 30_000 or rec.get("state") != "fetching" or rec.get("paused") or held:
                 d["moving_at"] = time.time()     # anything near-dead for STALL_AFTER counts as stuck
             if not rec.get("piece_length"):
                 continue
@@ -2694,6 +2800,7 @@ class Fetcher:
                 self._chase(active, handle)
             if rec.get("state") == "fetching" and self.wanted(rec) and all(f.get("done") for f in self.wanted(rec)):
                 rec.update(state="seeding", completedAt=now())
+                rec.pop("paused", None)
                 changed = True
                 self._save_resume(h)
                 event("fetch.completed", hash=h, files=len(rec["files"]))
@@ -2747,9 +2854,11 @@ class Fetcher:
             ident = rec.get("identity") or {}
             name = (f"{ident.get('name')} · Season {rec['pack']['season']}" if rec.get("pack")
                     else pretty_name(pick["dest"]) if pick and pick.get("dest") else rec.get("name") or h[:8])
-            rate = d.get("rate") or 0
+            paused = bool(rec.get("paused"))
+            held = bool(d.get("held")) and not paused and rec.get("state") == "fetching"
+            rate = 0 if paused or held else d.get("rate") or 0
             row = {"hash": h, "key": f"file:{pick['dest']}" if pick and pick.get("dest") else None, "name": name,
-                   "release": rec.get("name"), "state": rec.get("state"), "keep": rec.get("keep"),
+                   "release": rec.get("name"), "state": rec.get("state"), "paused": paused, "held": held, "keep": rec.get("keep"),
                    "pack": bool(rec.get("pack")), "progress": progress,
                    "buffer": round((lp.get("buffered") or 0) / pick["size"], 4) if pick and pick.get("size") else 0,
                    "playable": bool(lp.get("playable")), "rate": rate, "peers": d.get("peers", 0),
@@ -2798,6 +2907,12 @@ def subs_dir(key):
 def subs_for(key):
     d = subs_dir(key)
     return [os.path.join(d, f) for f in os.listdir(d)] if os.path.isdir(d) else []
+
+
+def here(path):
+    """A saved path under media/tv, as it is on this machine: the stick is /media/tv on the
+    Pi and /run/media/… in a computer (pc.py)."""
+    return f"{ROOT}/{path.split('/media/tv/', 1)[1]}" if "/media/tv/" in path else path
 
 
 def sub_file_lang(path):
@@ -3248,7 +3363,9 @@ def find_subs(key, cfg, lang=None, save=True, player=None, fix=None):
     """Subtitles for key, best first: the preferred language, then a hash match (timed
     for this exact file), the same release group, the same source (web / bluray /
     hdtv), the same frame rate, and shared words in the release name.
-    fix = {"q": title, "season", "episode"}: the person's correction of what this is."""
+    fix = {"q": title, "season", "episode"}: the person's correction of what this is.
+    "langs" is every language there is for it, to pick from (then asked for with lang):
+    a list of 30 is full after the preferred ones."""
     fix = {k: v for k, v in (fix or {}).items() if v not in (None, "")}
     try:
         ident, release = identity_for(key)
@@ -3291,7 +3408,11 @@ def find_subs(key, cfg, lang=None, save=True, player=None, fix=None):
             subs = None                        # extras are optional; ask again without them
     if subs is None:
         subs = http_json(f"{base}.json", ttl=3600).get("subtitles", [])
-    langs = [lang] if lang else cfg.get("subtitle_langs", ["eng"])
+    preferred = cfg.get("subtitle_langs", ["eng"])
+    langs = [lang] if lang else preferred
+    count = collections.Counter(x["lang"] for x in subs)
+    there = sorted(({"lang": c, "name": LANG_NAMES.get(c, c), "n": n} for c, n in count.items()),
+                   key=lambda x: (next((i for i, p in enumerate(preferred) if same_lang(p, x["lang"])), len(preferred)), x["name"]))
     words, group, source = release_bits(rel)
     fps = player.mpv.get("container-fps") if player and player.session.get("key") == key else None
 
@@ -3318,7 +3439,7 @@ def find_subs(key, cfg, lang=None, save=True, player=None, fix=None):
             "url": x["url"], "match": label(x["_f"])} for i, x in enumerate(subs, 1)]
     if save:
         write_json("last-subs.json", {"key": key, "subs": out})
-    return {"key": key, "identity": ident, "subs": out}
+    return {"key": key, "identity": ident, "langs": there, "subs": out}
 
 
 _idents = {}
@@ -3368,20 +3489,53 @@ def frame_for(key):
     return out
 
 
+SRT_TIME = re.compile(rb"\s*(\d+:\d\d:\d\d)[,.](\d{1,3})\s*-->\s*(\d+:\d\d:\d\d)[,.](\d{1,3})(.*)")
+
+
+def tidy_srt(data):
+    """An .srt as players want it: numbered from 1, one blank line between subtitles. People
+    upload all sorts, and mpv refuses a whole file over a missing first number. On bytes: the
+    encoding stays as it is. Without any timing line it isn't an .srt: left alone."""
+    subs, before = [], b""
+    for line in data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n"):
+        if m := SRT_TIME.fullmatch(line):
+            if subs and before.strip().isdigit():      # right above a time: its number, not text
+                subs[-1][1].pop()
+            subs.append((b"%s,%s --> %s,%s%s" % (m[1], m[2].ljust(3, b"0"), m[3], m[4].ljust(3, b"0"), m[5]), []))
+        elif subs and line.strip():
+            subs[-1][1].append(line)
+        before = line
+    return b"\n".join(b"%d\n%s\n%s\n" % (i, t, b"\n".join(text)) for i, (t, text) in enumerate(subs, 1)) or data
+
+
+def albanian_letters(data):
+    """The subtitle service reads old Albanian files (Windows' western alphabet) as Baltic: ë and
+    ç arrive as ė and ē, letters Albanian doesn't have. On UTF-8 bytes."""
+    for wrong, right in ("ėë", "ĖË", "ēç", "ĒÇ"):
+        data = data.replace(wrong.encode(), right.encode())
+    return data
+
+
 def install_sub(key, sub, player, why="picked"):
     """Download one subtitle next to the item's other subs and switch to it now."""
     if not re.match(r"https://([a-z0-9-]+\.)*strem\.io/", sub["url"]):
         raise ValueError("subtitle url must come from the subtitles addon")
     req = urllib.request.Request(sub["url"], headers={"User-Agent": "tvd/1"})
     with urllib.request.urlopen(req, timeout=20) as r:
-        data = r.read(5 << 20)
+        data = tidy_srt(r.read(5 << 20))
+    if same_lang(sub["lang"], "sqi"):
+        data = albanian_letters(data)
     d = subs_dir(key)
     os.makedirs(d, exist_ok=True)
     path = f"{d}/{clean(sub['lang'])}-{clean(str(sub['id']))}.srt"
     write_durable(path, data, backup=False)
     live = player.session.get("key") == key and player.session.get("state") != "stopped"
     if live:
-        player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
+        try:
+            player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
+        except RuntimeError:
+            os.unlink(path)
+            raise ValueError("That subtitle file is damaged — pick another one") from None
         player.remember_subs()
     event("subs.added", key=key, lang=sub["lang"], id=sub["id"], live=live, why=why, match=sub.get("match"))
     return {"ok": True, "path": path, "live": live}
@@ -3402,7 +3556,7 @@ def power(action):
 
 class AutoOff:
     """'Shut down once the downloads finish', armed from the phone. Waits while
-    anything is still downloading and while something plays (never cuts a film
+    anything is still downloading (a paused download isn't) and while something plays (never cuts a film
     off), then warns on the TV for a minute; any remote key or the phone cancels."""
     GRACE = 60
     PAUSE_GIVEUP = 20 * 60
@@ -3430,7 +3584,7 @@ class AutoOff:
         return True
 
     def waiting_for(self):
-        fetching = [f for f in (FETCHER.status() if FETCHER else []) if f.get("state") == "fetching"]
+        fetching = [f for f in (FETCHER.status() if FETCHER else []) if f.get("state") == "fetching" and not f["paused"]]
         if fetching:
             return f"{len(fetching)} download{'s' if len(fetching) > 1 else ''}"
         st = self.player.session.get("state") if self.player else None
@@ -3673,9 +3827,13 @@ def bt_connect(mac, on=True):
     return {"ok": ok, "output": out[-200:] if not ok else None, "outputs": audio_outputs()}
 
 
-ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0e0f12"/>
-<rect x="72" y="120" width="368" height="232" rx="28" fill="none" stroke="#e8a33d" stroke-width="28"/>
-<path d="M226 186v100l84-50z" fill="#e8a33d"/><path d="M176 400h160" stroke="#e8a33d" stroke-width="28" stroke-linecap="round"/></svg>"""
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs>
+<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc552"/><stop offset=".5" stop-color="#ff7b3f"/><stop offset="1" stop-color="#d92c63"/></linearGradient>
+<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a2358"/><stop offset="1" stop-color="#150d26"/></linearGradient></defs>
+<rect x="16" y="16" width="480" height="480" rx="112" fill="url(#b)"/>
+<g fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"><path d="M186 82l70 72 70-72"/><path d="M170 392l-20 38M342 392l20 38"/></g>
+<rect x="72" y="146" width="368" height="252" rx="52" fill="#fff"/><rect x="104" y="178" width="304" height="188" rx="28" fill="url(#s)"/>
+<path d="M224 222v100l88-50z" fill="#ffc552" stroke="#ffc552" stroke-width="22" stroke-linejoin="round"/></svg>"""
 
 FETCHER = None
 APPS = None
@@ -3788,13 +3946,23 @@ def warm_browse():
 # blank screen, or 5 / hold OK ~2 s while playing; 5 again closes it. Back goes up a level; the menu takes only
 # arrows, OK, Back and numbers — colour and media keys keep their usual jobs.
 
-LANG_NAMES = {"eng": "English", "en": "English", "per": "Persian", "fas": "Persian", "fa": "Persian",
-              "fre": "French", "fra": "French", "fr": "French", "spa": "Spanish", "es": "Spanish",
-              "ger": "German", "deu": "German", "de": "German", "ita": "Italian", "it": "Italian",
-              "por": "Portuguese", "pob": "Portuguese (BR)", "pt": "Portuguese", "dut": "Dutch", "nld": "Dutch",
-              "rus": "Russian", "ru": "Russian", "ara": "Arabic", "ar": "Arabic", "tur": "Turkish", "tr": "Turkish",
-              "alb": "Albanian", "sqi": "Albanian", "sq": "Albanian", "jpn": "Japanese", "ja": "Japanese",
-              "kor": "Korean", "ko": "Korean", "chi": "Chinese", "zho": "Chinese", "zh": "Chinese"}
+# Every code a track or OpenSubtitles may use for a language (ISO 639-1, 639-2 T and B)
+LANG_NAMES = {code: name for name, codes in {
+    "Albanian": "sqi alb sq", "Arabic": "ara ar", "Armenian": "hye arm hy", "Azerbaijani": "aze az", "Basque": "eus baq eu",
+    "Bengali": "ben bn", "Bosnian": "bos bs", "Bulgarian": "bul bg", "Burmese": "mya bur my", "Catalan": "cat ca",
+    "Chinese": "zho chi zh", "Chinese (bilingual)": "zhe", "Chinese (traditional)": "zht", "Croatian": "hrv hr",
+    "Czech": "ces cze cs", "Danish": "dan da", "Dutch": "nld dut nl", "English": "eng en", "Esperanto": "epo eo",
+    "Estonian": "est et", "Finnish": "fin fi", "French": "fra fre fr", "Galician": "glg gl", "Georgian": "kat geo ka",
+    "German": "deu ger de", "Greek": "ell gre el", "Hebrew": "heb he", "Hindi": "hin hi", "Hungarian": "hun hu",
+    "Icelandic": "isl ice is", "Indonesian": "ind id", "Italian": "ita it", "Japanese": "jpn ja", "Kannada": "kan kn",
+    "Kazakh": "kaz kk", "Khmer": "khm km", "Korean": "kor ko", "Kurdish": "kur ku", "Latvian": "lav lv",
+    "Lithuanian": "lit lt", "Macedonian": "mkd mac mk", "Malay": "msa may ms", "Malayalam": "mal ml", "Mongolian": "mon mn",
+    "Montenegrin": "mne cnr", "Norwegian": "nor nob nno no nb nn", "Persian": "fas per fa", "Polish": "pol pl",
+    "Portuguese": "por pt", "Portuguese (BR)": "pob", "Romanian": "ron rum ro", "Russian": "rus ru", "Serbian": "srp scc sr",
+    "Sinhala": "sin si", "Slovak": "slk slo sk", "Slovenian": "slv sl", "Spanish": "spa es", "Spanish (EU)": "spn",
+    "Spanish (LA)": "spl", "Swahili": "swa sw", "Swedish": "swe sv", "Tagalog": "tgl tl", "Tamil": "tam ta",
+    "Telugu": "tel te", "Thai": "tha th", "Turkish": "tur tr", "Ukrainian": "ukr uk", "Urdu": "urd ur",
+    "Uzbek": "uzb uz", "Vietnamese": "vie vi"}.items() for code in codes.split()}
 
 KEYBOARDS = {
     "abc": ["abcdefghij", "klmnopqrst", "uvwxyz.-_@"],
@@ -4369,7 +4537,7 @@ class TvMenu:
         # Five things on a blank screen (2026-10-22: thirteen was too many): what's on,
         # then Continue / Search / Browse / Library / Settings; the rest one level down.
         # Back (or 5) on this page closes the menu.
-        downloading = sum(1 for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching")
+        downloading = sum(1 for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" and not r["paused"])
         on = p.session.get("state") in ("playing", "paused")     # which shortcut keys apply right now
         key_for = {"search": "8" if on else "◀", "browse": "7" if on else "▶", "library": ""}
         return Screen("Pi TV", now + [
@@ -4466,15 +4634,21 @@ class TvMenu:
         scr.on_lr = lambda name: timing("-0.5" if name == "left" else "+0.5")
         return scr
 
-    def subs_download(self):
+    def subs_download(self, lang=None):
         key = self.player.session.get("key")
 
         def page():
-            r = find_subs(key, CATALOG.cfg, player=self.player)
+            r = find_subs(key, CATALOG.cfg, lang, player=self.player)
             items = [item(f"{LANG_NAMES.get(x['lang'], x['lang'])} · {x.get('release') or ''}",
                           lambda x=x: self._subs_install(key, x), right=x.get("match") or "") for x in r["subs"]]
-            return Screen("Download subtitles", items, hint="None found for this video",
-                          note="Best match for this release first")
+            if r["langs"]:
+                items.insert(0, item("Language…", lambda: self.push(Screen("Subtitle language", [
+                    item(x["name"], lambda c=x["lang"]: self.subs_download(c), right=str(x["n"])) for x in r["langs"]])),
+                    right=LANG_NAMES.get(lang, lang) if lang else "all"))
+            s = Screen("Download subtitles", items, hint="None found for this video",
+                       note="Best match for this release first")
+            s.sel = 1 if r["subs"] else 0
+            return s
         self.load("Download subtitles", page, note="Searching…")
 
     def _subs_install(self, key, sub):
@@ -4564,9 +4738,10 @@ class TvMenu:
         items = []
         dl = [r for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" or not r.get("keep")]
         if dl:                                   # what used to be its own menu item
-            active = sum(1 for r in dl if r["state"] == "fetching")
+            paused = sum(1 for r in dl if r["paused"])
+            active = sum(1 for r in dl if r["state"] == "fetching") - paused
             items.append(item("⬇ Downloads", self.downloads_page,
-                              right=f"{active} downloading" if active else f"{len(dl)} ready"))
+                              right=f"{active} downloading" if active else f"{paused} paused" if paused else f"{len(dl)} ready"))
         for disk in [None] + disks:
             sh = sorted((x for x in shows if x.get("disk") == disk), key=lambda x: x["name"].lower())
             fi = sorted((x for x in films if x.get("disk") == disk), key=lambda f: natural(f["key"]))
@@ -4601,20 +4776,34 @@ class TvMenu:
         s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.library_page(s.sel))
         self.push(s)
 
-    def downloads_page(self):
-        """What's downloading; a season opens its episodes, where OK leaves one out or takes it back."""
+    def downloads_page(self, sel=0):
+        """What's downloading; ■ holds one or lets it go on; a season opens its episodes,
+        where OK leaves one out or takes it back."""
         def row_text(r):
             if r.get("error"):
                 return "error"
             if r["state"] != "fetching":
                 return "done" if r.get("keep") else "ready"
-            return f"{round(r['progress'] * 100)}%" + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "") \
+            return ("paused · " if r["paused"] else "waiting · " if r["held"] else "") + f"{round(r['progress'] * 100)}%" \
+                + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "") \
                 + (" · stuck" if r.get("stalled") else "")
+
+        def hold(r):
+            try:
+                FETCHER.pause(r["hash"], not r["paused"], why="remote menu")
+            except (FileNotFoundError, ValueError):      # finished or deleted since this was drawn
+                return self.changed(0, "That download has finished")
+            self.changed(0, f"{'Downloading' if r['paused'] else 'Paused'}: {r['name']}")
         rows = [r for r in (FETCHER.status() if FETCHER else []) if r["state"] == "fetching" or not r.get("keep")]
         items = [item(r["name"], (lambda h=r["hash"]: self.season_download_page(h)) if r.get("pack") else
-                      (lambda k=r["key"]: self.play(k)) if r.get("key") else None, right=row_text(r)) for r in rows]
-        self.push(Screen("Downloads", items, note="A season: OK to choose its episodes" if any(r.get("pack") for r in rows) else None,
-                         hint="Nothing downloading"))
+                      (lambda k=r["key"]: self.play(k)) if r.get("key") else None, right=row_text(r),
+                      more=(lambda r=r: hold(r)) if r["state"] == "fetching" else None) for r in rows]
+        notes = (["■  pause a download, or let it go on"] if any(i["more"] for i in items) else []) \
+            + (["A season: OK to choose its episodes"] if any(r.get("pack") for r in rows) else [])
+        s = Screen("Downloads", items, note="\n".join(notes) or None, hint="Nothing downloading")
+        s.sel = min(sel, max(0, len(items) - 1))
+        s.rebuild = lambda: (self.stack.remove(s) if s in self.stack else None, self.downloads_page(s.sel))
+        self.push(s)
 
     def season_download_page(self, h, sel=0):
         r = next((x for x in (FETCHER.status() if FETCHER else []) if x["hash"] == h), None)
@@ -5483,6 +5672,55 @@ def sudo(*args):
     return subprocess.run(["sudo", "-n", *args], capture_output=True, text=True, timeout=30)
 
 
+def tv_screen():
+    """(connector, its EDID, the size the TV prefers) of the connected TV, or None. The kernel
+    lists the preferred mode first; with no EDID it lists only small standard ones."""
+    def read(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except OSError:
+            return b""
+    for name in sorted(os.listdir(DRM)) if os.path.isdir(DRM) else []:
+        d = f"{DRM}/{name}"
+        if "-HDMI-" in name and read(f"{d}/status").strip() == b"connected":
+            m = re.match(rb"(\d+)x(\d+)", read(f"{d}/modes"))
+            return d, read(f"{d}/edid"), (int(m[1]), int(m[2])) if m else None
+    return None
+
+
+def watch_screen(player, every=5):
+    """Background: the picture follows the TV. mpv takes the TV's size only as it starts: started
+    before the TV has sent its EDID, or with another TV plugged in since, it stays at the wrong
+    one. Then it's restarted (what's on comes back at its place), once per TV and size."""
+    seen, tried, wrong, wait = None, None, 0, every
+    while True:
+        time.sleep(wait)
+        try:
+            tv = tv_screen()
+            if tv and (not tv[1] or tv[1] != seen):     # no EDID yet, or another TV: read it again
+                sudo("sh", "-c", f"echo detect > {tv[0]}/status")
+                tv = tv_screen()
+                seen = tv and tv[1]
+            wait = every if not tv or tv[1] else min(wait * 2, 60)
+            if not tv or not tv[1] or not tv[2] or (APPS and APPS.active) or not player.mpv.connected.is_set():
+                wrong = 0
+                continue
+            size = (player.mpv.get("display-width"), player.mpv.get("display-height"))
+            wrong = wrong + 1 if size != tv[2] else 0
+            if not wrong:
+                tried = None
+            elif wrong >= 2 and tried != tv[1:]:        # twice: an mpv just starting has no size yet
+                tried, wrong = tv[1:], 0
+                event("screen.resized", was=size, now=tv[2])
+                with player.lock:
+                    player._mark_current(flush=True)
+                sudo("systemctl", "restart", "mpv")
+        except Exception as e:  # noqa: BLE001 — the watcher must outlive one bad read
+            event("screen.error", error=f"{type(e).__name__}: {e}")
+            wait = 60
+
+
 # linux/cec.h: struct cec_msg and the three ioctls the follower needs
 CEC_MSG = struct.Struct("=QQIIII16s7Bx")
 CEC_TRANSMIT = (3 << 30) | (CEC_MSG.size << 16) | (0x61 << 8) | 5
@@ -6250,6 +6488,8 @@ class Api(BaseHTTPRequestHandler):
         elif re.fullmatch(r"/fetch/[0-9a-f]{40}/skip", u.path):     # {episode, skip}: a season download
             self._send(200, FETCHER.set_skip(u.path[7:47], b["episode"], bool(b.get("skip", True)),
                                              why=b.get("why", "phone")))
+        elif re.fullmatch(r"/fetch/[0-9a-f]{40}/pause", u.path):    # {paused}: hold it / let it go on
+            self._send(200, FETCHER.pause(u.path[7:47], bool(b.get("paused", True)), why=b.get("why", "phone")))
         elif re.fullmatch(r"/fetch/[0-9a-f]{40}/keep", u.path):
             self._send(200, FETCHER.keep(u.path.split("/")[2]))
         else:
@@ -6368,6 +6608,7 @@ def main():
     servers = {}
     threading.Thread(target=watch_internet, daemon=True, name="net").start()
     threading.Thread(target=DISK.loop, daemon=True, name="disks").start()
+    threading.Thread(target=watch_screen, args=(player,), daemon=True, name="screen").start()
     threading.Thread(target=warm_browse, daemon=True, name="browse-warm").start()
     event("tvd.started", cec=cec.dev, libtorrent=lt.__version__ if lt else None)
     while True:                        # Wi-Fi may get (or change) its address long after boot

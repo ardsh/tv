@@ -22,6 +22,7 @@ GET  /sources/{id}?s=&pack=1     whole-season packs only (from the season's firs
 POST /fetch      {source, identity} | {n} | {magnet}, keep?, play?, wake?, why
                                  keep:false = Play (temporary), true = Download
 POST /fetch/{hash}/keep          a Play becomes a Download
+POST /fetch/{hash}/pause         {paused} hold a download, or let it go on
 GET  /fetches                    the fetches part of /status
 POST /play       {key | path | url, start?, wake?}  on the TV (wake:false = don't
                                  touch TV power/input — for agents testing)
@@ -86,7 +87,7 @@ deleting the fetch drops the season.
 **Subtitles.** Found through the keyless Stremio OpenSubtitles addon
 (`opensubtitles-v3.strem.io`, configurable under `addons.subtitles`): no API key
 or quota, the same HTTP+JSON shape as every other addon. `GET /subs?key=&lang=`
-lists them, your `subtitle_langs` first (`eng`, `per`), then the closest
+lists them, your `subtitle_langs` first (`eng`, `sqi`), then the closest
 release-name match; `POST /subs {n}` downloads one to `/media/tv/subs/<key-hash>/`
 and `sub-add`s it live. The phone's sheet lists the tracks already in the video
 (embedded, sidecar, added) with Off first, and the online search below it; a
