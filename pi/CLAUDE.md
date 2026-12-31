@@ -64,18 +64,26 @@ journalctl -u tvd -u mpv -n 50
   `/boot` (label TVBOOT) + **F2FS** root (label tvroot) holding system and media
   on one filesystem (Downloads are hardlinked into the library). Kernel is
   `linux-rpi` (4K pages): F2FS blocks must match the page size, so
-  `linux-rpi-16k` cannot mount this root. Installed 2026-10-10 after the SD
+  `linux-rpi-16k` cannot mount this root.
+- Start (`PI_TV.md` section 5, laptop repo): no initramfs (`config.txt`; stick and F2FS drivers are in the kernel; `cmdline.txt`
+  has `root=PARTUUID=`, so a copy on another stick needs its own there). tvd answers ~10 s after Linux starts; Bluetooth, Spotify and
+  PipeWire start after it (`Type=notify`). `tv-preload.service` reads what tvd and mpv need in one go; `/opt/tv/boot-files` learns the list
+  60 s after each start (`/var/lib/tv-preload`). F2FS notes an error → `tv-stick-check.service` restarts once through `tryboot.txt`
+  (initramfs, checks and repairs the stick). By hand: `sudo systemctl reboot --reboot-argument="0 tryboot"`.
+- The stick: Installed 2026-10-10 after the SD
   card broke. A system snapshot (no films) lives on the laptop: `.pi-image/backup-pi.sh`
   takes one, `.pi-image/restore-stick.sh` writes it to a new stick.
 - Screen size: the TV's own preferred mode, whatever TV. mpv takes it only as it starts, so
   `watch_screen` in tvd re-reads the TV's EDID when it's missing or changed (`echo detect` into the
   connector's sysfs `status`) and restarts mpv when `display-width`/`-height` differ from what the TV
-  prefers (`screen.resized`; what's on comes back at its place; once per TV and size). 1024x768 = the
-  TV sent no EDID. mpv draws at 1920x1080 on every TV (`drm-draw-surface-size`), scaled by the display
+  prefers (`screen.resized`; what's on comes back at its place; once per TV and size). 1024x768 with an
+  empty `edid` = the TV sent none; with one, the TV prefers it (this 2008 Samsung does). A sound system started
+  before the TV was there has no HDMI output: restarted then (`audio.found_late`). The first picture on a TV
+  comes with a 60 s hint line. mpv draws at 1920x1080 on every TV (`drm-draw-surface-size`), scaled by the display
   hardware: the menu and posters (`overlay-add` pixels) count on that. Web's zooms are for a 1920-wide
   screen and scale with it.
-- HDMI: TV on HDMI-A-2 → display `/dev/dri/card1`, audio `hdmi:CARD=vc4hdmi1`,
-  CEC `/dev/cec0` on `linux-rpi` (was cec1 on the 16k kernel; tvd finds it) (physical address 1.0.0.0). TV only offers stereo.
+- HDMI: the TV may be on either port, display `/dev/dri/card1`: HDMI-A-1 = audio `hdmi:CARD=vc4hdmi0`, CEC `/dev/cec0`;
+  HDMI-A-2 = `vc4hdmi1`, `/dev/cec1` (tvd and PipeWire find it). TV only offers stereo.
 - Hardware HEVC decode works (`hwdec=drm`, ~7 % of one core for 1080p 10-bit).
   H.264 is software-decoded.
 - Remote keys that reach the Pi: arrows, OK, back, play, pause, stop, rewind,

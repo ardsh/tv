@@ -1,0 +1,3 @@
+# The stick everything runs from: read 128 kB ahead, not the 2 MB the kernel picks for it. A start
+# is thousands of small reads; with 2 MB each it reads twice as much and takes 1.5-2 s longer.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ENV{ID_BUS}=="usb", ATTR{queue/read_ahead_kb}="128"

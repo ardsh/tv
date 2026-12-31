@@ -157,6 +157,17 @@ def check_screen(b):
             b.conn.shutdown(socket.SHUT_RDWR)
         return subprocess.CompletedProcess(cmd, 0)
     t.sudo = sudo
+    b.mpv.update({"aid": False, "track-list": [{"id": 1, "type": "audio"}]})     # a film begun without an output
+    outs, sound = [], []                           # no TV as the sound system started: no HDMI output
+
+    def run(*cmd, timeout=15):
+        if "wireplumber" in cmd:
+            sound.append(cmd)
+            outs.append({"kind": "tv"})
+        return ""
+    t.run, t.audio_outputs = run, lambda: outs
+    b.player.cec.menu = None
+    hint = lambda: any(c.args[1:] == (60000,) for c in b.player.cec._osd.call_args_list)
     size = lambda: (b.mpv["display-width"], b.mpv["display-height"])
     film = f"{t.LIB}/Movies/On (2021).mkv"
     os.makedirs(os.path.dirname(film), exist_ok=True)
@@ -169,10 +180,12 @@ def check_screen(b):
     threading.Thread(target=t.watch_screen, args=(b.player, 0.2), daemon=True).start()
     time.sleep(1.5)
     assert not restarts, "no EDID yet: nothing better to change to"
+    assert not sound, "no TV yet: the sound system would find none again"
     b.sent.clear()
     tv.update(edid="A", modes=["1920x1080", "1280x720"])
     until(lambda: size() == (1920, 1080))
     until(lambda: any(c[0] == "loadfile" and "start=595.0" in str(c) for c in b.sent))
+    assert ["set", "aid", "1"] in b.sent, "the film stays silent"
     tv.update(status="disconnected"), show(), time.sleep(1)                     # off, and on again: the same TV
     tv.update(status="connected"), show(), time.sleep(1.5)
     assert len(restarts) == 1, restarts
@@ -185,7 +198,13 @@ def check_screen(b):
     tv["stuck"], b.mpv["display-width"] = True, 1280                            # an mpv that never takes the size
     time.sleep(4)
     assert len(restarts) == 3, f"{len(restarts)} restarts: it must give up after one more"
-    print("screen: follows the TV, the film comes back at its place, no restart loop")
+    assert len(sound) == 1, f"the sound system restarted {len(sound)} times: only when there's no output for the TV"
+    assert not hint(), "no hint over a film"
+    b.player.session["state"], tv["stuck"] = "stopped", False
+    tv.update(edid="C", modes=["1024x768", "1920x1080"])
+    show()
+    until(hint)
+    print("screen: follows the TV, the film comes back at its place, no restart loop; its sound is found, the hint shown")
 
 
 def check_downloads(b):

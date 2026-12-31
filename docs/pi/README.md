@@ -40,6 +40,7 @@ of glue in the current stack, and none of them touch the domain.
 
 | Doc | What it holds |
 |---|---|
+| [PI_TV.md](../../PI_TV.md) | The whole system as it runs, from the idea to the details |
 | [01-domain.md](01-domain.md) | The four verbs, the entities, the state files |
 | [02-stack.md](02-stack.md) | The chosen stack, and the hardware truths that shaped it |
 | [03-interfaces.md](03-interfaces.md) | One API, one CLI, one HTML page, the TV remote |

@@ -1,17 +1,23 @@
 [Unit]
 Description=tvd — the TV daemon (API :7676, CEC remote, marks)
-After=network-online.target mpv.service
+# Not after the network: tvd finds its address when there is one, the remote needs none.
+After=mpv.service
+# The stick is slow at many small reads at once: alone tvd starts in 2.5 s, next to all of
+# these in 8. The remote and the menu first (Type=notify: until tvd answers).
+Before=bluetooth.service librespot.service user@1000.service
 # Not Wants=mpv: mpv is enabled on its own, and a tvd restart under an open app (YouTube)
 # must not start mpv over it (2026-10-26).
-Wants=network-online.target
 
 [Service]
+Type=notify
 User=alarm
 Group=alarm
 SupplementaryGroups=video input
 Slice=tv.slice
 Environment=XDG_RUNTIME_DIR=/run/user/1000
-ExecStart=/usr/bin/python3 /opt/tv/tvd.py
+# -m: Python keeps the compiled file only for a module, not for a script it's given.
+WorkingDirectory=/opt/tv
+ExecStart=/usr/bin/python3 -m tvd
 Restart=always
 RestartSec=2
 # The one hard cap: in-process libtorrent (milestone 4) is the only plausible runaway.

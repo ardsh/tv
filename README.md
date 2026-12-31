@@ -1,5 +1,7 @@
 # ~/web/tv — Home media stack
 
+The Raspberry Pi behind the TV is a system of its own: **[PI_TV.md](PI_TV.md)**.
+
 Self-hosted media automation: **Jellyfin** (watch) ← **Sonarr/Radarr** (find) ← **Prowlarr** (indexers)
 → **qBittorrent** (download), with **Jellyseerr** (requests) and **Homarr** (dashboard).
 Built on the patterns of [AdrienPoupa/docker-compose-nas](https://github.com/AdrienPoupa/docker-compose-nas)

@@ -862,7 +862,7 @@ class Mpv:
                 s = socket.socket(socket.AF_UNIX)
                 s.connect(MPV_SOCK)
             except OSError:
-                time.sleep(1)
+                time.sleep(0.2)
                 continue
             self.sock = s
             self.connected.set()
@@ -1252,14 +1252,14 @@ class Player:
         lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 YouTube")
         return "\n".join(lines)
 
-    def _idle_hint(self):
-        """The black screen after something ends: say what the remote can do from here."""
+    def _idle_hint(self, ms=20000):
+        """The black screen at the start, or after something ends: say what the remote can do from here."""
         def show():
             time.sleep(1.5)
             cec = getattr(self, "cec", None)
             if self.session.get("state") in ("playing", "paused") or not cec or (cec.menu and cec.menu.is_open):
                 return
-            cec._osd("▲ ▼ menu    ▶ Browse    ◀ Search    1–8 Continue watching    9 YouTube    OK resume", 20000)
+            cec._osd("▲ ▼ menu    ▶ Browse    ◀ Search    1–8 Continue watching    9 YouTube    OK resume", ms)
         threading.Thread(target=show, daemon=True, name="idle-hint").start()
 
     def _play_page(self, key, why, start, wake, name, paused):
@@ -1674,7 +1674,7 @@ def watch_internet():
                     event("net.error", error=f"{type(e).__name__}: {e}")
                 down_since = None if NET["ok"] else down_since
                 retry_at = time.time() + 600             # all failed: don't hop every 2 minutes
-        time.sleep(60 if NET["ok"] else 30)
+        time.sleep(60 if NET["ok"] else 30 if t - down_since > 30 else 3)     # at boot the Wi-Fi is a few seconds behind
 
 
 def fmt_time(t):
@@ -5692,8 +5692,9 @@ def tv_screen():
 def watch_screen(player, every=5):
     """Background: the picture follows the TV. mpv takes the TV's size only as it starts: started
     before the TV has sent its EDID, or with another TV plugged in since, it stays at the wrong
-    one. Then it's restarted (what's on comes back at its place), once per TV and size."""
-    seen, tried, wrong, wait = None, None, 0, every
+    one. Then it's restarted (what's on comes back at its place), once per TV and size. The
+    sound system too looks for a TV only as it starts: with none then, there's no HDMI output."""
+    seen, tried, greeted, wrong, wait = None, None, None, 0, min(every, 1)
     while True:
         time.sleep(wait)
         try:
@@ -5702,7 +5703,17 @@ def watch_screen(player, every=5):
                 sudo("sh", "-c", f"echo detect > {tv[0]}/status")
                 tv = tv_screen()
                 seen = tv and tv[1]
-            wait = every if not tv or tv[1] else min(wait * 2, 60)
+                heard = lambda: any(o["kind"] == "tv" for o in audio_outputs())
+                if seen and not heard():
+                    event("audio.found_late")
+                    run("systemctl", "--user", "restart", "wireplumber")
+                    for _ in range(10):
+                        time.sleep(1)
+                        if heard():
+                            break
+                    if player.mpv.connected.is_set() and player.mpv.get("aid") is False:
+                        player.ctl("aud")                    # a film begun meanwhile gave up on sound ("auto" won't bring it back)
+            wait = (every if greeted else min(every, 1)) if not tv or tv[1] else min(wait * 2, 60)   # quick until the first picture
             if not tv or not tv[1] or not tv[2] or (APPS and APPS.active) or not player.mpv.connected.is_set():
                 wrong = 0
                 continue
@@ -5710,6 +5721,9 @@ def watch_screen(player, every=5):
             wrong = wrong + 1 if size != tv[2] else 0
             if not wrong:
                 tried = None
+                if greeted != tv[1]:                    # the first picture on this TV: not just black
+                    greeted = tv[1]
+                    player._idle_hint(60000)
             elif wrong >= 2 and tried != tv[1:]:        # twice: an mpv just starting has no size yet
                 tried, wrong = tv[1:], 0
                 event("screen.resized", was=size, now=tv[2])
@@ -6631,7 +6645,10 @@ def main():
             event("tvd.listen", listen=[f"{a}:{PORT}" for a in listen])
             threading.Thread(target=announce_address, args=(player, listen), daemon=True).start()
             print(f"tvd listening on {', '.join(listen)} port {PORT}; cec={cec.dev}", flush=True)
-        time.sleep(10)
+            if os.environ.get("NOTIFY_SOCKET"):         # ready: what waits for tvd may start (tvd.service)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                    s.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"].replace("@", "\0", 1))
+        time.sleep(10 if len(listen) > 1 else 1)       # at boot tvd is up before the Wi-Fi
 
 
 if __name__ == "__main__":

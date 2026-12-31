@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Learn what a start reads from the stick, for tv-preload.service to read in one go next time.
+
+A USB stick is slow at small reads one after the other (1 ms each: tvd's own start is 0.7 s,
+its Python modules took 6 s) and fast at large ones. So, some time after a start: which parts of
+tvd's and mpv's files are in memory now? They're written to LIST as "offset length path". A part
+seen before stays while its file is the same size: a start with the TV off never loads mpv's
+graphics."""
+import ctypes, mmap, os, re, subprocess, sys
+
+LIST = "/var/lib/tv-preload"
+PAGE, GAP = mmap.PAGESIZE, 128 << 10                   # a gap this small costs less than another read
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+
+
+def candidates():
+    """What tvd and then mpv have loaded, in that order: the remote and the menu, then the picture."""
+    maps = {}
+    for unit in ("tvd", "mpv"):
+        pid = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", unit], capture_output=True, text=True).stdout.strip()
+        try:
+            with open(f"/proc/{pid}/maps") as f:
+                maps[unit] = re.findall(r" (/(?:usr|opt)/.+)", f.read())
+        except OSError:
+            maps[unit] = []
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tvd  # noqa: F401 — for the modules it brings
+    specs = [m.__spec__ for m in list(sys.modules.values()) if getattr(m, "__spec__", None)]
+    modules = [p for s in specs for p in [s.cached or s.origin] if p and p.startswith("/")]
+    return list(dict.fromkeys(os.path.realpath(p) for p in [*maps["tvd"], *modules, *maps["mpv"]] if os.path.isfile(p)))
+
+
+def in_memory(path):
+    """[(offset, length)] of the file's parts in the page cache."""
+    size = os.path.getsize(path)
+    pages = (size + PAGE - 1) // PAGE
+    if not pages:
+        return []
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        addr = libc.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
+    finally:
+        os.close(fd)
+    if addr in (None, ctypes.c_void_p(-1).value):
+        return []
+    vec = ctypes.create_string_buffer(pages)
+    ok = libc.mincore(addr, size, vec) == 0
+    libc.munmap(addr, size)
+    return [(m.start() * PAGE, (m.end() - m.start()) * PAGE) for m in re.finditer(rb"[^\0]+", vec.raw)] if ok else []
+
+
+def merged(parts):
+    out = []
+    for o, n in sorted(parts):
+        if out and o - sum(out[-1]) <= GAP:
+            out[-1] = (out[-1][0], max(sum(out[-1]), o + n) - out[-1][0])
+        else:
+            out.append((o, n))
+    return out
+
+
+def main():
+    known = {}
+    try:
+        with open(LIST) as f:
+            for line in f:
+                o, n, size, path = line.rstrip("\n").split(" ", 3)
+                if os.path.isfile(path) and os.path.getsize(path) == int(size):
+                    known.setdefault(path, []).append((int(o), int(n)))
+    except (OSError, ValueError):
+        pass
+    now = candidates()
+    rows = [(o, n, os.path.getsize(p), p) for p in dict.fromkeys([*now, *known])
+            for o, n in merged(known.get(p, []) + (in_memory(p) if p in now else []))]
+    with open(LIST + ".new", "w") as f:
+        f.writelines("%d %d %d %s\n" % r for r in rows)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(LIST + ".new", LIST)
+    print(f"{len({r[3] for r in rows})} files, {len(rows)} parts, {sum(r[1] for r in rows) >> 20} MB")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,14 @@
+[Unit]
+Description=Repair the stick if F2FS has noted an error on it
+# The quick start has no initramfs, and a mounted root can't be checked. So: if the checkpoint has
+# its error (0x8) or needs-check (0x10) flag, start once more through tryboot.txt, whose initramfs
+# checks and repairs the stick before it's mounted (root=LABEL=, so that start doesn't do it again).
+ConditionKernelCommandLine=!root=LABEL=tvroot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'd=$$(findmnt -no SOURCE /); s=$$(cat /sys/fs/f2fs/$${d##*/}/stat/cp_status); if [ $$((0x$$s & 0x18)) -ne 0 ]; then echo "F2FS flags $$s: repairing"; systemctl reboot --reboot-argument="0 tryboot"; fi'
+
+[Install]
+WantedBy=multi-user.target

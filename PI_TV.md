@@ -1,0 +1,749 @@
+# Pi TV
+
+A Raspberry Pi 5 behind the living-room TV that does one thing: *put something on*. This file
+describes all of it: what it is for, how it is built, how each part works and why it is built that way.
+
+Where to look for what:
+
+| File | For |
+|---|---|
+| this file | the whole system, from the idea to the details |
+| [`pi/CLAUDE.md`](pi/CLAUDE.md) | the operating notes that live on the box itself (`/opt/tv/CLAUDE.md`): exact facts, house rules, quirks |
+| [`docs/pi/`](docs/pi/README.md) | the design documents: domain, stack, interfaces, the agent as operator |
+| `pi/` | the code, exactly as it runs on the box |
+
+The rest of this repository (`docker-compose.yml`, `catalog/`, `scripts/`, `v2/`) is a separate media
+stack for a laptop. The Pi uses none of it.
+
+**Contents**
+
+1. [Purpose](#1-purpose)
+2. [The system at a glance](#2-the-system-at-a-glance)
+3. [Hardware](#3-hardware)
+4. [The operating system](#4-the-operating-system)
+5. [From power-on to the menu](#5-from-power-on-to-the-menu)
+6. [tvd, the program in the middle](#6-tvd-the-program-in-the-middle)
+7. [mpv and the picture](#7-mpv-and-the-picture)
+8. [Sound](#8-sound)
+9. [The TV remote (HDMI-CEC)](#9-the-tv-remote-hdmi-cec)
+10. [The TV menu](#10-the-tv-menu)
+11. [The phone page](#11-the-phone-page)
+12. [Finding something to watch](#12-finding-something-to-watch)
+13. [Downloads](#13-downloads)
+14. [Playing and remembering](#14-playing-and-remembering)
+15. [Subtitles](#15-subtitles)
+16. [Links, albums and streams](#16-links-albums-and-streams)
+17. [Apps: YouTube and Web](#17-apps-youtube-and-web)
+18. [Plug-in disks](#18-plug-in-disks)
+19. [The same TV on a computer](#19-the-same-tv-on-a-computer)
+20. [Network](#20-network)
+21. [Data on disk](#21-data-on-disk)
+22. [The HTTP API](#22-the-http-api)
+23. [The command line](#23-the-command-line)
+24. [Memory, overload and failures](#24-memory-overload-and-failures)
+25. [Security](#25-security)
+26. [Deploying and testing](#26-deploying-and-testing)
+27. [Working on the box: house rules](#27-working-on-the-box-house-rules)
+28. [Known limits and open points](#28-known-limits-and-open-points)
+29. [Glossary](#29-glossary)
+
+---
+
+## 1. Purpose
+
+A television is a place where you say "put something on" and something good comes on. There is one
+household, one TV and one screen of state. The system has four verbs, and anything that is none of them
+is not built:
+
+- **find**: what is there? Search and browse titles, and list the sources of one.
+- **fetch**: get it, front first, so that watching starts long before the download ends.
+- **play**: on the TV, now.
+- **remember**: where was I? On every screen, the same answer.
+
+What follows from that:
+
+- **It is an appliance.** It starts by itself, recovers by itself and is controlled from the sofa: with the
+  TV's own remote, or with a phone. Nobody has to log in anywhere.
+- **It is small.** The board has 1 GB of RAM. One player, one program, a folder of plain files. No
+  database, no containers, no desktop, no build step.
+- **Nothing happens unasked.** No torrent is fetched without a person's explicit pick. The TV is not
+  switched on or over unless a person asked for it.
+- **It never loses your place**, and it does not lose data when the power goes.
+- **It can be read.** All state is small JSON files, one request returns the whole world, and every
+  event is logged. A person or an AI agent can see what is going on in a minute, and repair it.
+- **The stick is the TV.** The system, the films, the downloads and the places in them are on one USB
+  stick. Put it in a computer and the same TV runs there; put it back and it goes on.
+- **It is fast to use.** Pages are drawn from what is known and completed afterwards; the start is
+  tuned from the firmware up.
+
+## 2. The system at a glance
+
+```
+   phone / laptop browser              TV remote                      ssh / an agent
+          │ HTTP :7676                     │ HDMI-CEC                      │ `tv …` (JSON)
+          ▼                                ▼                               ▼
+ ┌─────────────────────────────────────────────────────────────────────────────────────┐
+ │ tvd  — one Python file, standard library + libtorrent                                │
+ │  Api · Player · Catalog · Fetcher · Cec · TvMenu · Apps · Disks · Mover · AutoOff    │
+ └───┬──────────────┬───────────────┬───────────────┬────────────────┬─────────────────┘
+     │ JSON IPC     │ libtorrent    │ HTTPS         │ systemd, chvt  │ JSON files
+     ▼              ▼               ▼               ▼                ▼
+   mpv ──► HDMI   peers       Cinemeta,          cage + VacuumTube  /media/tv/state
+     │  (DRM/KMS)             Torrentio,         (YouTube, Web)     /media/tv/library
+     ▼                        OpenSubtitles                         /media/tv/fetch, subs …
+  PipeWire ──► TV (HDMI) or a Bluetooth speaker
+     ▲
+  librespot (Spotify Connect: "Pi TV")
+```
+
+| Part | What it does | Runs as |
+|---|---|---|
+| **mpv** | the player: owns the screen, decodes, draws subtitles and the menu | `mpv.service` |
+| **tvd** | everything else: API, page, remote, menu, downloads, memory of what was watched | `tvd.service` |
+| **PipeWire + WirePlumber** | mixes and routes sound | user session of `alarm` |
+| **librespot** | makes the box a Spotify Connect speaker | `librespot.service` |
+| **cage + seatd** | a one-window display server for apps, only while one is open | unit `tv-app` |
+| **iwd** | Wi-Fi, with its own DHCP | `iwd.service` |
+| **the page** | the phone remote, one static HTML file | served by tvd |
+
+Two decisions carry most of the design:
+
+- **mpv and tvd are separate services.** Either can restart alone. A new tvd version does not stop a film,
+  and a restarted mpv gets its film back from tvd, at its place.
+- **mpv draws straight to the screen** (DRM/KMS). There is no desktop, X or Wayland under it. That saves
+  memory, and nothing else can appear on the TV.
+
+## 3. Hardware
+
+- **Raspberry Pi 5, 1 GB.** Four Cortex-A76 cores at 2.4 GHz.
+- **One USB 3 stick** (Lexar, 128 GB) in a blue port. There is no SD card; the Pi boots from the stick.
+- **A Samsung TV on HDMI**, on either port of the Pi:
+
+  | Port | Sound card | CEC device |
+  |---|---|---|
+  | HDMI-A-1 (next to the power plug) | `vc4hdmi0` | `/dev/cec0` |
+  | HDMI-A-2 | `vc4hdmi1` | `/dev/cec1` |
+
+  The display device is `/dev/dri/card1` for both (`card0` is the 3D unit). tvd and PipeWire find the port.
+- Optional: a Bluetooth speaker (JBL), plug-in USB disks.
+
+Facts of this hardware that shape the software:
+
+- The Pi 5 decodes **only HEVC (H.265)** in hardware: about 7 % of one core for 1080p. H.264 is decoded by
+  the processor, which is fine at 1080p. 4K is avoided. The ranking of sources prefers HEVC for that reason.
+- The hardware decoder needs a patched FFmpeg (`ffmpeg-rpi`), and memory reserved for it
+  (`cma-320` in `config.txt`).
+- The stick reads 170 MB/s in large pieces, but each small read takes 1 ms. A start is thousands of small
+  reads, so the start is organised around that (section 5).
+- A Pi has no clock battery. The time is wrong until the network gives it.
+- A loose power plug is a power cut. All state files are written so that they survive one.
+
+## 4. The operating system
+
+Arch Linux ARM (64-bit), kernel `linux-rpi` with 4 kB pages. F2FS needs its block size to be the page
+size, so the 16k kernel cannot mount this stick.
+
+**The stick has two partitions:**
+
+| Partition | Label | Type | Holds |
+|---|---|---|---|
+| 1, 512 MB | `TVBOOT` | FAT | firmware files, kernel, `config.txt`, `cmdline.txt` → `/boot` |
+| 2, the rest | `tvroot` | F2FS | the system **and** the films → `/` |
+
+System and films share one filesystem on purpose: a finished download is *hard-linked* into the
+library. It has two names and takes its space once.
+
+**Pinned packages** (`IgnorePkg`): `linux-rpi` and `ffmpeg-rpi`. An upgrade of either means testing hardware
+decoding again, and rebuilding mpv for `ffmpeg-rpi` ([`docs/pi/scripts/build-mpv.sh`](docs/pi/scripts/build-mpv.sh)):
+the packaged mpv links another FFmpeg and cannot reach the decoder. Installing a package is always a
+full `pacman -Syu`.
+
+**What tvd's user may do.** Everything runs as `alarm`, in the groups for video, sound, input and seat.
+tvd uses `sudo` without a password for the few root jobs: restart mpv, re-read the TV, switch consoles,
+mount disks, power.
+
+**System settings** (`pi/systemd/`, installed by `deploy.sh`):
+
+| File | Does |
+|---|---|
+| `mpv.service`, `tvd.service`, `librespot.service` | the services |
+| `tv.slice` | their common memory limits (section 24) |
+| `tv-preload.service`, `92-tv-stick.rules`, `tv-stick-check.service` | the fast start (section 5) |
+| `90-tv-disks.rules` | mounts plug-in disks (section 18) |
+| `91-tv-uinput.rules`, `tv-modules.conf` | tvd's virtual keyboard for apps |
+| `sysctl-tv.conf`, `zram-tv.conf` | memory reserve; compressed swap in RAM |
+| `logind-tv.conf` | no login prompts on other consoles |
+| `tv.tmpfiles` | makes `/run/tv` for mpv's socket |
+
+[`docs/pi/scripts/provision.sh`](docs/pi/scripts/provision.sh) sets up a fresh system: packages, groups, sound, Bluetooth, Wi-Fi.
+
+## 5. From power-on to the menu
+
+The aim is the shortest time until the remote works. Measured on this box, with the TV off:
+
+| Step | Done after |
+|---|---|
+| Firmware, before it reads the stick | 6.3 s (12.0 s after connecting the power, see below) |
+| Firmware hands over to Linux | 9.0 s |
+| *Linux starts to count here* | *0 s* |
+| systemd runs from the stick | 4.3 s |
+| mpv runs | 8.0 s |
+| **tvd answers: remote and menu work** | **9.5 to 10.6 s** |
+| Sound system ready | 11 to 12.5 s |
+| Wi-Fi connected | 13.1 s |
+| **The phone page answers** | **13.6 s** |
+
+From the restart command to an answering phone page: 25 s.
+
+### How the time is saved
+
+The limit is the stick, not the processor. tvd's own work at its start is 0.7 s; the rest is waiting for
+small reads, and every other program that reads at the same moment makes that longer.
+
+1. **No start system (initramfs).** The drivers for the stick and for F2FS are built into the kernel, so it
+   mounts the stick itself. `config.txt` names no initramfs, and `cmdline.txt` finds the stick by partition
+   number (`root=PARTUUID=…`), because labels need an initramfs.
+2. **No waiting for the stick.** `usb-storage.delay_use=0` removes the kernel's pause of one second.
+3. **Quiet.** No serial console and few messages (`quiet loglevel=3`). Each line on a serial console holds the kernel up.
+4. **Order.** tvd is `Type=notify`: it reports when it answers. Bluetooth, Spotify and the user session with
+   PipeWire start only then (`Before=` in `tvd.service`). tvd waits for no network; it looks for its address
+   every second until it has one.
+5. **One go.** `tv-preload.service` reads the parts of the files that tvd and mpv need, before they ask for them.
+   60 s after each start, `boot-files` learns the list again: it asks the kernel which parts of the files of the two
+   running programs are in memory (`mincore`) and writes them to `/var/lib/tv-preload` as `offset length size path`.
+   A part stays on the list while its file keeps its size, because a start with the TV off never loads mpv's
+   graphics libraries.
+6. **Small read-ahead.** `92-tv-stick.rules` sets it to 128 kB. The kernel picks 2 MB for this stick, and then
+   reads twice as much for the same start.
+7. **Compiled Python.** tvd runs as a module (`python3 -m tvd`), so Python keeps the compiled file.
+
+### If the stick has an error
+
+A mounted stick cannot be checked, and without an initramfs it is mounted from the beginning. So there are two ways
+to start:
+
+| | Normal start | Repair start |
+|---|---|---|
+| Firmware reads | `config.txt` | `tryboot.txt` |
+| Kernel line | `cmdline.txt` (`root=PARTUUID=…`) | `cmdline-repair.txt` (`root=LABEL=tvroot … fsck.repair=preen`) |
+| Initramfs | none | `initramfs-linux.img`: checks the stick, then mounts it |
+
+F2FS notes an error in its checkpoint. `tv-stick-check.service` looks at those flags
+(`/sys/fs/f2fs/<dev>/stat/cp_status`: `0x8` error, `0x10` needs a check) at each normal start. If one is set, it
+restarts once with `reboot "0 tryboot"`. The firmware uses `tryboot.txt` for that one start only, so the next start is
+normal again. With `preen`, the check reads the whole stick (70 s with 77 GB on it) only if there is an error.
+
+By hand: `sudo systemctl reboot --reboot-argument="0 tryboot"`.
+
+> A copy of the system on another stick has another `PARTUUID`. Put the new one (`lsblk -no PARTUUID`) in `/boot/cmdline.txt`,
+> or the Pi cannot find its system.
+
+### The firmware
+
+The Pi keeps its firmware settings in a chip on the board, not on the stick:
+
+```
+BOOT_UART=1                  its log goes over the slow serial line
+BOOT_ORDER=0xf461            tries SD card, then NVMe, then USB
+NET_INSTALL_AT_POWER_ON=1    offers a network installation each time the power is connected
+```
+
+The last one costs about 5.7 s at each power-on (a restart does not have it). Its own log is in memory, at the address in
+`/proc/device-tree/chosen/log`, with a time in microseconds before each line.
+
+### When the TV comes on later than the Pi
+
+mpv takes the size of the TV only at its start, and PipeWire looks for the TV's sound only at its start. A TV that is off
+gives neither. `watch_screen` in tvd therefore looks every second until the first picture, then every 5 s:
+
+- It has the kernel read the TV's data (EDID) again when that is missing or new.
+- No sound output for the TV: it restarts WirePlumber, waits for the output, and turns the sound track of a film that is on back on.
+- mpv is at another size than the TV prefers: it restarts mpv, once per TV and size. A film comes back at its place.
+- The first picture on a TV comes with a line of help for 60 s, as an idle screen is black.
+
+## 6. tvd, the program in the middle
+
+`pi/tvd.py` is one file of Python. It needs only the standard library, plus the libtorrent module. One file means that
+an agent can read all of it and change it in place, and that installing is copying.
+
+| Class or group | Job |
+|---|---|
+| `Player`, `Mpv` | play, remember, recover; the connection to mpv's socket |
+| `Catalog` | titles, episodes and sources from Stremio addons |
+| `Fetcher` | the torrent session |
+| `Cec` | the TV remote and the TV's power and input |
+| `TvMenu`, `PosterFetcher` | the menu on the TV and its pictures |
+| `Apps`, `VKeyboard` | YouTube and Web |
+| `Disks`, `Mover` | plug-in disks, and moving films to them |
+| `Bluetooth`, `audio_*`, `sink_*` | speakers and volume |
+| `AutoOff` | "shut down when downloads finish" |
+| `find_link`, `relay_*`, `album_files` | links to videos on web pages |
+| `watch_internet`, `watch_screen` | background watchers: network, TV |
+| `Api` | the HTTP server |
+
+It runs as many small threads: one per HTTP request, one that reads mpv's socket, one for the remote, one for the torrent
+session, and the watchers. Slow work never runs on the thread that reads the remote or mpv.
+
+**Item keys.** Everything playable has a key, and marks, subtitles and queues hang on it:
+
+| Key | Is |
+|---|---|
+| `file:Movies/Name (2020).mkv` | a file in the library, by its path there |
+| `file:@Disk/path/film.mkv` | a file on a plug-in disk |
+| `url:https://…` | a link |
+
+An item that is still downloading has the key that it will have in the library, so nothing changes when it is complete.
+
+**Events.** Everything that happens is one line in `state/events.ndjson`: `{"at": …, "event": "play.started", "key": …, "why": …}`.
+The names are grouped: `play.*`, `fetch.*`, `subs.*`, `cec.*`, `remote.key`, `app.*`, `disk.*`, `move.*`, `net.*`, `screen.*`, `audio.*`, `power.*`,
+`state.unreadable`, `tvd.*`. `why` says who or what caused it. The log is only added to.
+
+## 7. mpv and the picture
+
+mpv is always running, idle on a black screen, with no keys of its own. tvd tells it everything over a Unix socket
+(`/run/tv/mpv.sock`, one JSON object per line) and gets told: position, pause, duration, volume and title arrive by themselves.
+
+- **Output**: `vo=gpu`, `gpu-context=drm`. mpv has console 1.
+- **Decoding**: `hwdec=drm`: HEVC in hardware.
+- **Any TV**: the output is the size that the TV itself prefers. mpv draws at 1920x1080 on every TV
+  (`drm-draw-surface-size`), and the display hardware scales that. The menu and posters are placed in 1080p
+  coordinates, so they are right everywhere, and a 4K TV costs the board nothing extra. This TV prefers 1024x768: that is
+  its panel, stretched to a wide picture by the TV. 1024x768 *without* TV data (an empty `edid`) means that the TV has not answered.
+- **Subtitles**: large, bold and white, with a thick black outline, so that they can be read on snow.
+- **Buffers**: 64 MB ahead, 16 MB back, for the small memory.
+- **Volume** goes up to 150 %, for quiet films.
+
+## 8. Sound
+
+PipeWire is between the players and the speakers. mpv and Spotify both play into it, and it sends the sound to the TV over
+HDMI or to a paired Bluetooth speaker. The volume that you change is that of the output: for the speaker, the speaker's own.
+
+- `tv audio` lists the outputs; blue on the remote switches between TV and speaker; the page has both.
+- Pairing: put the speaker in pairing mode; the page or `tv bt scan` searches for about 20 s and lists what it finds. Then pair and connect it there.
+- PipeWire runs in the user session of `alarm`, which stays open without a login ("lingering"). WirePlumber's check that a user sits at the
+  machine is off (`80-headless-bluetooth.conf`), or Bluetooth sound would never connect.
+- Spotify: choose "Pi TV" in the Spotify app (Premium). The login comes from the phone and stays.
+- The TV takes stereo only.
+
+## 9. The TV remote (HDMI-CEC)
+
+The TV passes keys of its own remote to the Pi through the HDMI cable. The kernel turns them into input events, and tvd
+reads those. tvd is the only program that uses the CEC device.
+
+**The TV must believe that the Pi is on screen.** A Samsung sends keys only to the "active source", and answers "Not
+Available" otherwise. So tvd:
+
+- registers on the CEC line only when it is not registered yet, as registering again makes the TV forget the Pi;
+- answers the TV's questions itself (`SET_STREAM_PATH`, `ROUTING_*`, `REQUEST_ACTIVE_SOURCE`, `MENU_REQUEST`, power status);
+- keeps looking if the TV is off when it starts.
+
+If keys stop, choose the Pi's input on the TV again, or tap **Reconnect remote** on the page (`POST /cec/claim`). Playing something for a person sends "switch on"
+and "show me" to the TV; `wake: false` prevents that.
+
+**Keys while something plays**
+
+| Key | Does |
+|---|---|
+| OK, ▶, ⏸ | play or pause; hold OK for 2 s: menu |
+| ◀ ▶ | 10 s back or forward; held: 30 s, then 60 s |
+| ⏪ ⏩ | 1 minute; again within 2.5 s: 2, 4, 8, at most 10 minutes; held: 10-minute steps |
+| ▲ ▼ | volume |
+| ■, Back | stop, and keep the place |
+| 0 | back to where I was before the last jump, and forth |
+| 1 | subtitles: next, off |
+| 2 | audio language; never off |
+| 3 | information, and what is next |
+| 4 / 6 | subtitles earlier / later |
+| 5 | menu |
+| 7 / 8 | Browse / Search |
+| 9 | Pi TV ↔ the app |
+| green / yellow | speaker volume − / + |
+| red | mute |
+| blue | TV ↔ Bluetooth speaker |
+
+**Keys on the black screen**: ▲ ▼ or 5 menu, ▶ Browse, ◀ Search, a number shows Continue watching and then plays that line, 9 YouTube, OK goes on with the last film.
+
+Hold Back for 3 s anywhere: "Shut down?". The TV keeps its own volume, mute and channel keys for itself.
+
+## 10. The TV menu
+
+Everything that the phone can do, without the phone. tvd draws it, through mpv's overlay, on the black screen or over the film. Back goes
+up one level, 5 closes it, and it closes itself after 3 minutes without a key. The right side of each row shows the number key that does the same.
+
+- **Continue watching**: the last items with the time left. ■ takes one off the list; its place is kept.
+- **Search**: an on-screen keyboard, with results at the right while you type. Then sources, then Play or Download.
+- **Browse**: *Popular & new* and *By genre*: rows of posters. The rows and pictures are stored, so that they open at once and are
+  refreshed in the background.
+- **Library**: downloads on top, then the Pi's films and shows, then each plug-in disk. ■ on a film or episode opens its options: play, start
+  over, watched, skip, delete.
+- **Settings**: Wi-Fi with password entry, sound, restart, shut down, and the state of the box.
+- While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language) and **Audio**.
+
+On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
+
+Posters are made by `ffmpeg` into raw 240x360 pictures and shown as mpv overlays 1 to 14.
+
+## 11. The phone page
+
+`http://tv.lan:7676` or `http://tv.local:7676`, on the home Wi-Fi. One HTML file (`pi/index.html`) without a build step, which can be added to the home
+screen. It reads `/status` and calls the API; it keeps no state of its own.
+
+- **Home**: Continue watching, recently added, downloads.
+- **Find**: search and browse, by genre and by service.
+- **Library**: shows with the next episode, films, each plug-in disk, albums.
+- **A title**: episodes with pictures and ✓ for watched, a button that continues, sources to pick.
+- **The player**: on every page as a small bar; a tap opens seek, subtitles, audio, timing and volume.
+- **⏻**: restart, shut down, shut down when downloads finish. **🌐**: bookmarks of the Web app.
+
+A title of which something is here is drawn at once from the library. The details of the catalog come from `state/meta/` and are refreshed
+behind the page when they are older than 6 hours. Only the first visit to a new title waits for the internet.
+
+## 12. Finding something to watch
+
+**Titles** come from Stremio *addons*: plain HTTP with JSON, no key.
+
+| Addon | Gives | Setting |
+|---|---|---|
+| Cinemeta | titles, episodes, posters, search | `addons.catalog`, `addons.catalogs` |
+| a streaming catalog | rows per service (Netflix, HBO Max, Disney+, …) | `addons.catalogs` |
+| Torrentio | sources for a title | `addons.streams` |
+| OpenSubtitles v3 | subtitles | `addons.subtitles` |
+
+Every catalog in the manifests becomes a row in Browse. An addon can be replaced by any other with the same protocol. The library itself, and a pasted magnet
+link, work without any addon.
+
+**Sources are ranked** (`score_source`) for this box:
+
+- many sharers are good, on a logarithmic scale; none is bad;
+- 1080p first, then 720p; 4K is shown, but far down;
+- HEVC before H.264, as the hardware decodes it (`hwdec` in the configuration turns that around); AV1 far down;
+- Dolby Vision, HDR, remuxes, cinema recordings and foreign dubs lose points, and so do sizes that are too large or too small to be good.
+
+The list is short and numbered. A person picks. Nothing is fetched otherwise.
+
+## 13. Downloads
+
+libtorrent runs inside tvd. A *fetch* is one torrent and the files wanted from it: a film, an episode or a season.
+
+**Play or Download.** *Play* is temporary: it is deleted 6 hours after it is finished. *Download* stays in the library. `POST /fetch/<hash>/keep` turns the first into the second.
+
+**Front first.** Pieces come in order, and the first and last piece of each file early, so that it opens and can be searched.
+It is playable when 5 % of the start is here (at most 200 MB). "Play when ready" starts it by itself at that point. mpv reads
+an unfinished file through tvd (`/stream/<key>?wait=1`), which holds a read until its piece has come.
+
+**What you watch goes first.** While the film on the TV has less than 10 minutes in hand, the other downloads wait at 16 kB/s (`held`). They go on when it
+has 20 minutes. They do not wait if the film gets under 30 kB/s for a minute, as nobody shares it then.
+
+**Pause.** Each download can be held: ❚❚ on the phone, ■ in the TV's Downloads, `tv fetches pause <hash>`. That survives a restart.
+Playing it, picking it again, or the film on the TV running dry lets it go on.
+
+**Seasons.** A season pack wants each episode of that season. Samples and other seasons are left out. Single episodes can be skipped. Each
+episode goes into the library when it is whole.
+
+**When it is done**, the file is hard-linked into `library/` under a clean name. The identity was recorded with the pick, so no name has to be guessed. Then the torrent
+leaves the session: there is no seeding (`seed_ratio: 0`).
+
+**Speed.** Up to 200 peers over all downloads, 16 public trackers added to each torrent, and the router is asked to open port 6881. Uploads are limited to 10 kB/s. libtorrent
+normally counts the confirmations of received data in that limit, which would hold downloads to about 0.4 MB/s; `rate_limit_ip_overhead` is off for that reason.
+
+**Stuck.** Under 30 kB/s for 10 minutes is `stalled`: the page offers another source.
+
+**Restarts** cost seconds. libtorrent's own notes (`state/resume/`) are saved every few minutes and at the end, so nothing has to be checked again.
+
+**Delete means delete**: it ends the torrent, removes its data and the library name, and the space is free.
+
+## 14. Playing and remembering
+
+- The place is written at each pause, jump, stop and end, and every 30 s while playing. A crash costs half a minute at most.
+- Playing something again goes on 5 s before its place. Under 30 s, or in the last minute, it starts at the beginning.
+- **The queue** is the rest of the show, in the show's order and not the folder's. Another folder of videos plays in path order. The Pi's own `Movies` folder is not a playlist.
+- An episode that was open for less than 30 s does not count for "what is next".
+- **After a restart** of mpv or of the whole box, tvd reads `session.json` and puts the same item back at its place.
+- A stream that ends early is not "watched": it is noted as `play.cut_short` and tried again.
+
+## 15. Subtitles
+
+**Which one comes on.** English, else Albanian (`subtitle_langs`: `eng`, `sqi`; mpv's `slang` is the same). Your own choice for an item, a track or *off*, with its timing, is kept with its
+place. A new episode takes the last choice for that show. If the video has none in your languages, the best match is downloaded and switched on, and the one for the next
+episode is fetched ahead (`auto_subs: false` stops that).
+
+**Finding others.** *Find subtitles* searches OpenSubtitles, without a key. It shows up to 30, your languages first, and a list of every language there is. The order comes from
+the hash of the file, the release group, the source, the frame rate and the words of the name.
+
+**Repair.** People upload all sorts of files:
+
+- `tidy_srt` numbers a file again and sets the blank lines right. mpv refuses a whole file if its first number is missing.
+- `albanian_letters` gives Albanian its letters back. The service reads old Albanian files with the wrong alphabet, so *ë* arrives as *ė*, and *ç* as *ē*.
+- A file that mpv still cannot read is refused with a message, and never stops the other subtitles of that item.
+
+**Where they are.** `/media/tv/subs/<first 16 hex digits of sha1(key)>/<lang>-<id>.srt`. A file that is put there by hand as `<lang>-<name>.srt` appears under its name: `sqi-natural.srt` is
+"Albanian · natural".
+
+**Hand-made Albanian.** Some subtitles in the library are edited or translated for this household: *Home Alone* 1 and 2 (corrected in place), and *Friends* S06E10 and S06E11
+(`sqi-natural.srt`). The aim is spoken, natural Albanian: the meaning and the joke, not the English words. The form: at most two lines of about 42 characters, correct ë and ç, the timing of the
+video, no translator credits.
+
+## 16. Links, albums and streams
+
+A pasted address plays on the TV too (`POST /play {url}`, `tv play <url>`):
+
+1. A known video site, such as YouTube or Twitch: `yt-dlp` gives mpv the stream (H.264 up to 1080p).
+2. A file-sharing site that tvd knows (`FILE_HOSTS`): the video is read from the page. An album page or folder becomes a playlist, listed under *Albums*.
+3. Any other page: `sniff.js` opens it in an invisible Chromium, presses Play and takes the first video request. That runs with a memory limit of its own, and only if enough memory is free.
+
+Streams that need the page's identity go through `/relay/…` in tvd, which sends the right headers and cleans up disguised pieces. Nothing is decrypted: pages with copy protection
+find nothing. A link that expires in the middle of a film is looked up again and goes on.
+
+## 17. Apps: YouTube and Web
+
+Menu → **Apps**. **YouTube** is VacuumTube: YouTube's own TV page with an ad blocker. **Web** is any website, on a home page of its own with search, bookmarks and recent sites.
+
+**One screen, two consoles.** mpv has console 1. An app runs on console 2, in `cage`, a display server for one window, as the systemd unit `tv-app`. Switching is a console
+switch, in under 0.1 s. mpv is stopped while an app has the screen, to free its memory. A film that was on is unloaded at its place and comes back paused.
+
+**Leaving** (5, 9, or Back on the first page) freezes the app: no sound, processor or network. It continues at the same point later, and is closed after 30 minutes without use.
+
+**The remote in an app.** tvd takes the remote for itself and types into the app through a virtual keyboard. Colour keys stay volume, mute and speaker.
+
+**Web** (`pi/webapp/`, on VacuumTube's Electron): sites get their phone version at 1.5 times the size. The arrows move between links, and OK is a real mouse click. A text field opens an on-screen keyboard. `sites/<domain>.js`,
+`.css` and `.json` adapt single sites. Ads and trackers are filtered. Pop-ups and notifications are refused. Sites with copy protection do not play.
+
+**An app that fills the memory** is ended before it can block the box: section 24.
+
+## 18. Plug-in disks
+
+A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, started by udev), and is a library of its own while it is in. Its films and places come back with it.
+
+- *Move to <disk>* copies a film, reads the copy back, compares the checksum, and only then deletes the original.
+- **Eject** it on the page before you pull it out.
+- The Pi's own stick is never treated as such a disk.
+
+## 19. The same TV on a computer
+
+`python3 pi/pc.py` runs this TV on a Linux computer that has the stick in it. It is for when the TV is elsewhere, and to let downloads go on.
+
+- **The same program.** It loads `tvd.py` and starts its parts on `127.0.0.1:7677` with the stick's `media/tv`. The page opens in a window of its own (Chrome, `--app`), and films in an mpv window. The
+  mouse works as in any player.
+- **The same places.** A film goes on where it was on the TV, and the other way round.
+- **One window.** A second start brings the first one to the front.
+- `--install` adds it to the applications menu and opens it when the stick is plugged in (`pi-tv.service`, a user unit that is tied to the stick).
+- Without a stick, it opens the page of the Pi itself.
+
+**The Pi must never fail because of the computer:**
+
+- What only holds for a computer is not saved on the stick (`keep_for_the_pi`): no playing session, as the Pi would start that film at its next start, and no volume.
+- Subtitle paths are read relative to `media/tv`, as the stick is mounted elsewhere.
+- Parts that need the box are off: remote, Wi-Fi switching, apps, power.
+- Closing the window saves everything and unmounts the stick; unfinished downloads go on at the next start, here or on the Pi. The boot partition, which the desktop mounts too, is released at once.
+
+**Pulling the stick out while it is open** is survivable. What was written is on the stick within 4 s. Both windows stay. mpv reads far ahead, up to 4 GB, so a film often plays to its end from memory. `pc.py` starts itself
+again into a waiting state, keeps the place on the computer, and goes on when the stick is back. If the film was watched on the Pi since, the newer place wins.
+
+## 20. Network
+
+- **Wi-Fi** by `iwd`, which also does DHCP. Two networks are saved. The 5 GHz one does not connect by itself, as it is slow behind the TV.
+- **If the Wi-Fi has no internet** for 2 minutes, tvd moves to another saved network that has.
+- **Addresses**: `tv.lan`, `tv.local` and the number. tvd shows the number on the TV when it changes.
+- **Where tvd listens**: this machine itself, the Wi-Fi, and ZeroTier if present (`bind`), on port 7676. It looks for new addresses every 10 s.
+- **Cable**: the port exists as `end0`, and gets an address by `systemd-networkd`. See section 28.
+- The time comes from the network at each start.
+
+## 21. Data on disk
+
+```
+/media/tv/
+  library/Movies/…              films
+  library/Shows/<Name>/Season N/  episodes
+  fetch/<hash>/                 torrent data (the library's files are hard links to it)
+  subs/<16 hex>/                downloaded and hand-made subtitles
+  thumbs/                       pictures from videos
+  disks/<label>/                plug-in disks
+  state/
+    config.json                 settings
+    marks.json                  key → place, duration, finished, subtitle choice
+    session.json                what is on, and the queue
+    fetches.json                downloads: identity, files, why
+    idents.json, library-ids.json   which title a file is
+    last-sources.json, last-subs.json   the last numbered lists
+    continue-hidden.json, albums.json, net.json
+    browse*.json, meta/, posters/   stored catalog pages, details, pictures
+    resume/<hash>.fastresume    libtorrent's notes
+    events.ndjson               the log
+    broken/                     state files that could not be read
+```
+
+**Written to survive a power cut.** `write_durable` writes a new file, forces it to the stick, renames it, forces the folder too, and keeps the last version as `.bak`. `read_json` takes the newest copy
+that can be read, and moves a broken one to `broken/`.
+
+**Settings** (`config.json`; all have a default):
+
+| Setting | Default | Is |
+|---|---|---|
+| `hwdec` | `true` | prefer HEVC sources |
+| `bind` | loopback, `wlan0`, `eth0`, `zt*` | where to listen: interface names |
+| `cec` | `auto` | which CEC device |
+| `connections` | 200 | peers over all downloads |
+| `upload_kbps` | 10 | upload limit in kB/s |
+| `seed_ratio` | 0 | stop sharing after this ratio |
+| `port_forwarding` | `true` | ask the router for a port |
+| `stream_keep_hours` | 6 | how long a finished *Play* stays |
+| `subtitle_langs` | `["eng", "sqi"]` | subtitle languages, in order |
+| `auto_subs` | `true` | download subtitles by itself |
+| `idle_standby_minutes` | 0 | TV to standby when idle; 0 = never |
+| `apps`, `addons` | | apps with their memory limit; catalogs and sources |
+
+**The code** is in `/opt/tv` on the stick, a copy of `pi/`.
+
+## 22. The HTTP API
+
+Port 7676, JSON. There is no login (section 25).
+
+| Request | Does |
+|---|---|
+| `GET /status` | everything: session, downloads, continue, moves, disk, health |
+| `GET /events?since=&event=` | the log (`since`: a time, or `30m`, `3h`, `2d`) |
+| `GET /find?q=` · `/discover?genre=` · `/genres` | search and browse |
+| `GET /title/<id>` | details, episodes, what is here |
+| `GET /sources/<id>?s=&e=` · `&pack=1` | ranked sources; season packs |
+| `GET /library` · `/shows` · `/shelves` · `/albums` | what is here |
+| `GET /thumb/<key>` | poster, or a picture from the video |
+| `GET /stream/<key>` | the video, for other devices |
+| `POST /play {key \| path \| url, start?, wake?}` | on the TV |
+| `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |
+| `GET /tracks` · `/subs?key=&lang=` · `POST /subs {n}` | subtitle and audio tracks; search; install |
+| `POST /mark/<key> {watched}` · `DELETE /mark/<key>` | watched; forget the place |
+| `POST /fetch {source, identity \| n \| magnet, keep?, play?}` | start a download |
+| `GET /fetches` · `DELETE /fetch/<hash>` | list; delete |
+| `POST /fetch/<hash>/keep` · `/pause {paused}` · `/skip {episode, skip}` | keep; hold; leave an episode out |
+| `DELETE /item/<key>` | delete from the library |
+| `POST /move {keys, disk}` · `DELETE /move/<id>` · `POST /disk/<label>/eject` | plug-in disks |
+| `GET /audio` · `POST /audio {output}` · `/audio/volume` | sound outputs |
+| `POST /bluetooth/scan` · `/pair` · `/connect` · `/disconnect` | speakers |
+| `GET /apps` · `POST /apps/<id>` · `/apps/leave` · `DELETE /apps` | apps |
+| `GET /web` · `POST /web` · `/web/open {url}` | bookmarks of the Web app |
+| `POST /cec/claim` | reconnect the remote |
+| `POST /power {action}` | `off`, `reboot`, `after-downloads` |
+
+`/status` is built so that one request is enough to understand the state. `health` has mpv, the remote, internet, temperature, low voltage and free memory.
+
+## 23. The command line
+
+`tv` on the box (`/opt/tv/tv`). Every command prints JSON; `tv help` lists all.
+
+```
+tv status                          the whole state
+tv events --since 1d               what happened
+tv find "severance"                search
+tv sources <id> -s 2 -e 3          numbered sources
+tv grab 1  |  tv stream 1          download  |  play without keeping
+tv fetches [pause|resume <hash>]   downloads
+tv play enola                      play by name, from its place
+tv pause | seek +30 | next | stop
+tv subs [lang]  ·  tv subs get 2   find and take a subtitle
+tv audio  ·  tv bt scan            sound
+tv rm <key>                        delete
+```
+
+`tv play --no-wake …` does not touch the TV's power or input: use that for tests.
+
+## 24. Memory, overload and failures
+
+1 GB is enough if nothing can take all of it.
+
+- **`tv.slice`** (mpv and tvd) is slowed down above 850 MB, not killed: a stutter is better than a dead film. tvd has a hard limit of 600 MB, and 100 MB that nobody can take from it, so that the remote always works.
+- **Swap is compressed RAM** (zram, zstd, as large as the RAM), and is used early (`swappiness 180`): moving idle memory there is cheaper than reading program code from the stick again.
+- **16 MB stay free** for the kernel, or the Wi-Fi driver cannot receive.
+- **An app** gets 700 MB. tvd ends it when the box waits for memory for more than a quarter of the time, or when memory or swap runs out. If an app does not answer, 5 ends it.
+- **The invisible Chromium** for links gets 480 MB and no swap, and starts only with 380 MB free.
+
+| What fails | What happens |
+|---|---|
+| mpv | systemd restarts it in 1 s; the film comes back at its place |
+| tvd | the film plays on; tvd restarts in 2 s and connects again |
+| power | at the next start: the same film, at most 30 s back |
+| a state file | the last good copy is used |
+| the stick has an error | one repair start (section 5) |
+| Wi-Fi without internet | another saved network |
+| TV off at the start | picture, sound and remote are found when it comes on |
+| a download without sharers | marked as stuck, another source offered |
+
+## 25. Security
+
+**Everyone on the home Wi-Fi may use the TV.** That is the intention: whoever has the Wi-Fi password belongs to the household. So the page has no login or PIN.
+
+- tvd listens only on named interfaces, never on "all". The router does not forward the page to the internet.
+- Deleting is confined to `/media/tv` by its real path, whoever asks.
+- Subtitles are only loaded from the subtitle addon's own servers.
+- Websites run in the app's own profile, without pop-ups, and cannot leave their site.
+- On a computer, the page answers only that computer.
+- `ssh` accepts keys only: no passwords, no root.
+
+## 26. Deploying and testing
+
+**Deploy**: `pi/deploy.sh <host>` copies `pi/` to `/opt/tv`, installs the system files, and restarts only what changed: tvd if `tvd.py` or its unit changed, mpv only if its
+settings changed *and* nothing is on. The page and the command line are read at each use, and need no restart. `npm install --omit=peer` in `pi/webapp/` first, for the ad filter.
+
+**With the stick in a computer**, the same files can be copied to `opt/tv` on it.
+
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent and ffmpeg. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Four parts run side by side, and each can run alone:
+
+| Part | Proves |
+|---|---|
+| `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
+| `priority` | the watched film goes first; the others go on later |
+| `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
+| `subs` | damaged files are repaired; a bad file does not stop the others |
+
+**Measure a start**: `systemd-analyze`, and `journalctl -b -o short-monotonic -u tvd -u mpv`. The firmware's part is only in its own log (section 5).
+
+**Try a change to the start safely**: put it in `tryboot.txt` and restart with `"0 tryboot"`. If it fails, connect the power again, and the Pi starts as before. If a normal start fails, put the stick in a computer and correct `config.txt` or `cmdline.txt`
+on `TVBOOT`.
+
+## 27. Working on the box: house rules
+
+- Do not switch the TV on or over unless a person asked.
+- Do not move anyone's place in a film. If a test did, put it back.
+- No torrent without a person's explicit pick, and the reason goes into the log.
+- Do not interrupt what plays: restart nothing while someone watches.
+- Delete only through `tv rm` or the page.
+- Leave the volume where it was.
+- Do not run `cec-ctl --playback` by hand: the TV forgets the Pi.
+- Packages: full upgrades only; the pinned ones stay.
+
+## 28. Known limits and open points
+
+**Start**
+- The firmware's network-install offer costs about 5.7 s at each power-on. Turning it off, and trying USB first, means writing new settings to the chip on the board.
+- The rest is mostly the stick. An SSD or NVMe disk answers small reads many times faster.
+
+**Network cable**
+- The port is called `end0`, but `bind` lists `eth0`: the phone page does not answer over the cable.
+- With both connected, the Wi-Fi is used first (route metric 303 against 1024).
+
+**Not tried on the real devices yet**
+- The present start with the TV switched on, or switched on later.
+- 200 connections on this Wi-Fi, and the download speed on the Pi.
+- Really pulling the stick out of the computer in the middle of a film, and the window opening by itself.
+
+**By design**
+- No 4K, no Dolby Vision, no surround sound, no copy-protected streams.
+- One TV, one film at a time. Two screens can share an unfinished download only near the same place.
+- Old backups of the start files (`*.bak*`) are on `TVBOOT`; the system does not use them.
+
+## 29. Glossary
+
+| Word | Means |
+|---|---|
+| **CEC** | the wire in HDMI for remote keys, power and input switching |
+| **DRM/KMS** | the kernel's way to show a picture without a desktop |
+| **EDID** | the data with which a TV describes itself: sizes, sound |
+| **F2FS** | a filesystem made for flash memory |
+| **Fetch** | one torrent and the files wanted from it |
+| **Hard link** | a second name for the same file, without a second copy |
+| **Initramfs** | a small start system in memory, used here only for repairs |
+| **IPC** | how tvd talks to mpv: JSON over a local socket |
+| **Item, key** | something playable, and its name in the system |
+| **Mark** | the remembered place and choices for one item |
+| **Read-ahead** | how much more than asked the kernel reads |
+| **tryboot** | the firmware's "use the other settings for one start" |
+| **zram** | swap space in compressed RAM |
