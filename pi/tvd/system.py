@@ -234,8 +234,8 @@ class Sleep:
         if self.why == "idle" and self.until and self.quiet == t:
             self._count(0, None)                 # something goes on again
         if self.idle and not self.until and t - self.quiet > self.idle - self.LAST:
-            if sounding():
-                self.quiet = t
+            if sounding() or box.player.no_tv():
+                self.quiet = t                   # music, or the TV is off already
             else:
                 self._count(t + self.LAST, "idle")
         left = self.until - t

@@ -376,7 +376,10 @@ def check_sleep(b):
     with open(f"{b.root}/pcm0", "w") as f:
         f.write("closed\n")
     until(off, 9)
-    on(), z.idle and time.sleep(7)
+    told.clear(), setattr(b.box, "screen", lambda: None), time.sleep(7)
+    assert not off() and not z.until, "the TV is off already"
+    b.box.screen = None
+    on(), time.sleep(7)
     assert not off(), "a film is on"
     b.player.session.update(state="paused", paused=True)
     until(off, 9)
