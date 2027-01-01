@@ -3,7 +3,7 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|priority|screen|subs|web]     all at once by default"""
+  python3 pi/test_tvd.py [black|downloads|priority|screen|setup|subs|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote
@@ -28,8 +28,8 @@ class Box:
         self.sent, self.conn, self.refuse = [], None, "\0"             # what it was told; files it can't read
         os.environ.update(TV_ROOT=self.root, TV_MPV_SOCK=f"{self.root}/mpv.sock")
         sys.path.insert(0, HERE)
-        names = ("base", "fetcher", "library", "main", "menu", "network", "player", "qr", "screen", "server", "subs")
-        self.base, self.fetcher, self.library, self.main, self.menus, self.network, self.players, self.qr, self.screen, self.server, self.subs = (
+        names = ("base", "fetcher", "hotspot", "library", "main", "menu", "network", "player", "qr", "screen", "server", "subs")
+        self.base, self.fetcher, self.hotspots, self.library, self.main, self.menus, self.network, self.players, self.qr, self.screen, self.server, self.subs = (
             importlib.import_module(f"tvd.{n}") for n in names)
         self.box = self.base.box
         self.fetcher.TRACKERS = []
@@ -371,21 +371,29 @@ def check_web(b):
     print("web: one connection, compressed, ranges, live news, strangers kept out")
 
 
+def on_tv(b):
+    """What the QR code's overlay on the TV says now, as it was sent; None without one."""
+    now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == 62), None)
+    return None if not now or now[2] == "none" else now[3]
+
+
+def scan(b):
+    """The TV painted, and given to a QR reader: what a phone gets from it. "" without a code, None with nothing there."""
+    if not (now := on_tv(b)):
+        return None
+    tv = [bytearray(1920) for _ in range(1080)]
+    for grey, path in re.findall(r"1c&H(..)\1{2}&\\p1}([^{]*)", now):
+        for x0, y0, x1, y1 in re.findall(r"m (\d+) (\d+) l \d+ \d+ (\d+) (\d+)", path):
+            for y in range(int(y0), int(y1)):
+                tv[y][int(x0):int(x1)] = bytes([int(grey, 16)]) * (int(x1) - int(x0))
+    with open(f"{b.root}/tv.pgm", "wb") as f:
+        f.write(b"P5 1920 1080 255\n" + b"".join(tv))
+    return subprocess.run(["zbarimg", "-q", "--raw", f.name], capture_output=True, text=True).stdout.strip()
+
+
 def check_black(b):
     """On the black screen, and over a long pause: the page's address as a QR code, read here as a phone reads it."""
-    def scanned():
-        """What's on the TV now, painted and given to a QR reader."""
-        now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == 62), None)
-        if not now or now[2] == "none":
-            return None
-        tv = [bytearray(1920) for _ in range(1080)]
-        for grey, path in re.findall(r"1c&H(..)\1{2}&\\p1}([^{]*)", now[3]):
-            for x0, y0, x1, y1 in re.findall(r"m (\d+) (\d+) l \d+ \d+ (\d+) (\d+)", path):
-                for y in range(int(y0), int(y1)):
-                    tv[y][int(x0):int(x1)] = bytes([int(grey, 16)]) * (int(x1) - int(x0))
-        with open(f"{b.root}/tv.pgm", "wb") as f:
-            f.write(b"P5 1920 1080 255\n" + b"".join(tv))
-        return subprocess.run(["zbarimg", "-q", "--raw", f.name], capture_output=True, text=True).stdout.strip()
+    scanned = lambda: scan(b)
 
     def moves_to(ip, port=""):
         b.network.addresses = lambda patterns: {"127.0.0.1": ip_network("127.0.0.0/8"), ip: ip_network(f"{ip}/24", strict=False)} if ip else {}
@@ -439,7 +447,140 @@ def check_black(b):
     print("black: the code leads to the page, follows the address, makes way for the menu and a film, and comes back in a long pause")
 
 
-CHECKS = {"web": check_web, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
+class Iwd:
+    """Stands in for iwd and the radio: one mode at a time; what's saved are files, as with iwd."""
+    def __init__(self, b, air):
+        self.b, self.air, self.mode, self.on, self.files, self.log = b, air, "station", None, {}, []
+        b.network.run = self.run
+        b.network.sudo = self.sudo
+
+    def moved(self):
+        self.b.network.announce_address(["wlan0"], "")
+
+    def run(self, *cmd, timeout=15):
+        self.log.append(" ".join(cmd))
+        if cmd[:2] == ("ip", "-j"):
+            ip = self.b.network.OWN_IP if self.mode == "ap" else "192.168.5.20" if self.on else None
+            return json.dumps([{"ifname": "wlan0", "addr_info": [{"family": "inet", "local": ip, "prefixlen": 24}] if ip else []}])
+        known = [f[:-4] for f in self.files if f.endswith(".psk")]
+        what, *args = cmd[3:]                                                   # sudo -n iwctl …
+        if what == "known-networks":
+            if args[-1] == "forget":
+                self.files.pop(args[0] + ".psk", None)
+            return "".join(f"  {n}             psk          Jan  1,  9:14 AM\n" for n in known)
+        if what == "device":
+            if "set-property" in args and args[-1] != self.mode:
+                self.mode, self.on = args[-1], None
+                if self.mode == "station":                                      # a saved one in range is taken by itself
+                    self.on = next((n for n in known if self.opens(n)), None)
+                self.moved()
+            return f"         *  Mode                  {self.mode}   \n"
+        if what == "ap":
+            assert self.mode == "ap" or args[1] in ("show", "stop"), "no access point in station mode"
+            return "            Started               yes  \n" if self.mode == "ap" else ""
+        if args[1] in ("scan", "get-networks", "connect") and self.mode != "station":
+            return "No station on device: 'wlan0'\n"
+        if args[1] == "get-networks":
+            return "".join(f"  {'>' if n == self.on else ' '}   {n}             psk      ****  \n" for n in self.air)
+        if args[1] == "connect" and self.opens(args[2]):
+            self.on = args[2]
+            self.moved()
+        return f"            Connected network     {self.on}   \n" if args[1] == "show" and self.on else ""
+
+    def opens(self, name):
+        return name in self.air and f"Passphrase={self.air[name]}\n" in self.files.get(name + ".psk", "")
+
+    def sudo(self, *cmd, stdin=None):
+        self.log.append(" ".join(cmd))
+        path = cmd[-1].removeprefix("/var/lib/iwd/")
+        if cmd[0] == "install":
+            self.files[path] = stdin
+        return subprocess.CompletedProcess(cmd, 0, self.files.get(path, "") if cmd[0] == "cat" else "")
+
+
+def check_setup(b):
+    """A new place, where the Pi knows no Wi-Fi: from the black screen to the household's Wi-Fi, by phone."""
+    hot = b.hotspots
+    hot.MAC = f"{b.root}/mac"
+    with open(hot.MAC, "w") as f:
+        f.write("88:a2:9e:12:ab:cd\n")
+    hot.Hotspot.AFTER, hot.Hotspot.AGAIN, h = 2, 5, hot.Hotspot()
+    hot.wifi_scan = lambda: time.sleep(0.3)
+    film = f"{b.base.LIB}/Movies/On (2021).mkv"
+    os.makedirs(os.path.dirname(film)), open(film, "wb").close()
+    b.box.hotspot, iwd = h, Iwd(b, {"Home": r"right\\one", "Neighbour": "?"})
+    iwd.files["Home.psk"] = old = "[IPv4]\nSendHostname=true\n\n[Security]\nPassphrase=the one before\n\n[Settings]\nAutoConnect=true\n"       # the router has a new password
+    for fn in (h.watch, lambda: b.qr.watch_idle(b.player)):
+        threading.Thread(target=fn, daemon=True).start()
+
+    codes = lambda: sorted((scan(b) or "").split("\n"))                          # two at once: join, and open
+    until(lambda: len(codes()) == 2, 12)
+    page, join = codes() if codes()[0].startswith("http") else codes()[::-1]
+    name, password = re.fullmatch(r"WIFI:T:WPA;S:(.+);P:([a-zA-Z]{12,});;", join).groups()
+    assert name == "WLAN-12ABCD" and f"Passphrase={password}\n" in iwd.files[f"ap/{name}.ap"]
+    assert name in on_tv(b) and password in on_tv(b), "a phone that can't scan needs them to read"
+    assert page == "http://10.77.0.1"
+    c = http.client.HTTPConnection(*b.addr, timeout=5)
+
+    def get(path, host="10.77.0.1"):
+        c.close()
+        c.request("GET", path, headers={"Host": host})
+        r = c.getresponse()
+        return r.status, r.getheader("Location"), r.read()
+    assert get("/generate_204", "connectivitycheck.gstatic.com")[:2] == (302, "http://10.77.0.1/"), "the phone thinks it has internet"
+    assert b"Wi-Fi for the TV" in get("/")[2]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+        free.bind(("127.0.0.1", 0))
+        dns = free.getsockname()
+    threading.Thread(target=hot.names, args=(dns,), daemon=True).start()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(3)
+        time.sleep(0.2)
+        for junk in (b"", b"\0" * 5, b"\xff" * 40):
+            s.sendto(junk, dns)
+        for kind, end in ((1, socket.inet_aton("10.77.0.1")), (28, bytes([0, kind := 28, 0, 1]))):
+            s.sendto(b"\x12\x34\1\0\0\1\0\0\0\0\0\0\7captive\5apple\3com\0" + bytes([0, kind, 0, 1]), dns)
+            a = s.recv(500)
+            assert a[:2] == b"\x12\x34" and a.endswith(end) and a[7] == (kind == 1), a
+
+    seen = b.call("GET", "/setup")[1]
+    assert [(n["name"], n["known"]) for n in seen["networks"]] == [("Home", True), ("Neighbour", False)], seen
+    assert b.call("POST", "/setup", {"name": "Home", "password": "short"})[0] == 400
+    assert b.call("POST", "/setup", {"name": "Home", "password": "the wrong one"})[0] == 200
+    until(lambda: scan(b) == "" and "Joining Home" in on_tv(b), 3)
+    until(lambda: h.stage == "on", 40)
+    until(lambda: join in codes() and "Couldn't join Home" in on_tv(b), 3)
+    assert iwd.files["Home.psk"] == old, "a typing mistake cost the password that was saved"
+    assert "Couldn't join" in b.call("GET", "/setup")[1]["error"]
+    b.call("POST", "/setup", {"name": "Home", "password": r"right\one"})
+    until(lambda: scan(b) == "http://192.168.5.20", 20)
+    new = iwd.files["Home.psk"]
+    assert "SendHostname=true" in new and "AutoConnect=true" in new and "the one before" not in new, "the other settings of that Wi-Fi are lost"
+    assert h.stage is None and get("/generate_204")[0] == 404 and b"/live" in get("/")[2]
+    assert not any(w in line for line in iwd.log for w in ("right", "the wrong one", password)), "a password on a command line: it's in the system's log"
+
+    iwd.air.pop("Home"), setattr(iwd, "on", None), iwd.moved()                   # the power was away: the router is slower than us
+    b.player.session = {"state": "playing"}
+    time.sleep(4)
+    assert h.stage is None, "the radio is taken during a film"
+    b.player.session = {"state": "stopped"}
+    until(lambda: h.stage == "on", 12)
+    iwd.air["Home"] = r"right\\one"
+    until(lambda: scan(b) == "http://192.168.5.20", 15)
+    b.menu.wifi_phone()                                                         # asked for in the menu, with Wi-Fi
+    until(lambda: join in codes(), 12)
+    b.call("POST", "/setup", {"alone": True})                                   # taken along, to a place without Wi-Fi
+    time.sleep(h.AGAIN + 2)
+    assert h.stage == "on" and "still the remote" in on_tv(b) and b"/live" in get("/")[2] and b.call("GET", "/status")[1]["alone"]
+    assert b.call("POST", "/play", {"key": "file:Movies/On (2021).mkv", "wake": False})[0] == 200 and not get("/")[2].count(b"Wi-Fi for the TV")
+    b.player.ctl("stop")
+    b.call("POST", "/setup", {"alone": False})
+    assert b"Wi-Fi for the TV" in get("/")[2]
+    until(lambda: scan(b) == "http://192.168.5.20", 20)
+    print("setup: a phone gives the TV its Wi-Fi; a mistake costs nothing; the known Wi-Fi comes back by itself; without any, the remote works")
+
+
+CHECKS = {"web": check_web, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
 SIZE_MB = {"priority": 300}
 
 if __name__ == "__main__":

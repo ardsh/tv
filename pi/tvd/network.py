@@ -3,10 +3,11 @@ import json, re, socket, subprocess, threading, time
 from fnmatch import fnmatch
 from ipaddress import ip_address, ip_network
 
-from .base import box, event, now, read_json, run, write_json
+from .base import box, event, now, read_json, run, sudo, write_json
 
 
 NET = {"ok": None}
+OWN_IP = "10.77.0.1"                                 # ours on our own Wi-Fi (hotspot.py)
 
 
 def online():
@@ -28,27 +29,69 @@ def iwctl(*args, timeout=20):
     return re.sub(r"\x1b\[[0-9;]*m", "", out)
 
 
-def wifi_networks():
-    """Networks in range, with which are saved (known) and which we're on. Names come
+def wifi_networks(in_range=True):
+    """Networks in range, with which are saved (known) and which we're on; or just all the saved ones. Names come
     from iwd itself, never from this file."""
     known = set()
     for line in iwctl("known-networks", "list").splitlines():
         m = re.match(r"^\s*(.+?)\s{2,}(psk|open|8021x|wep)\b", line)
         if m:
             known.add(m[1].strip())
+    if not in_range:
+        return [{"name": n, "known": True} for n in known]
     seen = []
     for line in iwctl("station", "wlan0", "get-networks").splitlines():
         m = re.match(r"^\s*(>)?\s*(.+?)\s{2,}(psk|open|8021x|wep)\s+(\*+)", line)
         if m:
             name = m[2].strip()
-            seen.append({"name": name, "current": bool(m[1]), "known": name in known, "signal": len(m[4])})
+            seen.append({"name": name, "current": bool(m[1]), "known": name in known, "signal": len(m[4]), "kind": m[3]})
     return seen
+
+
+def wifi_scan():
+    """Look around; wifi_networks() knows what's there now."""
+    iwctl("station", "wlan0", "scan")
+    time.sleep(4)
+
+
+def iwd_save(path, text):
+    """A file of iwd's (it sees the change by itself)."""
+    sudo("mkdir", "-p", "-m700", "/var/lib/iwd/ap")
+    sudo("install", "-m600", "/dev/stdin", f"/var/lib/iwd/{path}", stdin=text)
+
+
+def wifi_join(name, password=None):
+    """Onto this network, True once we have an address there. A password that doesn't work leaves the one that was saved."""
+    path, old = (name if re.fullmatch(r"[\w -]+", name, re.A) else "=" + name.encode().hex()) + ".psk", ""
+    for i in range(10):                          # fresh from our own Wi-Fi: nothing seen yet
+        if seen := any(n["name"] == name for n in wifi_networks()):
+            break
+        if i % 5 == 0:
+            iwctl("station", "wlan0", "scan")
+        time.sleep(1)
+    if password:
+        old = sudo("cat", f"/var/lib/iwd/{path}").stdout
+        escaped = re.sub(r"^ ", r"\\s", password.replace("\\", "\\\\"))
+        # SendHostname: the router learns our name (tv.fritz.box). What else was set for this network stays
+        rest = (re.sub(r"(?ms)^\[Security\]$.*?(?=^\[|\Z)", "", old).strip()
+                or "[IPv4]\nSendHostname=true" + ("" if seen else "\n\n[Settings]\nHidden=true"))
+        iwd_save(path, f"{rest}\n\n[Security]\nPassphrase={escaped}\n")
+        time.sleep(1)
+    for _ in range(2 if seen else 4):            # once may fail for no reason; a hidden one takes longer to find
+        iwctl("station", "wlan0", "connect", name, timeout=30)
+        for _ in range(6):
+            if wifi_name() == name and any(net.version == 4 for net in addresses(["wlan0"]).values()):
+                return True
+            time.sleep(1)
+    if password:
+        iwd_save(path, old) if old else iwctl("known-networks", name, "forget")
+    return False
 
 
 def wifi_failover():
     """The Wi-Fi we're on has no internet: try the other saved networks in range,
     strongest first, and stay on the first that has it. None do: back where we were."""
-    if box.pc:
+    if box.pc or box.hotspot and box.hotspot.stage:
         return False
     nets = wifi_networks()
     cur = next((n["name"] for n in nets if n["current"]), None)
@@ -119,7 +162,7 @@ def watch_addresses(fn):
 def announce_address(patterns, port):
     """The phone page's address, for the menu and the black screen's QR code; over a film, a line when it changes:
     on the phone's hotspot there is no tv.local, so the number on screen is the way in."""
-    lan = [a for a, net in addresses(patterns).items() if net.version == 4 and not net.is_loopback]    # Wi-Fi before a VPN
+    lan = [a for a, net in addresses(patterns).items() if net.version == 4 and not net.is_loopback and a != OWN_IP]    # Wi-Fi before a VPN
     addr, wifi = f"http://{lan[0]}{port}" if lan else None, wifi_name() if lan else None
     news = addr != NET.get("addr")
     NET.update(addr=addr, wifi=wifi)

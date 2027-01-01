@@ -145,6 +145,12 @@ journalctl -u tvd -u mpv -n 50
   10-column grid (`kb_rows`: letters 1 column, the bottom keys 2), so ▲▼ keep the column; on every keyboard (TV menu, Web's home, the one over websites) the media keys type (2026-10-29, asked — Back used to delete, a press per letter to leave): ⏪ delete (held: on), ⏩ space, ■ clear, ▶/⏸ Done, and **Back always leaves** (`KB_MEDIA`; web pages get them first via `window.__tvKbKey`); the hint line says so with ◀◀ ▶▶ (the menu font has no ⏪⏩);
   Search shows live results to the right (▶ off the right edge goes into them). Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.
+- No known Wi-Fi for 30 s on the black screen → the Pi's own (`tvd/hotspot.py`, asked 2027-01-01): `WLAN-<last 6 of the MAC>`, password in
+  `state/hotspot.json` (words, letters only, asked; not in the repo), 10.77.0.1, two QR codes on the TV, `setup.html` on the phone: join a Wi-Fi, or
+  "use the TV without" (`alone`: "/" is the remote). Looks for known networks every 3 min. One radio: `Hotspot.stage` says who has it. `DisableHT=true`
+  is needed (else `START_AP failed: -22`, tried 2027-01-01). By hand: `iwctl device wlan0 set-property Mode station`. Try it over SSH only with a
+  timer that brings the Wi-Fi back (`systemd-run --on-active=240 …`): the line is cut. To start it: `iwctl station wlan0 disconnect`, wait 30 s.
+- Wi-Fi passwords: as iwd files through stdin (`iwd_save`), never on a command line (sudo logs it).
 - Wi-Fi only: iwd joins the strongest saved network (2.4 or 5 GHz) and does DHCP itself
   (systemd-networkd's DHCP took 10+ min on this Wi-Fi — don't move it back). `<backup-wifi>` 5G has `AutoConnect=false`: slow
   behind the TV. Two driver switches (`/etc/modprobe.d/tv-wifi.conf`, from `pi/systemd/`): without channel statistics after the

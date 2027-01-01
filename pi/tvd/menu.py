@@ -3,7 +3,7 @@ import os, re, threading, time
 
 from .base import box, event, read_json, ROOT
 from .text import ep_code, fmt_size, fmt_time, LANG_NAMES, natural
-from .network import iwctl, NET, online, wifi_name, wifi_networks
+from .network import NET, online, wifi_join, wifi_name, wifi_networks, wifi_scan
 from .system import health, power
 from .disks import disk_of
 from .library import item_name, library_groups, playlist, show_dir
@@ -1047,8 +1047,8 @@ class TvMenu:
     # Wi-Fi
     def wifi_page(self):
         def page():
-            iwctl("station", "wlan0", "scan")
-            time.sleep(4)
+            box.hotspot.end()
+            wifi_scan()
             nets = wifi_networks()
             cur = next((n["name"] for n in nets if n["current"]), None)
             items = []
@@ -1056,36 +1056,41 @@ class TvMenu:
                 right = ("connected · " if n["current"] else "saved · " if n["known"] else "") + "▮" * n["signal"]
                 items.append(item(n["name"], lambda n=n: self.wifi_pick(n), right=right))
             items.append(item("Scan again", lambda: (self.pop(), self.wifi_page())))
+            items.append(item("Set up with a phone", self.wifi_phone))
             addr = NET.get("addr")
             note = (f"On {cur}" if cur else "Not connected") + (f"   ·   phone remote: {addr}" if addr and cur else "") \
                 + ("" if NET.get("ok") else "\nNo internet right now")
             return Screen("Wi-Fi", items, note=note)
         self.load("Wi-Fi", page, note="Looking for networks…")
 
+    def wifi_phone(self):
+        """Our own Wi-Fi, now: its QR code is on the black screen, or over the paused film."""
+        self.close()
+        if self.player.session.get("state") == "playing":
+            self.player.ctl("pause", True)
+        threading.Thread(target=box.hotspot.begin, args=("menu",), daemon=True, name="hotspot-begin").start()
+
     def wifi_pick(self, n):
         if n["current"]:
             return
-        if n["known"]:
+        if n["known"] or n["kind"] == "open":
             return self.wifi_connect(n["name"])
-        self.push(self.keyboard(f"Password for {n['name']}", lambda pw: (self.pop(), self.wifi_connect(n["name"], pw)),
+        self.wifi_password(n["name"])
+
+    def wifi_password(self, name):
+        self.push(self.keyboard(f"Password for {name}", lambda pw: (self.pop(), self.wifi_connect(name, pw)),
                                 note="Upper case: Shift   ·   symbols: #+="))
 
     def wifi_connect(self, name, password=None):
         def page():
-            args = (["--passphrase", password] if password else []) + ["station", "wlan0", "connect", name]
-            iwctl(*args, timeout=40)
-            for _ in range(15):
-                time.sleep(2)
-                if wifi_name() == name and online():
-                    NET["ok"] = True
-                    break
-            now_on = wifi_name()
+            wifi_join(name, password)
+            now_on, NET["ok"] = wifi_name(), online()
             event("menu.wifi", network=name, connected=now_on == name, internet=NET.get("ok"))
             if now_on != name:
-                return Screen("Wi-Fi", [item("Back", self.pop)],
+                return Screen("Wi-Fi", [item("Back", self.pop), item("Type the password", lambda: (self.pop(), self.wifi_password(name)))],
                               note=f"Couldn't join {name}" + (" — wrong password?" if password else "") + f"\nStill on {now_on or 'nothing'}")
             return Screen("Wi-Fi", [item("Done", self.close)],
-                          note=f"Connected to {name}" + ("" if online() else " — but no internet yet")
+                          note=f"Connected to {name}" + ("" if NET["ok"] else " — but no internet yet")
                           + "\nThe phone remote's address is shown on screen in a moment")
         self.load("Wi-Fi", page, note=f"Joining {name}…")
 

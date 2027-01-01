@@ -1425,6 +1425,10 @@ for (const t of ["home", "find", "library"]) {
 }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-back]")) goBack(); });
 document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-wifi]")) {                  // on the TV's own Wi-Fi: its setup page after all
+    await fetch("/setup", { method: "POST", body: '{"alone": false}' });
+    return location.reload();
+  }
   if (!e.target.closest("[data-claim]")) return;
   const r = await api("POST", "/cec/claim", {});
   if (r.ok) toast("Remote reconnected — the TV now sends its keys to the Pi");
@@ -1484,7 +1488,10 @@ function show(now) {
   const rh = h.cec && h.cec_active === false ? `<div class="tile" style="margin-top:10px;display:flex;align-items:center;gap:10px">
       <div style="flex:1;font-size:13px"><b>The TV remote may not reach the Pi</b>
         <div class="meta">Reconnect, or pick “Pi TV” in the TV's Source menu.</div></div>
-      <button data-claim style="min-height:38px;padding:4px 12px">Reconnect remote</button></div>` : "";
+      <button data-claim style="min-height:38px;padding:4px 12px">Reconnect remote</button></div>` : status.alone ? `<div class="tile" style="margin-top:10px;display:flex;align-items:center;gap:10px">
+      <div style="flex:1;font-size:13px"><b>No Wi-Fi: you are on the TV's own</b>
+        <div class="meta">The library plays. Finding and downloading need the internet.</div></div>
+      <button data-wifi style="min-height:38px;padding:4px 12px">Set up Wi-Fi</button></div>` : "";
   if ($("#remotehint").dataset.h !== rh) { $("#remotehint").dataset.h = rh; $("#remotehint").innerHTML = rh; }
   if (prev !== face(status)) {
     renderContinue();

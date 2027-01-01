@@ -9,7 +9,8 @@ from .disks import DISK
 from .files import delete_item, eject_drive
 from .library import library, library_groups, resolve
 from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
-from .server import Reply, route
+from .network import OWN_IP
+from .server import problem, Reply, route
 from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
 from .stream import send_film
 from .subs import install_sub, subs_answer, track_view
@@ -24,7 +25,9 @@ DAY = "max-age=86400"
 
 @route("GET", "/")
 def page(rq):
-    with open(f"{HERE}/index.html", "rb") as f:
+    """The remote; on the Pi's own Wi-Fi the page that gives it yours, unless there's none to give."""
+    setup = box.hotspot and box.hotspot.stage and not box.hotspot.alone
+    with open(f"{HERE}/{'setup' if setup else 'index'}.html", "rb") as f:
         return Reply(f.read(), "text/html; charset=utf-8")
 
 
@@ -486,6 +489,21 @@ def claim_remote(rq):
     return {"ok": True}
 
 
+@route("GET", "/setup")
+def setup_view(rq):
+    return box.hotspot.view()
+
+
+@route("POST", "/setup")
+def setup(rq):
+    """{name, password}: the TV joins that Wi-Fi. {alone: true}: there is none, "/" is the remote from now on; false: set up after all."""
+    if "alone" in rq.body:
+        box.hotspot.stay(bool(rq.body["alone"]))
+    else:
+        box.hotspot.join(rq.body["name"], rq.body.get("password") or "")
+    return {"ok": True}
+
+
 @route("POST", "/power")
 def power_button(rq):
     action = rq.body.get("action")
@@ -494,3 +512,11 @@ def power_button(rq):
     answer = power(action)
     box.player.say("Shutting down — press the button on the Pi to turn it back on" if action == "off" else "Restarting…", 8000)
     return answer
+
+
+@route("GET", "/{path:rest}")
+def elsewhere(rq, path):
+    """Last of all: a phone on the Pi's own Wi-Fi asks for some page of the internet. It sees that it must "sign in"."""
+    if box.hotspot and box.hotspot.stage:
+        return Reply(b"", code=302, cache="no-store", headers={"Location": f"http://{OWN_IP}/"})
+    return problem(404, "no such endpoint")

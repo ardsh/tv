@@ -14,6 +14,8 @@ Type=notify
 User=alarm
 Group=alarm
 SupplementaryGroups=video input
+# port 53 on the Pi's own Wi-Fi (tvd/hotspot.py): a phone there finds the setup page by itself
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 Slice=tv.slice
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 WorkingDirectory=/opt/tv

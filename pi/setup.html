@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0f12">
+<title>Wi-Fi for the TV</title>
+<style>
+  :root { --bg: #0e0f12; --card: #181a20; --line: #262a33; --text: #eceef2; --dim: #8b92a1; --accent: #e8a33d; --bad: #e25c5c; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 480px; padding: 20px 16px 40px; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { color: var(--dim); margin: 0 0 16px; }
+  #error { color: var(--bad); }
+  button, input { width: 100%; min-height: 50px; padding: 12px 14px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  #list button { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; text-align: left; }
+  #list b { font-weight: 600; overflow-wrap: anywhere; }
+  #list span { color: var(--dim); white-space: nowrap; }
+  form { display: grid; gap: 10px; }
+  form .go { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 700; }
+  label { display: grid; gap: 4px; color: var(--dim); font-size: 14px; }
+  label input { font-size: 16px; }
+  [hidden] { display: none !important; }
+  #remote { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 20px; }
+  #remote p { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<h1 id="title">Wi-Fi for the TV</h1>
+<p id="error" role="alert" hidden></p>
+<p id="text">Pick your Wi-Fi.</p>
+<div id="list"></div>
+<form id="form" hidden>
+  <label id="other" hidden>Name of the Wi-Fi <input id="name" maxlength="32" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+  <label id="secret">Password <input id="password" maxlength="63" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+  <button class="go">Connect the TV</button>
+  <button type="button" id="back">Back</button>
+</form>
+<div id="remote"><p>No Wi-Fi here?</p><button id="alone">Use the TV without Wi-Fi</button></div>
+<script>
+const $ = id => document.getElementById(id);
+let picked = null, sent = false, shown = "";
+
+function show(title, text) { $("title").textContent = title; $("text").textContent = text; }
+
+function home() {
+  picked = null; sent = false;
+  show("Wi-Fi for the TV", "Pick your Wi-Fi.");
+  $("list").hidden = $("remote").hidden = false; $("form").hidden = true;
+}
+
+function pick(n) {
+  picked = n;
+  $("error").hidden = $("list").hidden = true; $("form").hidden = false;
+  $("other").hidden = !!n.name; $("secret").hidden = n.kind === "open";
+  $("name").value = n.name; $("password").value = "";
+  $("password").required = !n.known && n.kind === "psk";
+  $("password").placeholder = n.known ? "empty: the one the TV knows" : "";
+  show(n.name || "Another Wi-Fi", n.kind === "open" ? "It needs no password." : "The TV needs its password once.");
+  (n.name ? $("password") : $("name")).focus();
+}
+
+function list(networks) {
+  if (JSON.stringify(networks) === shown) return;
+  shown = JSON.stringify(networks);
+  $("list").replaceChildren(...[...networks, { name: "", known: false }].map(n => {
+    const b = document.createElement("button"), name = document.createElement("b"), right = document.createElement("span");
+    name.textContent = n.name || "Another one…";
+    right.textContent = n.name ? (n.known ? "saved · " : "") + "▮".repeat(n.signal) + "▯".repeat(4 - n.signal) : "";
+    b.append(name, right);
+    b.onclick = () => pick(n);
+    return b;
+  }));
+}
+
+$("back").onclick = home;
+$("alone").onclick = async () => {                          // from now on this address is the remote
+  await fetch("/setup", { method: "POST", body: '{"alone": true}' });
+  location.replace("/");
+};
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("name").value, password = $("password").value;
+  let answer;
+  try {
+    answer = await (await fetch("/setup", { method: "POST", body: JSON.stringify({ name, password }) })).json();
+  } catch { answer = { error: "The TV didn't answer. Try again." }; }
+  if (answer.error) { $("error").textContent = answer.error; $("error").hidden = false; return; }
+  sent = true;
+  $("error").hidden = $("form").hidden = $("remote").hidden = true;
+  show("Look at the TV", `The TV joins ${name} now, and this phone loses the connection to it. When the TV is ready it shows a new code: put the phone on ${name} too, and scan it. If it can't join, this page comes back.`);
+};
+
+async function look() {                                     // the TV was away (joining) and is back: it didn't work
+  try {
+    const s = await (await fetch("/setup", { signal: AbortSignal.timeout?.(4000) })).json();
+    list(s.networks);
+    if (s.stage === "on" && sent) home();
+    if (!picked && s.error) { $("error").textContent = s.error; $("error").hidden = false; }
+  } catch { /* away */ }
+  setTimeout(look, 2000);
+}
+look();
+</script>
+</body>
+</html>

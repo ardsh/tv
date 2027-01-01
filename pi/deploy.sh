@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 HOST=${1:-tv}
 python3 -m compileall -q tvd                    # a typo stops here, not on the TV
 rsync -a --checksum --itemize-changes --delete --exclude=__pycache__ tvd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
-rsync -a --checksum --itemize-changes index.html icon.svg tv disk-mount sniff.js CLAUDE.md mpv systemd webapp "$HOST:/opt/tv/" | tee -a /tmp/tv-deploy.$$
+rsync -a --checksum --itemize-changes index.html setup.html icon.svg tv disk-mount sniff.js CLAUDE.md mpv systemd webapp "$HOST:/opt/tv/" | tee -a /tmp/tv-deploy.$$
 ssh "$HOST" 'set -e
   sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/tvd.socket /opt/tv/systemd/librespot.service /opt/tv/systemd/tv-stick-check.service /etc/systemd/system/
   sudo install -m644 /opt/tv/systemd/tv.tmpfiles /etc/tmpfiles.d/tv.conf

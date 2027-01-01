@@ -281,6 +281,7 @@ The modules are in layers. Each one imports only from those above it in this tab
 | `base` | paths, state files, the log, settings; `box` and `live` (below) |
 | `text`, `keys` | names, times, languages; key codes |
 | `network`, `system` | internet, Wi-Fi, who may talk to tvd; memory, power, `AutoOff` |
+| `hotspot` | the Pi's own Wi-Fi, where it knows no other (section 20) |
 | `disks`, `links`, `library` | plug-in disks; links to videos on web pages; what is here, by show and film |
 | `titles`, `catalog`, `subs` | which title a file is; titles and sources from Stremio addons; subtitles |
 | `files`, `fetcher` | move and delete; the torrent session |
@@ -389,7 +390,7 @@ up one level, 5 closes it, and it closes itself after 3 minutes without a key. T
   refreshed in the background.
 - **Library**: downloads on top, then the Pi's films and shows, then each plug-in disk. ■ on a film or episode opens its options: play, start
   over, watched, skip, delete.
-- **Settings**: Wi-Fi with password entry, sound, restart, shut down, and the state of the box.
+- **Settings**: Wi-Fi with password entry or set up with a phone (section 20), sound, restart, shut down, and the state of the box.
 - While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language) and **Audio**.
 
 On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
@@ -580,6 +581,26 @@ again into a waiting state, keeps the place on the computer, and goes on when th
 - **Cable**: the port exists as `end0`, and gets an address by `systemd-networkd`. See section 28.
 - The time comes from the network at each start.
 
+### A place where the Pi knows no Wi-Fi
+
+No phone can reach the page there, so the Pi makes a Wi-Fi of its own (`tvd/hotspot.py`). It comes on when the black screen has been without Wi-Fi for 30 s,
+or from the TV menu: Settings → Wi-Fi → *Set up with a phone*. The TV shows two QR codes, and the name and password as text:
+
+1. **Join this Wi-Fi.** It is called `WLAN-` and the last six digits of the Pi's network card, like many routers. Its password is made of words, without digits or symbols, and stays the same.
+2. **Open the page** (`http://10.77.0.1`). Most phones open it by themselves: the Pi answers every name with its own address, so the phone sees that it must "sign in".
+
+The page (`setup.html`) has two ways on:
+
+- **Give the TV a Wi-Fi.** Pick one from the list, or type the name of a hidden one, and type its password. The Pi has one radio, so its own Wi-Fi ends and the phone loses it; the TV says what happens.
+  It worked: the black screen shows the usual code with the new address, after about 10 s. It did not: after about 35 s the Pi's Wi-Fi is back with the reason. A password that was saved stays saved until the new one works.
+- **Use the TV without Wi-Fi.** From then on the address is the usual remote, for every phone that joins: the library, the places in films and the TV's settings work. Finding and downloading need the internet.
+  This stays until somebody picks *Set up Wi-Fi* on the page, opens Wi-Fi in the TV menu, or restarts the Pi.
+
+**It gives way to a known Wi-Fi.** After a power cut a router can start slower than the Pi. Every 3 minutes the Pi ends its own Wi-Fi and looks for the known ones, unless the setup page is open, a film is on, or the TV is used without Wi-Fi.
+
+How: `iwd` is the access point and gives the addresses (`/var/lib/iwd/ap/`); `DisableHT=true`, because the chip refuses 802.11n on 2.4 GHz there; tvd answers the names on port 53, which `tvd.service` allows it (`AmbientCapabilities`).
+Passwords go to `iwd` as files, never on a command line, which `sudo` writes to the log.
+
 ## 21. Data on disk
 
 ```
@@ -598,6 +619,7 @@ again into a waiting state, keeps the place on the computer, and goes on when th
     idents.json, library-ids.json   which title a file is
     last-sources.json, last-subs.json   the last numbered lists
     continue-hidden.json, albums.json, net.json
+    hotspot.json                the password of the Pi's own Wi-Fi
     browse*.json, meta/, posters/   stored catalog pages, details, pictures
     resume/<hash>.fastresume    libtorrent's notes
     events.ndjson               the log
@@ -655,6 +677,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /apps` · `POST /apps/<id>` · `/apps/leave` · `DELETE /apps` | apps |
 | `GET /web` · `POST /web` · `/web/open {url}` | bookmarks of the Web app |
 | `POST /cec/claim` | reconnect the remote |
+| `GET /setup` · `POST /setup {name, password}` · `{alone}` | on the Pi's own Wi-Fi: networks in range; join one; use the TV without |
 | `POST /power {action}` | `off`, `reboot`, `after-downloads` |
 
 `/status` is built so that one request is enough to understand the state. `health` has mpv, the remote, internet, temperature, low voltage and free memory.
@@ -697,6 +720,7 @@ tv rm <key>                        delete
 | a state file | the last good copy is used |
 | the stick has an error | one repair start (section 5) |
 | Wi-Fi without internet | another saved network |
+| No known Wi-Fi | the Pi's own, for setting up or for the remote alone (section 20) |
 | TV off at the start | picture, sound and remote are found when it comes on |
 | a download without sharers | marked as stuck, another source offered |
 
@@ -706,6 +730,7 @@ tv rm <key>                        delete
 
 - **Every connection is checked** (`lets_in` in `tvd/network.py`): it must arrive on a named interface (`bind`) and come from a private address or from the same network.
   An IPv6 address of the Pi is public, so the second rule keeps the internet out even if the router lets something through.
+- **The Pi's own Wi-Fi** has a password (WPA2) that only the TV shows. It leads to the Pi and nowhere else.
 - **Another website cannot use the TV** through a phone's browser: a request that changes something must come from the page itself (`Origin`).
 - Deleting is confined to `/media/tv` by its real path, whoever asks.
 - Subtitles are only loaded from the subtitle addon's own servers.
@@ -720,7 +745,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Six parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Seven parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
@@ -728,6 +753,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
+| `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
 
@@ -758,6 +784,7 @@ on `TVBOOT`.
 - With both connected, the Wi-Fi is used first (route metric 303 against 1024).
 
 **Not tried on the real devices yet**
+- A phone on the Pi's own Wi-Fi: joining it, and the page that opens by itself. The Pi's side was tried on the real chip.
 - The present start with the TV switched on, or switched on later.
 - 200 connections on this Wi-Fi, and the download speed on the Pi.
 - Really pulling the stick out of the computer in the middle of a film, and the window opening by itself.

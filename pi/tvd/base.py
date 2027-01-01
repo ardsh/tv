@@ -24,6 +24,7 @@ class Box:
     apps = None                    # Apps
     auto_off = None                # AutoOff
     mover = None                   # Mover
+    hotspot = None                 # Hotspot
     downloads_ready = threading.Event()      # the fetcher is there (or never will be)
     pc = False                     # on a computer, from the stick (pc.py): no remote, power, Wi-Fi switching
     port = 7676
@@ -166,5 +167,6 @@ def run(*cmd, timeout=15):
     return r.stdout
 
 
-def sudo(*args):
-    return subprocess.run(["sudo", "-n", *args], capture_output=True, text=True, timeout=30)
+def sudo(*args, stdin=None):
+    """As root. A secret goes in by stdin: the command line ends up in the system's log."""
+    return subprocess.run(["sudo", "-n", *args], input=stdin, capture_output=True, text=True, timeout=30)

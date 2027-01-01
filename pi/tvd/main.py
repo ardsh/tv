@@ -2,6 +2,7 @@
 import os, signal, socket, threading
 
 from .base import box, event, LIB, live, load_config, STATE
+from .hotspot import Hotspot
 from .network import announce_address, lets_in, watch_addresses, watch_internet
 from .disks import DISK
 from .catalog import Catalog
@@ -28,6 +29,7 @@ def assemble(cfg, tv=True):
         box.menu = TvMenu(box.player, box.cec)
         POSTER_Q.on_ready = box.menu.posters_landed
         box.apps = Apps(cfg, box.player, box.cec, box.menu)
+        box.hotspot = Hotspot()
 
 
 def start_downloads(cfg):
@@ -83,6 +85,7 @@ def main():
     for name, fn in {"downloads": lambda: start_downloads(cfg), "disks": DISK.loop, "net": watch_internet,
                      "address": lambda: watch_addresses(lambda: announce_address(cfg["bind"], port)),
                      "screen": lambda: watch_screen(box.player), "qr": lambda: watch_idle(box.player),
+                     "hotspot": box.hotspot.watch,
                      "browse-warm": lambda: warm_browse(TvMenu.P_COLS * 2)}.items():
         threading.Thread(target=fn, daemon=True, name=name).start()
     done.wait()

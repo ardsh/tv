@@ -740,6 +740,7 @@ class Player:
             "moves": box.mover.view() if box.mover else [],
             "health": health(self.mpv.connected.is_set() or bool(box.apps and box.apps.active), self.cec),
             "pc": box.pc,
+            "alone": bool(box.hotspot and box.hotspot.stage and box.hotspot.alone),     # no Wi-Fi here: on ours
             "app": box.apps.active if box.apps else None,
             "app_running": box.apps.running if box.apps else None,
         }
