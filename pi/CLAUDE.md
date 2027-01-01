@@ -113,7 +113,7 @@ journalctl -u tvd -u mpv -n 50
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after
   playback stops or ends the black screen shows a 20 s hint line (`Player._idle_hint`).
 - The black screen shows the phone page's address as a QR code, with the number and the Wi-Fi's name (`tvd/qr.py`, `watch_idle`:
-  overlay 62, after 1.5 s of black; not under the menu or a film). A film paused for 3 min (asked, 2027-01-01) gets a small one at the
+  overlay 62, after 1.5 s of black; not under the menu or a film). A film paused for 20 s (asked, 2027-01-01) gets a small one at the
   right edge, without words. Sizes, waits and places: `BLACK`, `PAUSED` there. It moves every 5 min: a still picture burns into some TVs.
 - Episodes from the remote: ▲/▼ while playing = volume (2026-10-26, asked: they were previous/next
   episode, which confused), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
@@ -145,11 +145,14 @@ journalctl -u tvd -u mpv -n 50
   10-column grid (`kb_rows`: letters 1 column, the bottom keys 2), so ▲▼ keep the column; on every keyboard (TV menu, Web's home, the one over websites) the media keys type (2026-10-29, asked — Back used to delete, a press per letter to leave): ⏪ delete (held: on), ⏩ space, ■ clear, ▶/⏸ Done, and **Back always leaves** (`KB_MEDIA`; web pages get them first via `window.__tvKbKey`); the hint line says so with ◀◀ ▶▶ (the menu font has no ⏪⏩);
   Search shows live results to the right (▶ off the right edge goes into them). Hold Back 3 s
   anywhere = shut-down prompt; the phone page has ⏻ too.
-- No known Wi-Fi for 30 s on the black screen → the Pi's own (`tvd/hotspot.py`, asked 2027-01-01): `WLAN-<last 6 of the MAC>`, password in
-  `state/hotspot.json` (words, letters only, asked; not in the repo), 10.77.0.1, two QR codes on the TV, `setup.html` on the phone: join a Wi-Fi, or
-  "use the TV without" (`alone`: "/" is the remote). Looks for known networks every 3 min. One radio: `Hotspot.stage` says who has it. `DisableHT=true`
+- No Wi-Fi for 5 s on the black screen → a saved one in range is joined, 5 quick tries shown on the TV (`Hotspot._known`; not one with
+  `AutoConnect=false`); none in range, or all tries failed → the Pi's own (`tvd/hotspot.py`, asked 2027-01-01): `WLAN-<last 6 of the MAC>`, password in
+  `state/hotspot.json` (words, letters only, asked; not in the repo), 203.0.113.1 (any name leads there; **not a private address**: Android then never offers "Sign in to Wi-Fi", the only window that uses this Wi-Fi with mobile data on), a QR code on the TV, `setup.html` on the phone: join a Wi-Fi, or
+  "use the TV without" (`alone`: "/" is the remote). Looks for known networks every 2 min. One radio: `Hotspot.stage` says who has it. `DisableHT=true`
   is needed (else `START_AP failed: -22`, tried 2027-01-01). By hand: `iwctl device wlan0 set-property Mode station`. Try it over SSH only with a
   timer that brings the Wi-Fi back (`systemd-run --on-active=240 …`): the line is cut. To start it: `iwctl station wlan0 disconnect`, wait 30 s.
+- The chip's first join after power-on fails in ~1 of 3 starts (`connect-failed, status: 16`, 2027-01-01: once on both bands, and the Pi's own Wi-Fi
+  came on next to the home one). iwd then ignores the access point for `[Blacklist] InitialTimeout`: 2 s in `systemd/iwd.conf` → `/etc/iwd/main.conf`.
 - Wi-Fi passwords: as iwd files through stdin (`iwd_save`), never on a command line (sudo logs it).
 - Wi-Fi only: iwd joins the strongest saved network (2.4 or 5 GHz) and does DHCP itself
   (systemd-networkd's DHCP took 10+ min on this Wi-Fi — don't move it back). `<backup-wifi>` 5G has `AutoConnect=false`: slow

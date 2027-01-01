@@ -18,6 +18,7 @@ from .sound import sink_volume
 FLUSH_EVERY = 30          # seconds between mark flushes while playing
 RESUME_BACKOFF = 5        # resume this many seconds before the mark
 FINISHED_FRACTION = 0.95  # stopping past this counts as finished
+BOOT = "/proc/sys/kernel/random/boot_id"     # another one after each start of the machine
 
 
 class Mpv:
@@ -107,6 +108,11 @@ class Player:
         self.hidden = read_json("continue-hidden.json", {})   # key -> its updatedAt when taken off Continue
         self.session = read_json("session.json", {"state": "stopped"})
         self.volume = self.session.pop("volume", 100)   # survives mpv restarts
+        with open(BOOT) as f:
+            self.boot = f.read().strip()
+        if self.session.pop("boot", None) != self.boot and self.session.get("key"):
+            # The Pi was off: a start shows the black screen with its QR code, not the film of last time (OK goes on with it)
+            self.session = {"state": "stopped", "last": self.session["key"]}
         self.last_flush = 0
         self.dirty = False
         self.loading = None            # key being loaded; suppresses stale end-file
@@ -538,7 +544,7 @@ class Player:
         self.dirty = False
 
     def _save_session(self):
-        write_json("session.json", {**self.session, "volume": self.volume})
+        write_json("session.json", {**self.session, "volume": self.volume, "boot": self.boot})
         live.changed()
 
     def on_connected(self):

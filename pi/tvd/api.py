@@ -9,7 +9,7 @@ from .disks import DISK
 from .files import delete_item, eject_drive
 from .library import library, library_groups, resolve
 from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
-from .network import OWN_IP
+from .network import OWN_NAME
 from .server import problem, Reply, route
 from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
 from .stream import send_film
@@ -27,6 +27,8 @@ DAY = "max-age=86400"
 def page(rq):
     """The remote; on the Pi's own Wi-Fi the page that gives it yours, unless there's none to give."""
     setup = box.hotspot and box.hotspot.stage and not box.hotspot.alone
+    if setup:
+        box.hotspot.asks("page", host=rq.headers.get("Host"), agent=rq.headers.get("User-Agent"))
     with open(f"{HERE}/{'setup' if setup else 'index'}.html", "rb") as f:
         return Reply(f.read(), "text/html; charset=utf-8")
 
@@ -518,5 +520,6 @@ def power_button(rq):
 def elsewhere(rq, path):
     """Last of all: a phone on the Pi's own Wi-Fi asks for some page of the internet. It sees that it must "sign in"."""
     if box.hotspot and box.hotspot.stage:
-        return Reply(b"", code=302, cache="no-store", headers={"Location": f"http://{OWN_IP}/"})
+        box.hotspot.asks(path, host=rq.headers.get("Host"))
+        return Reply(b"", code=302, cache="no-store", headers={"Location": f"http://{OWN_NAME}/"})
     return problem(404, "no such endpoint")

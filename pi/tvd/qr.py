@@ -59,12 +59,19 @@ def qr(text):
     return [[at[r, c] for c in range(N)] for r in range(N)]
 
 
-def draw(heading, codes, width, y0):
+LINES = (24, 42, "D8D8D8"), (80, 32, "A0A0A0")                                    # below a code: how far, font size, colour
+STEPS = (20, 42, "FFFFFF"), (74, 42, "FFFFFF"), (136, 32, "B0B0B0"), (180, 32, "B0B0B0")
+
+
+def draw(heading, codes, part, width, y0):
     """ASS: a heading, and the codes about `width` wide and with their top at y0. A code: what it says, the x of its
-    middle, a line below it and a smaller one. It's on a light card (phones need the margin)."""
+    middle, and the lines below it. It's on a light card (phones need the margin). part: a bar, full at 1."""
     box_at = lambda x, y, w, h: f"m {x} {y} l {x + w} {y} {x + w} {y + h} {x} {y + h}"
     shape = lambda col, path: f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{col}&\\p1}}{path}{{\\p0}}"
     line = lambda x, y, fs, col, text: f"{{\\an8\\pos({x},{y})\\fs{fs}\\bord2\\shad0\\1c&H{col}&}}{ass_text(text)}"
+    if part is not None:
+        return "\n".join([line(960, 460, 50, "FFFFFF", heading), shape("404040", box_at(660, 550, 600, 10)),
+                          shape("D8D8D8", box_at(660, 550, int(600 * part), 10))])
     ev = [line(960, y0 - 140, 50, "FFFFFF", heading)]
     for text, mid, *words in codes:
         rows = qr(text)
@@ -73,14 +80,14 @@ def draw(heading, codes, width, y0):
         ev += [shape("D8D8D8", box_at(x0 - edge, y0 - edge, side + 2 * edge, side + 2 * edge)),
                shape("000000", " ".join(box_at(x0 + c * size, y0 + r * size, size, size)
                                         for r, row in enumerate(rows) for c, on in enumerate(row) if on))]
-        ev += [line(mid, y0 + width + width // 6 + dy, fs, col, w) for w, (dy, fs, col) in zip(words, ((24, 42, "D8D8D8"), (80, 32, "A0A0A0")))]
+        ev += [line(mid, y0 + width + width // 6 + dy, fs, col, w) for w, (dy, fs, col) in zip(words, STEPS if len(words) > 2 else LINES)]
     return "\n".join(ev)
 
 
 # When, how wide, and where: it moves every 5 minutes, as a picture that stays burns into some TVs.
 BLACK = 1.5, 500, ((960, 250), (360, 250), (1560, 250))     # a good quarter of the width. Not at once: the next episode may follow
-PAUSED = 180, 250, ((1700, 95), (1700, 590))                # small, at the right edge, above the subtitles, without words
-SETUP = 0, 500, ((0, 260), (40, 310), (-40, 210))           # the Pi's own Wi-Fi is on (hotspot.py): two codes, side by side
+PAUSED = 20, 250, ((1700, 95), (1700, 590))                # small, at the right edge, above the subtitles, without words
+SETUP = 0, 430, ((960, 240), (760, 270), (1160, 210))       # no Wi-Fi: what we do about it, or the code for the Pi's own (hotspot.py)
 
 
 def watch_idle(player):
@@ -99,14 +106,14 @@ def watch_idle(player):
         if kind:
             wait, width, places = kind
             if box.menu and box.menu.is_open:
-                since = max(since, t + 1.5 - wait)
+                since = max(since, t + 2.5 - wait)     # 1.5 s after it closes: we may see that up to 1 s late
             still = t - since - wait
             x, y = places[int(still // 300) % len(places)]
             if still >= 0 and sign:
-                want = mpv, sign[0], tuple((code, mid + x, *words) for mid, (code, *words) in zip((500, 1420), sign[1])), width, y
+                want = mpv, sign[0], tuple((code, x, *words) for code, *words in sign[1]), sign[2], width, y
             elif still >= 0 and NET.get("addr"):
                 number = NET["addr"].removeprefix("http://") + (f"   ·   Wi-Fi: {NET['wifi']}" if NET.get("wifi") else "")
-                want = mpv, "", ((NET["addr"], x, *(("Scan to use your phone as the remote", number) if kind is BLACK else ())),), width, y
+                want = mpv, "", ((NET["addr"], x, *(("Scan to use your phone as the remote", number) if kind is BLACK else ())),), None, width, y
         if want == shown or not mpv:
             continue
         try:

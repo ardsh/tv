@@ -169,6 +169,7 @@ mount disks, power.
 | `mpv.service`, `tvd.service`, `librespot.service` | the services |
 | `tvd.socket` | the ports of the phone page, open before tvd is (section 11) |
 | `tv-wifi.conf` | two switches of the Wi-Fi driver, for a quick connection (section 20) |
+| `iwd.conf` | the settings of `iwd`: it does DHCP, and tries a failed Wi-Fi again after 2 s (section 20) |
 | `tv.slice` | their common memory limits (section 24) |
 | `92-tv-stick.rules`, `tv-stick-check.service` | the fast start (section 5) |
 | `90-tv-disks.rules` | mounts plug-in disks (section 18) |
@@ -404,7 +405,7 @@ screen. It shows what `/live` reports and calls the API; it keeps no state of it
 
 **The TV shows the way to it.** The black screen has a QR code with the number of the Pi (`http://192.168.178.154`), and below it that number and the name of the Wi-Fi:
 a phone must be on the same one. It is there 1.5 s after the screen turns black, as soon as the Pi has an address, and makes way at once for the menu, an app or a film.
-A film that has been paused for 3 minutes gets a small one, without words, at the right edge; it goes as the film goes on.
+A film that has been paused for 20 seconds gets a small one, without words, at the right edge; it goes as the film goes on.
 The code follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
 
 **It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote
@@ -486,7 +487,7 @@ normally counts the confirmations of received data in that limit, which would ho
 - Playing something again goes on 5 s before its place. Under 30 s, or in the last minute, it starts at the beginning.
 - **The queue** is the rest of the show, in the show's order and not the folder's. Another folder of videos plays in path order. The Pi's own `Movies` folder is not a playlist.
 - An episode that was open for less than 30 s does not count for "what is next".
-- **After a restart** of mpv or of the whole box, tvd reads `session.json` and puts the same item back at its place.
+- **After a restart of mpv or tvd** the same item comes back at its place (`session.json`). **After a start of the Pi** nothing plays by itself: the black screen shows the QR code, and OK goes on with the last film.
 - A stream that ends early is not "watched": it is noted as `play.cut_short` and tried again.
 
 ## 15. Subtitles
@@ -573,6 +574,8 @@ again into a waiting state, keeps the place on the computer, and goes on when th
 - **Two driver switches** (`tv-wifi.conf`) make the connection quick and steady. `feature_disable=0x200000`: no statistics of every channel after
   the first search, which take 3.2 s in which nothing connects. `roamoff=1`: the chip does not change the access point by itself, which cuts
   the line for 2 s; iwd still does that when the signal gets weak.
+- **A first try that fails** is normal: about 1 start in 3, on one of the two bands or on both (`connect-failed, status: 16`, which only says that the join did not succeed).
+  `iwd` tries again after 2 s (`iwd.conf`; without that setting it waits 60 s), and after 5 s tvd helps with quick tries of its own.
 - **If the Wi-Fi has no internet** for 2 minutes, tvd moves to another saved network that has.
 - **Names**: `tv.local` (from the Pi itself), and the router's own name for it: `tv.fritz.box`, `tv.lan` or `tv`. The number works too. tvd shows it on the black screen, with a QR code (section 11), in
   the menu under Settings, and for 5 s over a film when it changes. The kernel reports the change (rtnetlink).
@@ -583,20 +586,29 @@ again into a waiting state, keeps the place on the computer, and goes on when th
 
 ### A place where the Pi knows no Wi-Fi
 
-No phone can reach the page there, so the Pi makes a Wi-Fi of its own (`tvd/hotspot.py`). It comes on when the black screen has been without Wi-Fi for 30 s,
-or from the TV menu: Settings → Wi-Fi → *Set up with a phone*. The TV shows two QR codes, and the name and password as text:
+No phone can reach the page there, so the Pi makes a Wi-Fi of its own (`tvd/hotspot.py`). After 5 s of black screen without Wi-Fi, tvd looks around:
 
-1. **Join this Wi-Fi.** It is called `WLAN-` and the last six digits of the Pi's network card, like many routers. Its password is made of words, without digits or symbols, and stays the same.
-2. **Open the page** (`http://10.77.0.1`). Most phones open it by themselves: the Pi answers every name with its own address, so the phone sees that it must "sign in".
+- **A saved Wi-Fi is in range:** tvd joins it, with up to 5 quick tries. The TV shows a bar and "Joining …, try 2 of 5". If all fail, the Pi's own Wi-Fi comes on, and the TV says why.
+- **None is in range:** the Pi's own Wi-Fi comes on at once.
+
+It also comes on from the TV menu: Settings → Wi-Fi → *Set up with a phone*. The TV then shows a QR code and two steps, and the name and password as text:
+
+1. **Scan, and join this Wi-Fi.** It is called `WLAN-` and the last six digits of the Pi's network card, like many routers. Its password is made of words, without digits or symbols, and stays the same.
+2. **Tap "Sign in to Wi-Fi"**, which the phone offers by itself. Or open the phone's Wi-Fi settings and tap this Wi-Fi there.
+
+**Why the "sign in" window.** This Wi-Fi has no internet, so a phone with mobile data uses that for its browser, whatever the address or name, and the Pi never hears of it. Only the "sign in" window is tied to the Wi-Fi.
+A phone offers it when its check for the internet is led to another page. So the Pi answers every name with its own address and sends the check on to its page. That address must not be a private one
+(`10.…`, `192.168.…`): Android then says "no internet" and offers nothing. It is `203.0.113.1`, from a range that is only for documentation. In a browser, with mobile data off, every name leads to the page too (`tv.lan`).
+The log has what a phone asked for (`hotspot.phone`).
 
 The page (`setup.html`) has two ways on:
 
 - **Give the TV a Wi-Fi.** Pick one from the list, or type the name of a hidden one, and type its password. The Pi has one radio, so its own Wi-Fi ends and the phone loses it; the TV says what happens.
-  It worked: the black screen shows the usual code with the new address, after about 10 s. It did not: after about 35 s the Pi's Wi-Fi is back with the reason. A password that was saved stays saved until the new one works.
+  It worked: after a bar with "Joining …" the black screen shows the usual code with the new address, after about 15 s. It did not: after up to half a minute the Pi's Wi-Fi is back with the reason. A password that was saved stays saved until the new one works.
 - **Use the TV without Wi-Fi.** From then on the address is the usual remote, for every phone that joins: the library, the places in films and the TV's settings work. Finding and downloading need the internet.
   This stays until somebody picks *Set up Wi-Fi* on the page, opens Wi-Fi in the TV menu, or restarts the Pi.
 
-**It gives way to a known Wi-Fi.** After a power cut a router can start slower than the Pi. Every 3 minutes the Pi ends its own Wi-Fi and looks for the known ones, unless the setup page is open, a film is on, or the TV is used without Wi-Fi.
+**It gives way to a known Wi-Fi.** After a power cut a router can start slower than the Pi. Every 2 minutes the Pi ends its own Wi-Fi and looks for the known ones, unless the setup page is open, a film is on, or the TV is used without Wi-Fi.
 
 How: `iwd` is the access point and gives the addresses (`/var/lib/iwd/ap/`); `DisableHT=true`, because the chip refuses 802.11n on 2.4 GHz there; tvd answers the names on port 53, which `tvd.service` allows it (`AmbientCapabilities`).
 Passwords go to `iwd` as files, never on a command line, which `sudo` writes to the log.
@@ -784,7 +796,7 @@ on `TVBOOT`.
 - With both connected, the Wi-Fi is used first (route metric 303 against 1024).
 
 **Not tried on the real devices yet**
-- A phone on the Pi's own Wi-Fi: joining it, and the page that opens by itself. The Pi's side was tried on the real chip.
+- On the Pi's own Wi-Fi, a phone's "Sign in to Wi-Fi" window with mobile data on.
 - The present start with the TV switched on, or switched on later.
 - 200 connections on this Wi-Fi, and the download speed on the Pi.
 - Really pulling the stick out of the computer in the middle of a film, and the window opening by itself.

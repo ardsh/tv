@@ -199,7 +199,13 @@ def check_screen(b):
     tv.update(edid="C", modes=["1024x768", "1920x1080"])
     show()
     until(hint)
-    print("screen: follows the TV, the film comes back at its place, no restart loop; its sound is found, the hint shown")
+    on = {"state": "playing", "key": "file:Movies/On (2021).mkv", "position": 600.0, "volume": 80}
+    for boot, now in ((b.player.boot, "playing"), ("another start", "stopped"), (None, "stopped")):
+        b.base.write_json("session.json", {**on, "boot": boot})
+        s = b.players.Player.__new__(b.players.Player)
+        b.players.Player.__init__(s, b.box.cec)
+        assert s.session["state"] == now and (s.session.get("key") or s.session.get("last")) == on["key"] and s.volume == 80, (boot, s.session)
+    print("screen: follows the TV, the film comes back at its place, no restart loop; its sound is found, the hint shown; no film by itself after a start")
 
 
 def check_downloads(b):
@@ -366,6 +372,10 @@ def check_web(b):
     may = lambda here, there: b.network.lets_in(Conn(here), (there, 5), [])
     assert may("::ffff:192.168.1.5", "::ffff:192.168.1.9") and may("2001:db8:1:2::5", "2001:db8:1:2::9") and may("::1", "::1")
     assert may("fe80::5%wlan0", "fe80::9%wlan0") and may("::ffff:127.0.0.1", "::ffff:127.0.0.1")
+    own = b.network.OWN_IP
+    b.network.addresses = lambda patterns, was=b.network.addresses: {**was(patterns), own: ip_network(f"{own}/24", strict=False)}
+    b.network._mine.clear()
+    assert may(f"::ffff:{own}", "::ffff:203.0.113.9") and not may(f"::ffff:{own}", "::ffff:1.1.1.1"), "a phone on the Pi's own Wi-Fi"
     assert not may("2001:db8:1:2::5", "2606:4700::1"), "the whole internet can reach an IPv6 address"
     assert not may("::ffff:192.168.1.5", "::ffff:1.1.1.1") and not may("::ffff:10.9.9.9", "::ffff:10.9.9.1"), "not one of our interfaces"
     print("web: one connection, compressed, ranges, live news, strangers kept out")
@@ -431,7 +441,7 @@ def check_black(b):
     assert scanned() is None, "the code is over the menu"
     b.menu.close(), time.sleep(0.7)
     assert scanned() is None, "picked in the menu, the next film may be starting"
-    until(lambda: scanned() == "http://172.20.10.11:7676", 2)
+    until(lambda: scanned() == "http://172.20.10.11:7676", 3)
     pause(False)
     until(lambda: scanned() is None, 1)
     pause(True), time.sleep(2)
@@ -451,6 +461,7 @@ class Iwd:
     """Stands in for iwd and the radio: one mode at a time; what's saved are files, as with iwd."""
     def __init__(self, b, air):
         self.b, self.air, self.mode, self.on, self.files, self.log = b, air, "station", None, {}, []
+        self.bad = 0                                                            # so many joins fail, as the chip's first ones do
         b.network.run = self.run
         b.network.sudo = self.sudo
 
@@ -467,6 +478,8 @@ class Iwd:
         if what == "known-networks":
             if args[-1] == "forget":
                 self.files.pop(args[0] + ".psk", None)
+            if args[-1] == "show":
+                return "            AutoConnect           yes  \n"
             return "".join(f"  {n}             psk          Jan  1,  9:14 AM\n" for n in known)
         if what == "device":
             if "set-property" in args and args[-1] != self.mode:
@@ -483,9 +496,12 @@ class Iwd:
         if args[1] == "get-networks":
             return "".join(f"  {'>' if n == self.on else ' '}   {n}             psk      ****  \n" for n in self.air)
         if args[1] == "connect" and self.opens(args[2]):
-            self.on = args[2]
-            self.moved()
-        return f"            Connected network     {self.on}   \n" if args[1] == "show" and self.on else ""
+            self.bad -= 1
+            if self.bad < 0:
+                self.on = args[2]
+                self.moved()
+        return (f"            State                 {'connected' if self.on else 'disconnected'}   \n"
+                + (f"            Connected network     {self.on}   \n" if self.on else "")) if args[1] == "show" else ""
 
     def opens(self, name):
         return name in self.air and f"Passphrase={self.air[name]}\n" in self.files.get(name + ".psk", "")
@@ -505,7 +521,7 @@ def check_setup(b):
     with open(hot.MAC, "w") as f:
         f.write("88:a2:9e:12:ab:cd\n")
     hot.Hotspot.AFTER, hot.Hotspot.AGAIN, h = 2, 5, hot.Hotspot()
-    hot.wifi_scan = lambda: time.sleep(0.3)
+    hot.wifi_scan = b.network.wifi_scan = lambda: time.sleep(0.3)
     film = f"{b.base.LIB}/Movies/On (2021).mkv"
     os.makedirs(os.path.dirname(film)), open(film, "wb").close()
     b.box.hotspot, iwd = h, Iwd(b, {"Home": r"right\\one", "Neighbour": "?"})
@@ -513,21 +529,21 @@ def check_setup(b):
     for fn in (h.watch, lambda: b.qr.watch_idle(b.player)):
         threading.Thread(target=fn, daemon=True).start()
 
-    codes = lambda: sorted((scan(b) or "").split("\n"))                          # two at once: join, and open
-    until(lambda: len(codes()) == 2, 12)
-    page, join = codes() if codes()[0].startswith("http") else codes()[::-1]
+    until(lambda: "Joining Home" in (on_tv(b) or ""), 8)                         # not just black meanwhile
+    until(lambda: "try 3 of 5" in (on_tv(b) or ""), 8)
+    until(lambda: (scan(b) or "").startswith("WIFI:") and "Couldn't join Home" in on_tv(b), 15)
+    join = scan(b)
     name, password = re.fullmatch(r"WIFI:T:WPA;S:(.+);P:([a-zA-Z]{12,});;", join).groups()
     assert name == "WLAN-12ABCD" and f"Passphrase={password}\n" in iwd.files[f"ap/{name}.ap"]
     assert name in on_tv(b) and password in on_tv(b), "a phone that can't scan needs them to read"
-    assert page == "http://10.77.0.1"
     c = http.client.HTTPConnection(*b.addr, timeout=5)
 
-    def get(path, host="10.77.0.1"):
+    def get(path, host="203.0.113.1"):
         c.close()
         c.request("GET", path, headers={"Host": host})
         r = c.getresponse()
         return r.status, r.getheader("Location"), r.read()
-    assert get("/generate_204", "connectivitycheck.gstatic.com")[:2] == (302, "http://10.77.0.1/"), "the phone thinks it has internet"
+    assert get("/generate_204", "connectivitycheck.gstatic.com")[:2] == (302, "http://tv.lan/"), "the phone thinks it has internet"
     assert b"Wi-Fi for the TV" in get("/")[2]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", 0))
@@ -538,7 +554,7 @@ def check_setup(b):
         time.sleep(0.2)
         for junk in (b"", b"\0" * 5, b"\xff" * 40):
             s.sendto(junk, dns)
-        for kind, end in ((1, socket.inet_aton("10.77.0.1")), (28, bytes([0, kind := 28, 0, 1]))):
+        for kind, end in ((1, socket.inet_aton("203.0.113.1")), (28, bytes([0, kind := 28, 0, 1]))):
             s.sendto(b"\x12\x34\1\0\0\1\0\0\0\0\0\0\7captive\5apple\3com\0" + bytes([0, kind, 0, 1]), dns)
             a = s.recv(500)
             assert a[:2] == b"\x12\x34" and a.endswith(end) and a[7] == (kind == 1), a
@@ -549,7 +565,7 @@ def check_setup(b):
     assert b.call("POST", "/setup", {"name": "Home", "password": "the wrong one"})[0] == 200
     until(lambda: scan(b) == "" and "Joining Home" in on_tv(b), 3)
     until(lambda: h.stage == "on", 40)
-    until(lambda: join in codes() and "Couldn't join Home" in on_tv(b), 3)
+    until(lambda: scan(b) == join and "Couldn't join Home" in on_tv(b), 3)
     assert iwd.files["Home.psk"] == old, "a typing mistake cost the password that was saved"
     assert "Couldn't join" in b.call("GET", "/setup")[1]["error"]
     b.call("POST", "/setup", {"name": "Home", "password": r"right\one"})
@@ -567,8 +583,12 @@ def check_setup(b):
     until(lambda: h.stage == "on", 12)
     iwd.air["Home"] = r"right\\one"
     until(lambda: scan(b) == "http://192.168.5.20", 15)
+    setattr(iwd, "on", None), iwd.moved(), iwd.log.clear()                       # the first tries fail (1 start in 3)
+    iwd.bad = 3
+    until(lambda: scan(b) == "http://192.168.5.20", 15)
+    assert not any("Mode ap" in line for line in iwd.log), "our own Wi-Fi came on next to the known one"
     b.menu.wifi_phone()                                                         # asked for in the menu, with Wi-Fi
-    until(lambda: join in codes(), 12)
+    until(lambda: scan(b) == join, 12)
     b.call("POST", "/setup", {"alone": True})                                   # taken along, to a place without Wi-Fi
     time.sleep(h.AGAIN + 2)
     assert h.stage == "on" and "still the remote" in on_tv(b) and b"/live" in get("/")[2] and b.call("GET", "/status")[1]["alone"]

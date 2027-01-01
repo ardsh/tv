@@ -88,7 +88,7 @@ $("form").onsubmit = async e => {
   if (answer.error) { $("error").textContent = answer.error; $("error").hidden = false; return; }
   sent = true;
   $("error").hidden = $("form").hidden = $("remote").hidden = true;
-  show("Look at the TV", `The TV joins ${name} now, and this phone loses the connection to it. When the TV is ready it shows a new code: put the phone on ${name} too, and scan it. If it can't join, this page comes back.`);
+  show("Look at the TV", `The TV joins ${name} now, and this phone loses the connection to it. The TV shows how it goes, and then a new code: put the phone on ${name} too, and scan it. If it didn't work, the TV's Wi-Fi comes back.`);
 };
 
 async function look() {                                     // the TV was away (joining) and is back: it didn't work
