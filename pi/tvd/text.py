@@ -72,6 +72,11 @@ LANG_NAMES = {code: name for name, codes in {
     "Uzbek": "uzb uz", "Vietnamese": "vie vi"}.items() for code in codes.split()}
 
 
+def ass_text(t):
+    t = re.sub(r"\s+", " ", str(t))
+    return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
 def ep_code(e):
     return f"S{e['season']}E{e['episode']:02d}"
 

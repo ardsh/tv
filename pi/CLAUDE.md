@@ -173,6 +173,8 @@ journalctl -u tvd -u mpv -n 50
 - Space: 1 GB stays free; running downloads' rest counts as taken (`Fetcher.no_room`); a magnet or season that turns out too big is paused with
   `short` (the reason) in `/fetches`. Free up space (phone: tap "GB free"; TV: Settings): `files.spare` / `free_up`, `GET|POST /spare`. Deleting a
   watched item keeps its mark and subtitles, and always subtitles with a name (`film_gone`).
+- Phone typing: `/status` `typing` (`TvMenu.typing`, `Apps.typing`), `POST /type {text, done}`. The Web app's keyboards offer `window.__tvText` (`get`, `set(text, done)`);
+  tvd looks after each key (`Apps.look_typing`), as only a key opens one. Not YouTube. The QR beside the TV's keyboard: `/?type`.
 - Share menu (Android): app "HTTP Shortcuts" imports `GET /share.json` (`http-shortcuts://import?url=…`, format version 92, from its source) and posts the text to
   `/share`; tried with its 4.10.0 in an Android 16 emulator. The page's link field uses `/share` too (magnets).
 - Watchlist and new episodes: `tvd/later.py` (`state/watchlist.json`, `new-episodes.json`), in `GET /shows` (`watchlist`, `new`), `POST /watchlist`. New = out in the

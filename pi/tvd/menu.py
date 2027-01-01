@@ -1,8 +1,8 @@
 """The menu on the TV, for the remote: drawn by mpv over the black screen or the film."""
 import os, re, threading, time
 
-from .base import box, event, read_json, ROOT
-from .text import ep_code, fmt_size, fmt_time, LANG_NAMES, natural
+from .base import box, event, live, read_json, ROOT
+from .text import ass_text, ep_code, fmt_size, fmt_time, LANG_NAMES, natural
 from .network import NET, online, wifi_join, wifi_name, wifi_networks, wifi_scan
 from .system import health, power
 from .disks import disk_of
@@ -12,6 +12,7 @@ from .subs import find_subs, install_sub
 from .later import new_episodes, new_text, remember, watchlist
 from .files import delete_item, free_up, spare
 from .sound import audio_outputs, bluetooth_devices, bt_connect, set_output, sink_volume
+from .qr import draw
 from .posters import cached_shelves, fetch_shelves, poster_file, POSTER_H, POSTER_Q, POSTER_W, SHELF_FRESH
 
 
@@ -38,11 +39,6 @@ def kb_at(row, col):
     return next((k for k in row if k[1] <= col < k[1] + k[2]), row[-1])
 
 
-def ass_text(t):
-    t = re.sub(r"\s+", " ", str(t))
-    return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-
 def cont_right(c):
     """A Continue Watching row's right side: where you are, or that it's the next one."""
     if c.get("next"):
@@ -62,6 +58,7 @@ class Screen:
         self.done_label = "Done"
         self.on_lr = None                       # left/right do this instead of paging
         self.on_stop = None                     # ■ does this here (else it stops the film)
+        self.private = False                    # a password: the phones don't show it
         self.rebuild = None                     # fn() redrawing this page after a change under it
 
 
@@ -79,6 +76,7 @@ class TvMenu:
         self.stack = []
         self.lock = threading.RLock()
         self.last_key = 0
+        self.told = None                        # what the phones know of typing()
         threading.Thread(target=self._idle, daemon=True, name="menu-idle").start()
 
     @property
@@ -86,7 +84,29 @@ class TvMenu:
         return bool(self.stack)
 
     # -- drawing
+    def typing(self):
+        """What the TV asks a person to type now, for a phone that wants to do it; None: nothing."""
+        s = self.stack[-1] if self.stack else None
+        return {"title": s.title, "text": "" if s.private else s.text, "private": s.private} if s and s.kind == "keyboard" else None
+
+    def type(self, text, done=False):
+        """From a phone: what the keyboard holds now; done presses its last key."""
+        with self.lock:
+            s = self.stack[-1] if self.stack else None
+            if not s or s.kind != "keyboard":
+                raise ValueError("the TV asks for no text now")
+            self.last_key = time.time()
+            if text != s.text:
+                s.text = text
+                self._typed(s)
+            self._draw()
+            if done:
+                s.on_text(s.text)
+
     def _draw(self):
+        if self.typing() != self.told:          # the phones show it
+            self.told = self.typing()
+            live.changed()
         if not self.stack or self.stack[-1].kind != "posters":
             self._show_posters({})                  # images only belong to the poster screen
         if not self.stack:
@@ -150,6 +170,11 @@ class TvMenu:
                          "Delete": "⌫ Delete", "Done": s.done_label}.get(k, k) if ctl else k
                 ev.append(f"{{\\an5\\pos({kx + w // 2},{y + kh // 2})\\fs{34 if ctl else 44}\\bord0\\shad0\\1c&HFFFFFF&}}{ass_text(label)}")
             y += kh + 12
+        if NET.get("addr"):                             # or on a phone: the page opens with this text field
+            mid, qy = (1410, 800) if s.suggest else (1770, 420)
+            ev.append(draw("", ((f"{NET['addr']}/?type", mid),), None, 150, qy))
+            words = [(4, mid + 120, qy + 75, "Or type on your phone")] if s.suggest else [(8, mid, qy + 190, "Or type on"), (8, mid, qy + 232, "your phone")]
+            ev += [f"{{\\an{an}\\pos({x},{wy})\\fs34\\bord0\\shad0\\1c&HB0B0B0&}}{w}" for an, x, wy, w in words]
         if s.suggest:                                   # live results, right of the keyboard
             rx, rw = kx0 + width + 40, 1810 - 40 - (kx0 + width + 40)
             ev.append(f"{{\\an7\\pos({rx},{top - 96})\\fs30\\bord0\\shad0\\1c&H909090&}}Results")
@@ -1135,8 +1160,9 @@ class TvMenu:
         self.wifi_password(n["name"])
 
     def wifi_password(self, name):
-        self.push(self.keyboard(f"Password for {name}", lambda pw: (self.pop(), self.wifi_connect(name, pw)),
-                                note="Upper case: Shift   ·   symbols: #+="))
+        s = self.keyboard(f"Password for {name}", lambda pw: (self.pop(), self.wifi_connect(name, pw)), note="Upper case: Shift   ·   symbols: #+=")
+        s.private = True
+        self.push(s)
 
     def wifi_connect(self, name, password=None):
         def page():

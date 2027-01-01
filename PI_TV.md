@@ -288,7 +288,7 @@ The modules are in layers. Each one imports only from those above it in this tab
 | `later` | the watchlist, new episodes |
 | `files`, `fetcher` | move and delete; the torrent session |
 | `sound`, `player` | speakers and volume; play, remember, recover, and the connection to mpv's socket |
-| `posters`, `menu`, `apps`, `qr` | the menu on the TV and its pictures; YouTube and Web; the QR code on the idle screen |
+| `qr`, `posters`, `menu`, `apps` | the QR codes and the idle screen; the menu on the TV and its pictures; YouTube and Web |
 | `screen`, `cec` | the picture follows the TV; the TV remote, and the TV's power and input |
 | `server`, `stream`, `api` | HTTP itself; a film over HTTP; every route, as a small function |
 | `main` | puts it together: `assemble()` makes the parts, then the page answers, then the rest starts |
@@ -401,6 +401,9 @@ up one level, 5 closes it, and it closes itself after 3 minutes without a key. T
 
 On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
 
+**Typing on a phone.** While a keyboard is open on the TV, every open phone page shows a field for it: what is typed there is on the TV at once, and *Done* presses the keyboard's last key. A QR code beside the TV's keyboard
+opens the page with that field. It works for the TV menu (search, Wi-Fi password) and for the Web app, on its start page and on websites; not for YouTube, which has a keyboard of its own. A password is never sent back to the phones.
+
 Posters are made by `ffmpeg` into raw 240x360 pictures and shown as mpv overlays 1 to 14.
 
 ## 11. The phone page
@@ -420,7 +423,7 @@ is on the phone in less than 0.1 s. A playing film's time runs by itself and is 
 
 **It answers early and without errors.** systemd opens the ports (`tvd.socket`) and keeps them, also while tvd starts or restarts. Who asks then waits a moment for the answer.
 
-**It is light.** One connection serves many requests (HTTP/1.1 keep-alive). Text is compressed: the page is 28 kB on the way (98 kB as a file), and nothing at all if the phone
+**It is light.** One connection serves many requests (HTTP/1.1 keep-alive). Text is compressed: the page is 34 kB on the way (117 kB as a file), and nothing at all if the phone
 has this version (`ETag`). Films go from the file to the network inside the kernel (`sendfile`). All open phones share one look at the state.
 
 - **Home**: Continue watching, new episodes, the watchlist, recently added, downloads.
@@ -762,6 +765,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /web` · `POST /web` · `/web/open {url}` | bookmarks of the Web app |
 | `POST /cec/claim` | reconnect the remote |
 | `GET /setup` · `POST /setup {name, password}` · `{alone}` | on the Pi's own Wi-Fi: networks in range; join one; use the TV without |
+| `POST /type {text, done?}` | into the keyboard that is open on the TV (`typing` in `/status`) |
 | `POST /sleep {minutes \| end}` · `{}` | the TV off then; no sleep timer |
 | `POST /power {action}` | `off`, `reboot`, `after-downloads` |
 
@@ -832,7 +836,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Eleven parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Twelve parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
@@ -846,6 +850,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `sleep` | the timer fades the sound, keeps the place and turns the TV off; a key gives more time; no next episode; an idle screen goes off, but not under music or on another input; night sound lifts a whisper and lowers a bang |
 | `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays; a shared text plays its link or magnet |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
+| `type` | a phone finds the TV's open keyboard by its code and types there; a password stays on the TV |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
 
 **Measure a start**: `systemd-analyze`, and `journalctl -b -o short-monotonic -u tvd -u mpv`. The firmware's part is only in its own log (section 5).

@@ -3,7 +3,7 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg, mpv and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|lan|later|priority|screen|setup|sleep|space|subs|web]     all at once by default"""
+  python3 pi/test_tvd.py [black|downloads|lan|later|priority|screen|setup|sleep|space|subs|type|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, types, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote, unquote
@@ -722,15 +722,76 @@ def check_web(b):
     print("web: one connection, compressed, ranges, live news, strangers kept out")
 
 
-def on_tv(b):
-    """What the QR code's overlay on the TV says now, as it was sent; None without one."""
-    now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == 62), None)
+def check_type(b):
+    """The TV's keyboard is open: a phone finds it, by the code beside it, and types there."""
+    b.network.NET["addr"] = "http://192.168.178.154"
+    now = lambda: b.call("GET", "/status")[1]["typing"]
+    say = lambda text, **more: b.call("POST", "/type", {"text": text, **more})
+    b.box.catalog.find = lambda q: [{"id": "tt1", "type": "movie", "name": f"Found {q}", "year": 2020}]
+    assert now() is None and say("x")[0] == 400, "nothing to type into"
+    live = http.client.HTTPConnection(*b.addr, timeout=10)
+    live.request("GET", "/live")
+    news = live.getresponse()
+
+    def heard():
+        while not (line := news.readline()).startswith(b"data: "):
+            pass
+        return json.loads(line[6:])["typing"]
+    assert heard() is None
+    t = time.time()
+    b.menu.open_to(b.menu.search_keyboard)
+    while heard() is None:
+        pass
+    assert time.time() - t < 0.5 and now() == {"title": "Search", "text": "", "private": False}, now()
+    assert scan(b, 61) == "http://192.168.178.154/?type" and b"typing" in urllib.request.urlopen(b.url + "/?type").read()
+    for text in ("d", "du", "dune"):
+        say(text)
+    until(lambda: [r["label"] for r in b.menu.stack[-1].results or []] == ["Found dune"], 3)     # as if typed there
+    b.menu.key("rewind")
+    assert now()["text"] == "dun", "the remote types on"
+    say("dune two", done=True)
+    until(lambda: b.menu.stack[-1].items, 3)
+    assert b.menu.stack[-1].items[0]["label"] == "Found dune two" and now() is None
+    joined, b.menu.wifi_connect = [], lambda *a: joined.append(a)
+    b.menu.wifi_password("Home")
+    until(lambda: scan(b, 61) == "http://192.168.178.154/?type", 2)
+    say("secret")
+    assert b.menu.stack[-1].text == "secret" and now() == {"title": "Password for Home", "text": "", "private": True}, "every phone would see the password"
+    say("secret 2", done=True)
+    assert joined == [("Home", "secret 2")]
+    b.menu.close()
+
+    web = importlib.import_module("tvd.apps")                                   # a page of the Web app stands in
+    page, a = {"text": None}, web.Apps.__new__(web.Apps)
+
+    def evaluate(js):
+        if ".get()" in js:
+            return page["text"] and {"title": "Search", "text": page["text"], "private": False}
+        if page["text"] is None:
+            return False
+        text, done = json.loads("[" + re.search(r"set\((.*)\)$", js)[1] + "]")
+        page["text"] = None if done else text
+        return True
+    web.cdp_eval = evaluate
+    a.active, a.running, a.asks, a.looks, a.kb, a.busy, a.cfg, b.box.apps = "web", "web", None, 0, None, 0, {"web": {"web": "webapp://home/"}}, a
+    page["text"] = "ab"
+    a.key("up", False)                                                          # only a key opens it: looked at then
+    until(lambda: now() == {"title": "Search", "text": "ab", "private": False}, 2)
+    assert say('a "b" \\ c')[0] == 200 and now()["text"] == 'a "b" \\ c'
+    assert say("done", done=True)[0] == 200 and now() is None and say("x")[0] == 400
+    b.box.apps = None
+    print("type: a phone types on the TV's keyboards, live; a password stays on the TV")
+
+
+def on_tv(b, layer=62):
+    """What the QR code's overlay on the TV (61: the menu's) says now, as it was sent; None without one."""
+    now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == layer), None)
     return None if not now or now[2] == "none" else now[3]
 
 
-def scan(b):
+def scan(b, layer=62):
     """The TV painted, and given to a QR reader: what a phone gets from it. "" without a code, None with nothing there."""
-    if not (now := on_tv(b)):
+    if not (now := on_tv(b, layer)):
         return None
     tv = [bytearray(1920) for _ in range(1080)]
     for grey, path in re.findall(r"1c&H(..)\1{2}&\\p1}([^{]*)", now):
@@ -1021,7 +1082,7 @@ def check_lan(b):
         pc.wait(10)
 
 
-CHECKS = {"web": check_web, "lan": check_lan, "later": check_later, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "sleep": check_sleep, "space": check_space}
+CHECKS = {"web": check_web, "lan": check_lan, "later": check_later, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "sleep": check_sleep, "space": check_space, "type": check_type}
 SIZE_MB = {"priority": 300, "space": 48}
 
 if __name__ == "__main__":

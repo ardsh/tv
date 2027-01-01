@@ -90,7 +90,7 @@ def _differs(a, b, secs):
     """Is there news between two /status? Not the clock: the page lets a playing film's time run by itself."""
     def face(s):
         on = s["session"].get("key")
-        return json.dumps([{k: v for k, v in s["session"].items() if k != "position"}, s["fetches"], s["moves"], s["auto_off"], s["sleep"], s["night"],
+        return json.dumps([{k: v for k, v in s["session"].items() if k != "position"}, s["fetches"], s["moves"], s["auto_off"], s["sleep"], s["night"], s["typing"],
                            [(c["key"], c["name"]) if c["key"] == on else c for c in s["continue"]],
                            {k: v for k, v in s["health"].items() if k not in ("tempC", "mem_free_mb")},
                            round(s["disk"]["free"] / 1e9), s["app"], s["app_running"]], default=str)
@@ -672,6 +672,19 @@ def setup(rq):
         box.hotspot.stay(bool(rq.body["alone"]))
     else:
         box.hotspot.join(rq.body["name"], rq.body.get("password") or "")
+    return {"ok": True}
+
+
+@route("POST", "/type")
+def type_text(rq):
+    """{text, done?}: into the keyboard that's on the TV (/status `typing`)."""
+    text, done = str(rq.body["text"])[:500], bool(rq.body.get("done"))
+    if box.menu and box.menu.typing():
+        box.menu.type(text, done)
+    elif box.apps:
+        box.apps.type(text, done)
+    else:
+        raise ValueError("the TV asks for no text now")
     return {"ok": True}
 
 

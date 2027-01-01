@@ -3,7 +3,7 @@ import fcntl, hashlib, json, os, re, socket, struct, subprocess, threading, time
 import urllib.request
 from urllib.parse import urlparse
 
-from .base import box, event, sudo
+from .base import box, event, live, sudo
 from .system import chvt, mem_available_mb, mem_stall, swap_free_mb, vt_active
 from .keys import APP_KEYS, EV_KEY, EV_SYN, EVENT, UI_DEV_CREATE, UI_DEV_DESTROY, UI_SET_EVBIT, UI_SET_KEYBIT
 
@@ -217,6 +217,7 @@ class Apps:
         self.active = None               # the app on screen: the remote's keys are its own
         self.film, self.left_at, self.why, self.last = None, 0.0, None, None
         self.busy, self.gen = 0.0, 0     # a switch under way since; kill() ends what was under way
+        self.asks, self.looks = None, 0  # what its page wants typed; counts the looks
         self.mpv_off = False             # we stopped mpv for the app: started again on the way back
         self.lock = threading.RLock()
         # One keyboard from tvd's start on, never replugged: cage misses a keyboard plugged in
@@ -481,6 +482,34 @@ class Apps:
         event("app.closed", app=app_id, why=self.why or why, on_screen=on_screen)
         self.why = None
 
+    # Typing in the Web app, from a phone: both its keyboards (keyboard.js on a website, home/index.html) offer window.__tvText
+
+    def typing(self):
+        return self.asks if self.active else None
+
+    def look_typing(self):
+        """Does the page have its keyboard open? Asked after a key, as only a key opens or closes it."""
+        self.looks = mine = self.looks + 1
+
+        def look():
+            for wait in (0.7, 1.5):                 # a slow page opens it later
+                time.sleep(wait)
+                if mine != self.looks:
+                    return                          # another key since
+                self._asks(cdp_eval("window.__tvText ? window.__tvText.get() : null") if self.active else None)
+        threading.Thread(target=look, daemon=True).start()
+
+    def _asks(self, now):
+        if now != self.asks:
+            self.asks = now
+            live.changed()
+
+    def type(self, text, done=False):
+        if not self.active or not cdp_eval(f"!!window.__tvText && window.__tvText.set({json.dumps(text)}, {json.dumps(done)})"):
+            self._asks(None)
+            raise ValueError("the TV asks for no text now")
+        self._asks(None if done else cdp_eval("window.__tvText.get()"))
+
     def toast(self, text, ms=2000):
         """tvd's OSD while an app is on screen (mpv is behind it): a box drawn in the app's page."""
         js = ("(()=>{let d=document.getElementById('tvd-toast');if(!d){d=document.createElement('div');"
@@ -533,6 +562,8 @@ class Apps:
         if not self.active:
             return name in ("5", "9")               # mid-switch: no second switch on top
         web = self.cfg.get(self.active, {}).get("web")
+        if web:
+            self.look_typing()
         if name == "blue" and web and not held_again:   # D on a website: its video full screen (asked 2026-10-27)
             threading.Thread(target=self._web, args=(name,), daemon=True).start()
             return True

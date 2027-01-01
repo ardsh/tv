@@ -34,7 +34,7 @@
       button.on { outline: 4px solid #ffe8a3; outline-offset: 2px; box-shadow: 0 0 18px 2px rgba(255,232,163,.45); }
       .hint { color: #888; font-size: 18px; margin-top: 12px; }
     </style><div class="back"><div id="text"></div><div id="keys"></div>
-      <div class="hint">◀◀ delete · ▶▶ space · ■ clear · ▶ done · digits type · Back closes</div></div>`
+      <div class="hint">◀◀ delete · ▶▶ space · ■ clear · ▶ done · digits type · or type on Pi TV's phone page · Back closes</div></div>`
     const box = root.getElementById('keys')
     keys = ROWS.map((r) => {
       const row = document.createElement('div')
@@ -103,6 +103,12 @@
     prevBack = window.__tvBack
     window.__tvBack = () => { close(); field.focus(); return true }
     return true
+  }
+  // A phone may type too (tvd asks, /type): what the field is for and holds, or null with the keyboard closed
+  window.__tvText = {
+    get: () => !window.__tvKeyboard.isOpen() ? null : { title: field.placeholder || field.getAttribute('aria-label') || location.hostname,
+                                                        text: field.type === 'password' ? '' : value(), private: field.type === 'password' },
+    set: (v, done) => { if (!window.__tvKeyboard.isOpen()) return false; setValue(v); if (done) press('Done'); return true },
   }
   window.__tvKeyboard = { open, isOpen: () => !!(host && host.isConnected), pressCurrent: () => press(keys[at[0]][at[1]].dataset.k) }
   // The remote's media keys while it's open (tvd asks first, 2026-10-29): ⏪ delete, ⏩ space,

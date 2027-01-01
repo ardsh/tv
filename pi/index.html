@@ -171,6 +171,11 @@
   .sheet { position: fixed; inset: 0; height: 100dvh; background: #000a; display: grid; grid-template-columns: 100%; place-items: center; z-index: 9; }   /* the middle: a phone's own bars may cover the bottom */
   .sheet .panel { background: var(--card); width: min(100% - 24px, 640px); box-sizing: border-box; border: 1px solid var(--line); border-radius: 16px; padding: 0 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere;
     max-height: 80dvh; overflow-y: auto; overscroll-behavior: contain; }
+  #typing { position: sticky; top: 8px; z-index: 8; margin-top: 10px; background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px #0008; }
+  #typing label { display: block; font-size: 13px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  #typing div { display: flex; gap: 8px; }
+  #typing input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
+  #typing button { padding: 0 16px; }
   .pick { display: flex; align-items: center; gap: 12px; }
   .pick input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
   .sheet .panel > .lbl { margin-bottom: 0; }
@@ -196,6 +201,7 @@
 <header><h1>TV</h1><span class="health" id="health"></span>
   <button class="hbtn onpi" data-websheet aria-label="Web bookmarks and history">🌐</button><button class="hbtn onpi" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn onpi" data-powersheet aria-label="TV box"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" style="vertical-align:-2px"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button></header>
 
+<form id="typing" hidden><label for="typed"></label><div><input id="typed" name="typed" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="primary">Done</button></div></form>
 <div class="chips" id="where" role="group" aria-label="Where films play" hidden><span>Films play on</span><button data-where="pc">💻 This PC</button><button data-where="tv">📺 The TV</button></div>
 
 <div id="home">
@@ -1653,6 +1659,23 @@ function rerender() {
   if (v === "album") showAlbum(albumOpen);
 }
 
+// The TV has a keyboard open: type here. Each change is on the TV at once, Done presses its last key.
+function paintTyping(t) {
+  const f = $("#typing"), i = f.typed, was = f.hidden;
+  f.hidden = !t;
+  if (!t) return (i.value = "");
+  f.querySelector("label").innerHTML = `<b>The TV asks for text</b> · ${esc(t.title)}`;
+  i.type = t.private ? "password" : "text";
+  if (was && location.search === "?type") i.focus();         // from the QR code beside the TV's keyboard
+  if (was || document.activeElement !== i && !t.private) i.value = t.text;
+}
+$("#typing").typed.oninput = (e) => { clearTimeout(paintTyping.t); paintTyping.t = setTimeout(() => api("POST", "/type", {text: e.target.value}), 150); };
+$("#typing").onsubmit = async (e) => {
+  e.preventDefault(); buzz(); clearTimeout(paintTyping.t);
+  const i = e.target.typed;
+  i.blur();
+  await api("POST", "/type", {text: i.value, done: true});
+};
 // What's going on comes by itself (/live: a /status whenever something changes); after an action of
 // one's own refresh() asks at once. Nothing heard for 20 s, or the line breaks: offline.
 let line = null, heard = 0;
@@ -1690,6 +1713,7 @@ function show(now) {
     `<button data-space>${gb(status.disk.free)} free</button>`,
   ].filter(Boolean).join(" · ");
   renderMini();
+  paintTyping(status.typing);
   renderDownloads();
   // The TV sends its remote's keys only to the device it thinks is on screen; after
   // another device claims that, keys stop until someone re-picks the source (2026-10-13).

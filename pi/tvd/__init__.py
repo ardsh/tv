@@ -9,7 +9,7 @@
   later                 the watchlist; new episodes
   files fetcher         moving, deleting, downloading
   sound player          speakers; mpv: play, remember, recover
-  posters menu apps qr  what the TV shows besides films
+  qr posters menu apps  what the TV shows besides films
   screen cec            the TV itself: its size, its remote
   server stream api     the phone's side: HTTP, films over it, every route
   main                  puts it together, what a person waits for first

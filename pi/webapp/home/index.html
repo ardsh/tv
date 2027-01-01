@@ -126,6 +126,11 @@ window.__tvKbKey = (name) => {
   if (name === 'stop') { text = ''; show() } else if (k) type(k); else return false
   return true
 }
+// a phone may type too, as on every keyboard (keyboard.js)
+window.__tvText = {
+  get: () => $('#kb').hidden ? null : { title: 'Search or address', text, private: false },
+  set: (v, done) => { if ($('#kb').hidden) return false; text = v; show(); if (done) go(); return true },
+}
 // Back (tvd asks the page first): closes the keyboard instead of leaving the app
 window.__tvBack = () => { if ($('#kb').hidden) return false; closeKb(); return true }
 

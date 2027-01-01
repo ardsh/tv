@@ -4,7 +4,7 @@ import time
 
 from .base import box, live
 from .network import NET
-from .menu import ass_text
+from .text import ass_text
 
 
 # (squares a side, bytes of data, check bytes) of versions 2 to 5 at level L: one block each, one small square
