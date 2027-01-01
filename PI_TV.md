@@ -285,7 +285,7 @@ The modules are in layers. Each one imports only from those above it in this tab
 | `titles`, `catalog`, `subs` | which title a file is; titles and sources from Stremio addons; subtitles |
 | `files`, `fetcher` | move and delete; the torrent session |
 | `sound`, `player` | speakers and volume; play, remember, recover, and the connection to mpv's socket |
-| `posters`, `menu`, `apps`, `qr` | the menu on the TV and its pictures; YouTube and Web; the QR code on the black screen |
+| `posters`, `menu`, `apps`, `qr` | the menu on the TV and its pictures; YouTube and Web; the QR code on the idle screen |
 | `screen`, `cec` | the picture follows the TV; the TV remote, and the TV's power and input |
 | `server`, `stream`, `api` | HTTP itself; a film over HTTP; every route, as a small function |
 | `main` | puts it together: `assemble()` makes the parts, then the page answers, then the rest starts |
@@ -403,7 +403,8 @@ screen. It shows what `/live` reports and calls the API; it keeps no state of it
 
 **The TV shows the way to it.** The black screen has a QR code with the number of the Pi (`http://192.168.178.154`), and below it that number and the name of the Wi-Fi:
 a phone must be on the same one. It is there 1.5 s after the screen turns black, as soon as the Pi has an address, and makes way at once for the menu, an app or a film.
-It follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
+A film that has been paused for 3 minutes gets a small one, without words, at the right edge; it goes as the film goes on.
+The code follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
 
 **It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote
 is on the phone in less than 0.1 s. A playing film's time runs by itself and is not sent. A hidden page closes the line. Nothing heard for
@@ -723,7 +724,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 | Part | Proves |
 |---|---|
-| `black` | a QR reader gets the page's address from the black screen; the code follows the address, and makes way for the menu and a film |
+| `black` | a QR reader gets the page's address from the black screen; the code follows the address, makes way for the menu and a film, and comes back in a long pause |
 | `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |

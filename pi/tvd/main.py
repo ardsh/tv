@@ -10,7 +10,7 @@ from .player import Player
 from .posters import POSTER_Q, warm_browse
 from .menu import TvMenu
 from .apps import Apps
-from .qr import watch_black
+from .qr import watch_idle
 from .screen import watch_screen
 from .cec import Cec
 from .system import AutoOff
@@ -82,7 +82,7 @@ def main():
     event("tvd.started", cec=box.cec.dev)
     for name, fn in {"downloads": lambda: start_downloads(cfg), "disks": DISK.loop, "net": watch_internet,
                      "address": lambda: watch_addresses(lambda: announce_address(cfg["bind"], port)),
-                     "screen": lambda: watch_screen(box.player), "qr": lambda: watch_black(box.player),
+                     "screen": lambda: watch_screen(box.player), "qr": lambda: watch_idle(box.player),
                      "browse-warm": lambda: warm_browse(TvMenu.P_COLS * 2)}.items():
         threading.Thread(target=fn, daemon=True, name=name).start()
     done.wait()

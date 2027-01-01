@@ -372,7 +372,7 @@ def check_web(b):
 
 
 def check_black(b):
-    """On the black screen: the page's address as a QR code, read here as a phone reads it."""
+    """On the black screen, and over a long pause: the page's address as a QR code, read here as a phone reads it."""
     def scanned():
         """What's on the TV now, painted and given to a QR reader."""
         now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == 62), None)
@@ -394,7 +394,7 @@ def check_black(b):
     film = f"{b.base.LIB}/Movies/On (2021).mkv"
     os.makedirs(os.path.dirname(film))
     open(film, "wb").close()
-    threading.Thread(target=b.qr.watch_black, args=(b.player,), daemon=True).start()
+    threading.Thread(target=b.qr.watch_idle, args=(b.player,), daemon=True).start()
     time.sleep(2)
     assert scanned() is None, "no address yet: nothing to scan"
     moves_to("192.168.178.154")
@@ -412,6 +412,23 @@ def check_black(b):
     b.player.play("file:Movies/On (2021).mkv", wake=False)
     time.sleep(1.5)
     assert scanned() is None, "the code is over the film"
+    b.qr.PAUSED = (3, *b.qr.PAUSED[1:])                                         # minutes, for a person
+
+    def pause(on):
+        b.conn.sendall((json.dumps({"event": "property-change", "name": "pause", "data": on}) + "\n").encode())
+    b.conn.sendall(b'{"event": "file-loaded"}\n')
+    pause(True), time.sleep(2)
+    assert scanned() is None, "a short pause: the picture stays as it is"
+    b.menu.open(), time.sleep(2)
+    assert scanned() is None, "the code is over the menu"
+    b.menu.close(), time.sleep(0.7)
+    assert scanned() is None, "picked in the menu, the next film may be starting"
+    until(lambda: scanned() == "http://172.20.10.11:7676", 2)
+    pause(False)
+    until(lambda: scanned() is None, 1)
+    pause(True), time.sleep(2)
+    assert scanned() is None, "every pause counts from its own start"
+    until(lambda: scanned(), 3)
     b.player.ctl("stop")
     until(lambda: scanned())
     b.sent.clear()
@@ -419,7 +436,7 @@ def check_black(b):
     until(lambda: scanned())
     moves_to(None)
     until(lambda: scanned() is None, 2)
-    print("black: the code leads to the page, follows the address, and makes way for the menu and a film")
+    print("black: the code leads to the page, follows the address, makes way for the menu and a film, and comes back in a long pause")
 
 
 CHECKS = {"web": check_web, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}

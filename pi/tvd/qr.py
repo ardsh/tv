@@ -1,4 +1,5 @@
-"""The way in for a phone: on the black screen, the page's address as a QR code. Shown by mpv (osd-overlay, ASS)."""
+"""The way in for a phone: the page's address as a QR code, large on the black screen, small over a film that's been
+paused for a while. Shown by mpv (osd-overlay, ASS)."""
 import time
 
 from .base import box, live
@@ -56,35 +57,46 @@ def qr(text):
     return [[at[r, c] for c in range(N)] for r in range(N)]
 
 
-def draw(addr, wifi, mid, size=14):
-    """ASS of the code on a light card (phones need the margin), and what it is; its middle at x = mid."""
+def draw(addr, wifi, size, words, mid, y0):
+    """ASS of the code, from y0 down and with its middle at x = mid, on a light card (phones need the margin)."""
     side, edge = N * size, 4 * size
-    x0, y0 = mid - side // 2, 300
+    x0, below = mid - side // 2, y0 + side + edge
     box_at = lambda x, y, w, h: f"m {x} {y} l {x + w} {y} {x + w} {y + h} {x} {y + h}"
     shape = lambda col, path: f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{col}&\\p1}}{path}{{\\p0}}"
     line = lambda y, fs, col, text: f"{{\\an8\\pos({mid},{y})\\fs{fs}\\bord0\\shad0\\1c&H{col}&}}{text}"
     dark = " ".join(box_at(x0 + c * size, y0 + r * size, size, size) for r, row in enumerate(qr(addr)) for c, on in enumerate(row) if on)
-    below = y0 + side + edge
-    return "\n".join([shape("D8D8D8", box_at(x0 - edge, y0 - edge, side + 2 * edge, side + 2 * edge)), shape("000000", dark),
-                      line(below + 24, 42, "D8D8D8", "Scan to use your phone as the remote"),
-                      line(below + 80, 32, "909090", addr.removeprefix("http://") + (f"   ·   Wi-Fi: {ass_text(wifi)}" if wifi else ""))])
+    return "\n".join([shape("D8D8D8", box_at(x0 - edge, y0 - edge, side + 2 * edge, side + 2 * edge)), shape("000000", dark)] + words * [
+        line(below + 24, 42, "D8D8D8", "Scan to use your phone as the remote"),
+        line(below + 80, 32, "909090", addr.removeprefix("http://") + (f"   ·   Wi-Fi: {ass_text(wifi)}" if wifi else ""))])
 
 
-def watch_black(player):
-    """Background: the code is there while the screen is black, and gone at once when it isn't. Black for a moment
-    isn't enough (the next episode, a film coming back). It changes places: a picture that stays burns into some TVs."""
-    seen, shown, since = 0, None, None
+# When, how large (pixels a square), with words?, and where: it moves every 5 minutes, as a picture that stays burns into some TVs.
+BLACK = 1.5, 20, True, ((960, 250), (360, 250), (1560, 250))     # a good quarter of the width. Not at once: the next episode may follow
+PAUSED = 180, 10, False, ((1700, 95), (1700, 590))               # small, at the right edge, above the subtitles
+
+
+def watch_idle(player):
+    """Background: the code is there while the screen is black or a film has been paused for long, and gone at once
+    when that ends. Never with the menu, nor in the first moment after it: what was picked there may be starting."""
+    seen, shown, kind, since = 0, None, None, 0
     while True:
         seen = live.wait(seen, 1)
-        mpv = player.mpv.sock                          # another one: mpv restarted, and shows nothing of ours
-        black = player.session.get("state") not in ("playing", "paused") and not (box.menu and box.menu.is_open)
-        since = (since or time.time()) if black else None
-        on = black and time.time() - since >= 1.5 and NET.get("addr")
-        want = (mpv, *((NET["addr"], NET.get("wifi"), (480, 960, 1440)[int(time.time() // 300) % 3]) if on else ()))
+        mpv, t = player.mpv.sock, time.monotonic()     # another mpv: it restarted, and shows nothing of ours
+        now = {"playing": None, "paused": PAUSED}.get(player.session.get("state"), BLACK)
+        if now is not kind:
+            kind, since = now, t
+        want = (mpv,)
+        if kind:
+            wait, size, words, places = kind
+            if box.menu and box.menu.is_open:
+                since = max(since, t + 1.5 - wait)
+            still = t - since - wait
+            if still >= 0 and NET.get("addr"):
+                want = mpv, NET["addr"], NET.get("wifi"), size, words, *places[int(still // 300) % len(places)]
         if want == shown or not mpv:
             continue
         try:
-            player.mpv.cmd("osd-overlay", 62, *(("ass-events", draw(*want[1:])) if on else ("none", "")), 1920, 1080, 0)
+            player.mpv.cmd("osd-overlay", 62, *(("ass-events", draw(*want[1:])) if want[1:] else ("none", "")), 1920, 1080, 0)
             shown = want
         except (ConnectionError, RuntimeError, OSError):    # mpv restarting: the next look does it
             pass

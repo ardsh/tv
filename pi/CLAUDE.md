@@ -112,8 +112,9 @@ journalctl -u tvd -u mpv -n 50
   between Pi TV and the app (YouTube), both ways, blank screen or playing (2026-10-26, asked; it was Library).
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after
   playback stops or ends the black screen shows a 20 s hint line (`Player._idle_hint`).
-- The black screen shows the phone page's address as a QR code, with the number and the Wi-Fi's name (`tvd/qr.py`, `watch_black`:
-  overlay 62, after 1.5 s of black; not under the menu or a film). It moves every 5 min: a still picture burns into some TVs.
+- The black screen shows the phone page's address as a QR code, with the number and the Wi-Fi's name (`tvd/qr.py`, `watch_idle`:
+  overlay 62, after 1.5 s of black; not under the menu or a film). A film paused for 3 min (asked, 2027-01-01) gets a small one at the
+  right edge, without words. Sizes, waits and places: `BLACK`, `PAUSED` there. It moves every 5 min: a still picture burns into some TVs.
 - Episodes from the remote: ▲/▼ while playing = volume (2026-10-26, asked: they were previous/next
   episode, which confused), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
   under season headings (✓ watched, time left, ▶ playing; catalog titles when known).
