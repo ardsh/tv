@@ -353,7 +353,8 @@ Available" otherwise. So tvd:
 - keeps looking if the TV is off when it starts.
 
 If keys stop, choose the Pi's input on the TV again, or tap **Reconnect remote** on the page (`POST /cec/claim`). Playing something for a person sends "switch on"
-and "show me" to the TV; `wake: false` prevents that.
+and "show me" to the TV; `wake: false` prevents that. A TV that reads as disconnected gets neither: nothing plays on it (`Player.no_tv`).
+This Samsung reads so when it is off.
 
 **Keys while something plays**
 
@@ -405,7 +406,7 @@ screen. It shows what `/live` reports and calls the API; it keeps no state of it
 
 **The TV shows the way to it.** The black screen has a QR code with the number of the Pi (`http://192.168.178.154`), and below it that number and the name of the Wi-Fi:
 a phone must be on the same one. It is there 1.5 s after the screen turns black, as soon as the Pi has an address, and makes way at once for the menu, an app or a film.
-A film that has been paused for 20 seconds gets a small one, without words, at the right edge; it goes as the film goes on.
+A paused film gets a small one after 3 to 4 seconds, without words, at the right edge; it goes as the film goes on.
 The code follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
 
 **It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote
@@ -758,12 +759,13 @@ tv rm <key>                        delete
 |---|---|
 | mpv | systemd restarts it in 1 s; the film comes back at its place |
 | tvd | the film plays on; tvd restarts in 2 s and connects again |
-| power | at the next start: the same film, at most 30 s back |
+| power | at the next start: the black screen; OK goes on with the same film, at most 30 s back |
 | a state file | the last good copy is used |
 | the stick has an error | one repair start (section 5) |
 | Wi-Fi without internet | another saved network |
 | No known Wi-Fi | the Pi's own, for setting up or for the remote alone (section 20) |
 | TV off at the start | picture, sound and remote are found when it comes on |
+| TV off or unplugged | the film pauses within 7 s and keeps its place; nothing plays or goes on until the TV is there, and the page says why |
 | a download without sharers | marked as stuck, another source offered |
 
 ## 25. Security

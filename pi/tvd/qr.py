@@ -1,5 +1,5 @@
-"""The way in for a phone: the page's address as a QR code, large on the black screen, small over a film that's been
-paused for a while; and the way onto the Pi's own Wi-Fi while that's on. Shown by mpv (osd-overlay, ASS)."""
+"""The way in for a phone: the page's address as a QR code, large on the black screen, small over a paused
+film; and the way onto the Pi's own Wi-Fi while that's on. Shown by mpv (osd-overlay, ASS)."""
 import time
 
 from .base import box, live
@@ -86,12 +86,12 @@ def draw(heading, codes, part, width, y0):
 
 # When, how wide, and where: it moves every 5 minutes, as a picture that stays burns into some TVs.
 BLACK = 1.5, 500, ((960, 250), (360, 250), (1560, 250))     # a good quarter of the width. Not at once: the next episode may follow
-PAUSED = 20, 250, ((1700, 95), (1700, 590))                # small, at the right edge, above the subtitles, without words
+PAUSED = 3, 250, ((1700, 95), (1700, 590))                  # small, at the right edge, above the subtitles, without words
 SETUP = 0, 430, ((960, 240), (760, 270), (1160, 210))       # no Wi-Fi: what we do about it, or the code for the Pi's own (hotspot.py)
 
 
 def watch_idle(player):
-    """Background: the code is there while the screen is black or a film has been paused for long, and gone at once
+    """Background: the code is there while the screen is black or a film is paused, and gone at once
     when that ends. Never with the menu, nor in the first moment after it: what was picked there may be starting."""
     seen, shown, kind, since = 0, None, None, 0
     while True:

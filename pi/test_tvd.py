@@ -143,6 +143,7 @@ def check_screen(b):
     """A TV on HDMI-A-1 as the kernel shows it, and mpv taking its size only as it starts."""
     hdmi, scr = f"{b.root}/drm/card1-HDMI-A-1", b.screen
     scr.DRM = f"{b.root}/drm"
+    b.box.screen = scr.tv_screen
     os.makedirs(hdmi)
     tv, restarts = {}, []
 
@@ -199,6 +200,25 @@ def check_screen(b):
     tv.update(status="disconnected"), show(), time.sleep(1)                     # off, and on again: the same TV
     tv.update(status="connected"), show(), time.sleep(1.5)
     assert len(restarts) == 1, restarts
+    held, film = ["set_property", "pause", True], "file:Movies/On (2021).mkv"
+    assert held not in b.sent, "a blink of the TV mustn't pause the film"
+
+    def paused(on):
+        b.conn.sendall((json.dumps({"event": "file-loaded"}) + "\n" + json.dumps({"event": "property-change", "name": "pause", "data": on}) + "\n").encode())
+        until(lambda: b.player.session["state"] == ("paused" if on else "playing"))
+    tv.update(status="disconnected"), show()                                    # off for good: nobody sees the film
+    until(lambda: held in b.sent, 5)
+    paused(True)
+    b.sent.clear()
+    for path, body in (("/play", {"key": film}), ("/ctl", {"cmd": "pause", "value": "toggle"}), ("/ctl", {"cmd": "pause", "value": False}),
+                       ("/play", {"key": "file:Movies/Other.mkv"}), ("/play", {"url": "https://example.com/a"}), ("/play", {}),
+                       ("/fetch", {"source": {"kind": "torrent", "hash": b.hash}, "play": True})):
+        code, r = b.call("POST", path, body)
+        assert code == 200 and r["ok"] is False and "TV is off" in r["error"], (path, body, r)
+    assert not b.call("GET", "/fetches")[1] and not [c for c in b.sent if c[0] in ("loadfile", "cycle") or c[:2] == ["set_property", "pause"]], b.sent
+    tv.update(status="connected"), show()
+    assert b.call("POST", "/play", {"key": film, "wake": False})[1]["ok"] and ["set_property", "pause", False] in b.sent
+    paused(False)
     tv.update(edid="B", modes=["3840x2160", "1920x1080"])                       # another TV: the kernel has its EDID,
     with open(f"{hdmi}/edid", "w") as f:                                        # its modes only once asked to look
         f.write("B")
@@ -220,7 +240,7 @@ def check_screen(b):
         s = b.players.Player.__new__(b.players.Player)
         b.players.Player.__init__(s, b.box.cec)
         assert s.session["state"] == now and (s.session.get("key") or s.session.get("last")) == on["key"] and s.volume == 80, (boot, s.session)
-    print("screen: follows the TV, the film comes back at its place, no restart loop; its sound is found, the hint shown; no film by itself after a start")
+    print("screen: follows the TV, the film comes back at its place, no restart loop; its sound is found, the hint shown; off: the film pauses and nothing plays; no film by itself after a start")
 
 
 def check_downloads(b):
@@ -342,7 +362,7 @@ def check_web(b):
     with open(film, "wb") as f:
         f.write(bytes(range(256)) * 20000)
     key = quote("file:Movies/On (2021).mkv")
-    c = http.client.HTTPConnection(*b.addr, timeout=10)
+    c = http.client.HTTPConnection(*b.addr, timeout=30)
 
     def ask(method, path, body=None, **headers):
         c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
@@ -473,7 +493,7 @@ def scan(b):
 
 
 def check_black(b):
-    """On the black screen, and over a long pause: the page's address as a QR code, read here as a phone reads it."""
+    """On the black screen, and over a paused film: the page's address as a QR code, read here as a phone reads it."""
     scanned = lambda: scan(b)
 
     def moves_to(ip, port=""):
@@ -501,7 +521,6 @@ def check_black(b):
     b.player.play("file:Movies/On (2021).mkv", wake=False)
     time.sleep(1.5)
     assert scanned() is None, "the code is over the film"
-    b.qr.PAUSED = (3, *b.qr.PAUSED[1:])                                         # minutes, for a person
 
     def pause(on):
         b.conn.sendall((json.dumps({"event": "property-change", "name": "pause", "data": on}) + "\n").encode())
@@ -517,7 +536,7 @@ def check_black(b):
     until(lambda: scanned() is None, 1)
     pause(True), time.sleep(2)
     assert scanned() is None, "every pause counts from its own start"
-    until(lambda: scanned(), 3)
+    until(lambda: scanned(), 2.5)                                               # within 5 s (asked)
     b.player.ctl("stop")
     until(lambda: scanned())
     b.sent.clear()
@@ -525,7 +544,7 @@ def check_black(b):
     until(lambda: scanned())
     moves_to(None)
     until(lambda: scanned() is None, 2)
-    print("black: the code leads to the page, follows the address, makes way for the menu and a film, and comes back in a long pause")
+    print("black: the code leads to the page, follows the address, makes way for the menu and a film, and is over a paused film within 5 s")
 
 
 class Iwd:

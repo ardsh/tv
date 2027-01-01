@@ -25,6 +25,7 @@ class Box:
     auto_off = None                # AutoOff
     mover = None                   # Mover
     hotspot = None                 # Hotspot
+    screen = None                  # screen.tv_screen: the TV that's connected now; None on a computer, which has its own
     downloads_ready = threading.Event()      # the fetcher is there (or never will be)
     pc = False                     # on a computer, from the stick (pc.py): no remote, power, Wi-Fi switching
     port = 7676

@@ -12,7 +12,7 @@ from .posters import POSTER_Q, warm_browse
 from .menu import TvMenu
 from .apps import Apps
 from .qr import watch_idle
-from .screen import watch_screen
+from .screen import tv_screen, watch_screen
 from .cec import Cec
 from .system import AutoOff
 from .server import serve
@@ -23,6 +23,7 @@ def assemble(cfg, tv=True):
     """The parts, into `box`, where they find each other. tv: with a menu and apps on a TV (not on a computer)."""
     box.catalog = Catalog(cfg)
     box.cec = Cec(cfg)
+    box.screen = tv_screen if tv else None
     box.player = Player(box.cec)
     box.auto_off, box.mover = AutoOff(), Mover()
     if tv:

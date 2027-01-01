@@ -131,9 +131,18 @@ class Player:
         except (ConnectionError, RuntimeError, OSError):
             pass
 
+    def no_tv(self):
+        """With the TV off or unplugged nothing plays on it: nobody would see or hear it, and the place in the film
+        would run away. The answer for who asks, or None if the TV is there."""
+        if box.screen and not box.screen():
+            return {"ok": False, "error": "The TV is off or not connected. Turn it on, then play."}
+
     # -- verbs
 
     def play(self, key, why="request", start=None, wake=True, name=None, paused=False):
+        if not paused and (no := self.no_tv()):
+            event("play.no_tv", key=key, why=why)
+            return no
         if box.apps and box.apps.active:              # something to watch: the app steps behind Pi TV
             if why.startswith("recover"):     # ...but not for a reload nobody asked for
                 return {"ok": False, "error": f"{box.apps.active} has the screen"}
@@ -197,6 +206,8 @@ class Player:
         m = self.mpv
         if cmd == "pause":
             v = {"toggle": None, None: None, True: True, False: False, "true": True, "false": False}.get(value, None)
+            if not v and self.session.get("paused") and (no := self.no_tv()):
+                return no
             if v is None:
                 m.cmd("cycle", "pause")
             else:

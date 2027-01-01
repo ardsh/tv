@@ -29,12 +29,18 @@ def watch_screen(player, every=5):
     """Background: the picture follows the TV. mpv takes the TV's size only as it starts: started
     before the TV has sent its EDID, or with another TV plugged in since, it stays at the wrong
     one. Then it's restarted (what's on comes back at its place), once per TV and size. The
-    sound system too looks for a TV only as it starts: with none then, there's no HDMI output."""
+    sound system too looks for a TV only as it starts: with none then, there's no HDMI output.
+    And a film whose TV is gone is paused: it goes on when a person says so (Player.no_tv)."""
     seen, tried, greeted, wrong, wait = None, None, None, 0, min(every, 1)
     while True:
         time.sleep(wait)
         try:
             tv = tv_screen()
+            if not tv and player.session.get("state") == "playing":     # off or unplugged, in the middle of a film
+                time.sleep(2)                           # not for a blink, as when the TV changes its input
+                if not tv_screen():
+                    event("screen.gone", key=player.session.get("key"))
+                    player.ctl("pause", True)
             if tv and (not tv[1] or tv[1] != seen):     # no EDID yet, or another TV: read it again
                 sudo("sh", "-c", f"echo detect > {tv[0]}/status")
                 tv = tv_screen()

@@ -419,6 +419,8 @@ def fetch(rq):
     b, dl = rq.body, _downloads()
     why, ident = b.get("why") or "picked", b.get("identity") or {}
     play, keep, wake = bool(b.get("play")), bool(b.get("keep", not b.get("play"))), b.get("wake", True)
+    if play and (no := box.player.no_tv()):
+        return no
     if b.get("n") is not None:
         last = read_json("last-sources.json", {})
         src = next((x for x in last.get("sources", []) if x.get("n") == int(b["n"])), None)

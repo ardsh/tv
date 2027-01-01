@@ -79,7 +79,9 @@ journalctl -u tvd -u mpv -n 50
   prefers (`screen.resized`; what's on comes back at its place; once per TV and size). 1024x768 with an
   empty `edid` = the TV sent none; with one, the TV prefers it (this 2008 Samsung does). A sound system started
   before the TV was there has no HDMI output: restarted then (`audio.found_late`). The first picture on a TV
-  comes with a 60 s hint line, over the QR code. mpv draws at 1920x1080 on every TV (`drm-draw-surface-size`), scaled by the display
+  comes with a 60 s hint line, over the QR code. No connected TV (this Samsung reads `disconnected` when off) → nothing plays (asked 2027-01-01:
+  a film had played to nobody): `Player.no_tv` refuses play, go on and a source's Play (`play.no_tv`; also with a Bluetooth speaker), and a film
+  that's on is paused 2-7 s after the TV goes (`screen.gone`). mpv draws at 1920x1080 on every TV (`drm-draw-surface-size`), scaled by the display
   hardware: the menu and posters (`overlay-add` pixels) count on that. Web's zooms are for a 1920-wide
   screen and scale with it.
 - HDMI: the TV may be on either port, display `/dev/dri/card1`: HDMI-A-1 = audio `hdmi:CARD=vc4hdmi0`, CEC `/dev/cec0`;
@@ -113,7 +115,7 @@ journalctl -u tvd -u mpv -n 50
   The menu shows the key that applies on the right of each row; 3 (info) lists them; after
   playback stops or ends the black screen shows a 20 s hint line (`Player._idle_hint`).
 - The black screen shows the phone page's address as a QR code, with the number and the Wi-Fi's name (`tvd/qr.py`, `watch_idle`:
-  overlay 62, after 1.5 s of black; not under the menu or a film). A film paused for 20 s (asked, 2027-01-01) gets a small one at the
+  overlay 62, after 1.5 s of black; not under the menu or a film). A paused film gets a small one after 3-4 s (asked: within 5) at the
   right edge, without words. Sizes, waits and places: `BLACK`, `PAUSED` there. It moves every 5 min: a still picture burns into some TVs.
 - Episodes from the remote: ▲/▼ while playing = volume (2026-10-26, asked: they were previous/next
   episode, which confused), 3 shows what's next, 5 → **Episodes** (first item) lists the show's episodes
