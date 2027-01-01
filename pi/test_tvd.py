@@ -3,7 +3,7 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg, mpv and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|space|subs|web]     all at once by default"""
+  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|sleep|space|subs|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, types, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote, unquote
@@ -288,6 +288,82 @@ def check_downloads(b):
     reader.join(10)
     assert not reader.is_alive() and pause(True)[0] == 400
     print("finished: in the library, nothing left to pause")
+
+
+def check_sleep(b):
+    """The sleep timer, and a TV that nobody watches. A minute is a second here; the keys come as the remote sends them."""
+    sysm, cec = importlib.import_module("tvd.system"), b.box.cec
+    told, cec.dev, cec.active = [], "cec", True
+    cec._send = lambda to, op, payload=b"": told.append((to, op))
+    off = lambda: (0, 0x36) in told
+    sysm.Sleep.LAST, sysm.PCM = 3, f"{b.root}/pcm*"
+    z = b.box.sleep = sysm.Sleep({"idle_standby_minutes": 0})
+    eps = [f"file:Shows/Ex/Season 1/Ex S01E0{n}.mkv" for n in (1, 2)]
+    os.makedirs(f"{b.base.LIB}/Shows/Ex/Season 1")
+    for key in eps:
+        open(f"{b.base.LIB}/{key[5:]}", "wb").close()
+    tell = lambda **ev: b.conn.sendall((json.dumps(ev) + "\n").encode())
+    gains = lambda: [c[2] for c in b.sent if c[:2] == ["set_property", "volume-gain"]]
+    press = lambda name: cec._key({"ok": 352, "5": 517, "down": 108}[name], False)
+
+    def on(key=eps[0]):
+        b.player.play(key, wake=False)
+        tell(event="file-loaded")
+        b.player.session.update(position=1000.0, duration=1500.0)
+        told.clear(), b.sent.clear()
+
+    on()
+    assert b.call("POST", "/sleep", {"minutes": 0.1})[1]["armed"]                 # 6 s
+    time.sleep(2)
+    assert not gains(), "the sound fades in the last minute, not before"
+    until(lambda: b.call("GET", "/status")[1]["sleep"]["last"] and gains(), 3)
+    press("ok")                                                                 # not yet: 30 more, the film plays on
+    s = b.call("GET", "/status")[1]
+    assert s["sleep"] == {"armed": True, "end": False, "minutes": 30, "last": False} and gains()[-1] == 0, (s["sleep"], gains())
+    assert not any(c[0] == "cycle" for c in b.sent) and s["session"]["state"] == "playing", "the key did its usual job too"
+    time.sleep(0.7), press("ok")                                                # closer together it's one held key
+    until(lambda: any(c[:2] == ["cycle", "pause"] for c in b.sent), 2)
+    b.call("POST", "/sleep", {"minutes": 0.05})
+    until(off, 6)
+    assert min(gains()) < -15 and b.player.session["state"] == "stopped" and b.player.marks[eps[0]]["position"] >= 1000
+    until(lambda: gains()[-1] == 0, 2)                                          # the next film isn't silent
+    print("sleep: the sound fades, the film stops at its place, the TV goes off; a key in the last minute gives 30 more")
+
+    on()
+    b.menu.open(), b.menu.stack[-1].items[[i["label"] for i in b.menu.stack[-1].items].index("Sleep timer")]["action"]()
+    next(i for i in b.menu.stack[-1].items if i["label"] == "At the end of this episode")["action"]()
+    assert b.call("GET", "/status")[1]["sleep"]["end"] and "goes off at the end" in b.player.info_text()
+    b.player.session["position"] = 1499.0
+    tell(event="end-file", reason="eof")
+    until(off, 3)
+    time.sleep(1)
+    assert b.player.marks[eps[0]]["finished"] and b.player.session["state"] == "stopped" and not any(c[0] == "loadfile" for c in b.sent), "the next episode began"
+    on(), b.call("POST", "/sleep", {"end": True}), b.player.ctl("stop")
+    until(lambda: not b.call("GET", "/status")[1]["sleep"]["armed"], 3)
+    assert not off() and b.call("POST", "/sleep", {"end": True})[1]["ok"] is False, "nothing is on"
+    on(), b.call("POST", "/sleep", {"minutes": 0.02}), setattr(cec, "active", False)      # the TV shows another input
+    until(lambda: b.player.session["state"] == "stopped", 5)
+    assert not off(), "someone watches something else there"
+    print("sleep: at the end of an episode nothing follows; a TV that shows something else stays on")
+
+    cec.active, z.idle = True, 5                                                # black, and nobody there
+    z.quiet = time.time()
+    until(lambda: z.view()["last"], 4)
+    press("down")
+    assert not z.until and not b.menu.is_open, "the key only says: stay on"
+    with open(f"{b.root}/pcm0", "w") as f:
+        f.write("state: RUNNING\n")
+    time.sleep(6)
+    assert not off() and not z.until, "Spotify plays under the black screen"
+    with open(f"{b.root}/pcm0", "w") as f:
+        f.write("closed\n")
+    until(off, 9)
+    on(), z.idle and time.sleep(7)
+    assert not off(), "a film is on"
+    b.player.session.update(state="paused", paused=True)
+    until(off, 9)
+    assert b.player.session["state"] == "paused"
+    print("sleep: a black or paused screen goes off when nobody is there, not under music")
 
 
 def check_space(b):
@@ -853,7 +929,7 @@ def check_lan(b):
         pc.wait(10)
 
 
-CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "space": check_space}
+CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "sleep": check_sleep, "space": check_space}
 SIZE_MB = {"priority": 300, "space": 48}
 
 if __name__ == "__main__":

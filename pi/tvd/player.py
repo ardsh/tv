@@ -470,6 +470,8 @@ class Player:
             q = s.get("queue") or []
             lines += ["", f"next in this folder: {item_name(q[0])}" if q else "last one in this folder",
                       "5 → This folder for another  ·  ▲ ▼ volume"]
+        if box.sleep and box.sleep.text():
+            lines.append(f"the TV goes off {box.sleep.text()}")
         lines.append("5 menu  ·  7 Browse  ·  8 Search  ·  9 YouTube")
         return "\n".join(lines)
 
@@ -690,7 +692,9 @@ class Player:
                     queue = s.get("queue") or []
                     self.session = {"state": "stopped", "last": key}
                     self._save_session()
-                    if queue:
+                    if box.sleep and box.sleep.at_end():
+                        pass
+                    elif queue:
                         threading.Thread(target=self.play, args=(queue[0], "auto-next", None, False), daemon=True).start()
                     else:
                         self._idle_hint()
@@ -790,6 +794,7 @@ class Player:
             "continue": self.continue_list(),
             "disk": {"free": du.free, "total": du.total, "coming": box.fetcher.coming() if box.fetcher else 0},
             "auto_off": box.auto_off.view() if box.auto_off else {"armed": False},
+            "sleep": box.sleep.view() if box.sleep else {"armed": False},
             "moves": box.mover.view() if box.mover else [],
             "health": health(self.mpv.connected.is_set() or bool(box.apps and box.apps.active), self.cec),
             "pc": box.pc,

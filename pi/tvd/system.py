@@ -1,7 +1,7 @@
 """The machine: memory, consoles, switching it off, its health."""
-import os, subprocess, threading, time
+import glob, math, os, subprocess, threading, time
 
-from .base import box, event, sudo
+from .base import box, event, live, sudo
 from .network import NET
 
 
@@ -135,6 +135,128 @@ class AutoOff:
             elif time.time() >= self.deadline:
                 self.armed, self.deadline = False, 0
                 power("off")
+
+
+PCM = "/proc/asound/card*/pcm*p/sub*/status"
+
+
+def sounding():
+    """Does anything play sound on the TV (Spotify does, under a black screen)?"""
+    for f in glob.glob(PCM):
+        with open(f) as s:
+            if "RUNNING" in s.read():
+                return True
+    return False
+
+
+class Sleep:
+    """The sleep timer: after some minutes, or when what's on ends, the film stops at its place and the TV goes to
+    standby. The Pi stays on. The same with a screen that is black, or paused, and that nobody touches for
+    idle_standby_minutes. In the last minute the sound fades away, and any key on the remote means: not yet."""
+    LAST, MORE, FADE = 60, 30 * 60, -30          # seconds, seconds, dB
+
+    def __init__(self, cfg):
+        self.idle = 60 * cfg.get("idle_standby_minutes", 0)
+        self.until, self.why = 0, None           # when, and "timer" or "idle"
+        self.end = False                         # when what's on ends
+        self.quiet = time.time()                 # since when nothing is on and nobody does anything
+        self.warned = False
+        threading.Thread(target=self._loop, daemon=True, name="sleep").start()
+
+    def set(self, minutes=None, end=False):
+        """In so many minutes, or at the end of what's on, or (neither) not at all."""
+        if end and box.player.session.get("state") not in ("playing", "paused"):
+            return {"ok": False, "error": "nothing is on"}
+        self._count(time.time() + 60 * float(minutes) if minutes else 0, "timer")
+        self.end = bool(end)
+        event("sleep.set", minutes=minutes, end=self.end)
+        return {"ok": True, **self.view()}
+
+    def view(self):
+        left = self.until - time.time() if self.until else None
+        return {"armed": bool(self.end or self.until), "end": self.end, "minutes": left and max(1, math.ceil(left / 60)),
+                "last": bool(left and left <= self.LAST)}
+
+    def text(self):
+        v = self.view()
+        return "at the end" if v["end"] else f"in {v['minutes']} min" if v["armed"] else ""
+
+    def key(self):
+        """A key on the remote. In the last minute it only means "not yet": True, and it does nothing else."""
+        self.quiet = time.time()
+        if not (self.warned and self.until):
+            return False
+        timer = self.why == "timer"
+        self._count(time.time() + self.MORE if timer else 0, "timer")
+        box.player.say(f"{self.MORE // 60} minutes more" if timer else "Staying on", 2500)
+        event("sleep.not_yet")
+        return True
+
+    def at_end(self):
+        """What's on has ended. True if the timer waited for that: then nothing follows."""
+        if not self.end:
+            return False
+        self.end = False
+        threading.Thread(target=self._off, args=("end",), daemon=True).start()
+        return True
+
+    def _count(self, until, why):
+        self.until, self.why, self.end = until, why, False
+        if self.warned:
+            self.warned = False
+            self._gain(0)
+        live.changed()
+
+    def _gain(self, db):
+        try:
+            box.player.mpv.cmd("set_property", "volume-gain", round(db, 1))       # not "volume": that one is remembered
+        except (ConnectionError, RuntimeError, OSError):
+            pass                                 # mpv isn't there (an app is)
+
+    def _off(self, why):
+        p = box.player
+        if box.apps and box.apps.active:
+            box.apps.leave("sleep timer", film=False)
+        if p.session.get("state") == "playing":
+            p.ctl("stop")
+        told = box.cec.standby()
+        event("sleep.off", why=why, tv=told)
+        self._count(0, None)
+        self.quiet = time.time()
+
+    def _look(self):
+        t, on = time.time(), box.player.session.get("state")
+        if on == "playing" or (box.menu and box.menu.is_open) or (box.apps and box.apps.active) or (box.hotspot and box.hotspot.stage) \
+                or not box.cec.active:
+            self.quiet = t
+        if self.end and on not in ("playing", "paused"):
+            self.set()                           # stopped by hand
+        if self.why == "idle" and self.until and self.quiet == t:
+            self._count(0, None)                 # something goes on again
+        if self.idle and not self.until and t - self.quiet > self.idle - self.LAST:
+            if sounding():
+                self.quiet = t
+            else:
+                self._count(t + self.LAST, "idle")
+        left = self.until - t
+        if self.until and left <= 0:
+            self._off(self.why)
+        elif self.until and left <= self.LAST:
+            if not self.warned:
+                self.warned = True
+                live.changed()
+                box.player.say("The TV goes off in a minute\n" + (f"Any key: {self.MORE // 60} minutes more" if self.why == "timer" else "Any key: it stays on"), 6000)
+            if on == "playing":
+                self._gain(self.FADE * (1 - left / self.LAST))
+
+    def _loop(self):
+        while True:
+            time.sleep(1)
+            try:
+                self._look()
+            except Exception as e:  # noqa: BLE001 — the next look may do better
+                event("sleep.error", error=f"{type(e).__name__}: {e}")
+                time.sleep(30)
 
 
 def vt_active():

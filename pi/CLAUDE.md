@@ -173,6 +173,9 @@ journalctl -u tvd -u mpv -n 50
 - Space: 1 GB stays free; running downloads' rest counts as taken (`Fetcher.no_room`); a magnet or season that turns out too big is paused with
   `short` (the reason) in `/fetches`. Free up space (phone: tap "GB free"; TV: Settings): `files.spare` / `free_up`, `GET|POST /spare`. Deleting a
   watched item keeps its mark and subtitles, and always subtitles with a name (`film_gone`).
+- Sleep timer (`Sleep` in `system.py`, `POST /sleep`, `/status` `sleep`): at a time or the end of what's on → stop, CEC standby (`Cec.standby`, only if the
+  TV shows us); the last minute fades `volume-gain`, any key = 30 min more. The same after `idle_standby_minutes` (60) of a black or paused screen,
+  not while an ALSA device runs (Spotify). Whether the TV obeyed: `cec.standby` `tv_gone` in the log.
 - "Shut down when downloads finish" (phone ⏻ sheet, `POST /power {action:"after-downloads", on}`,
   `AutoOff` in tvd): waits for every download, for playback (a pause counts for 20 min),
   then a 60 s warning on the TV; any remote key cancels. State in `/status` `auto_off`.

@@ -473,7 +473,7 @@ async function playerSheet() {
     ${auds.length > 1 ? `<div class="lbl">Audio</div><div class="chips">${auds.map((t) =>
       `<button data-aid="${t.id}" class="${t.selected ? "on" : ""}">${esc(langName(t.lang))}${t.title ? " · " + esc(t.title.slice(0, 20)) : ""}${t.channels > 2 ? ` · ${t.channels === 6 ? "5.1" : t.channels === 8 ? "7.1" : t.channels + " ch"}` : ""}</button>`).join("")}</div>` : ""}
     ${s.album ? `<div class="row1"><button data-openalbum="${esc(s.album)}">▦ This album — all its videos</button></div>` : ""}
-    <div class="row1 onpi"><button data-soundsheet>🔊 Speaker & volume…</button></div>`);
+    <div class="row2 onpi"><button data-soundsheet>🔊 Speaker…</button><button data-sleepsheet>🌙 ${status?.sleep?.armed ? "Off " + sleepText() : "Sleep timer…"}</button></div>`);
   el.querySelector(".panel").scrollTop = keepScroll;
   loadVol();
   const bar = $("#p-bar");
@@ -700,12 +700,31 @@ async function spaceSheet() {
   };
 }
 
+// The TV off after a while, or when what's on ends; the Pi stays on.
+const sleepText = () => status?.sleep?.end ? "at the end" : `in ${status?.sleep?.minutes} min`;
+function sleepSheet() {
+  playerOpen = false;
+  const on = status?.sleep?.armed, s = playing();
+  openSheet(`${sheetHead("Sleep timer")}
+    <div class="meta" style="color:var(--dim);font-size:13px">${on ? `The TV goes off ${sleepText()}. ` : ""}The film keeps its place, and downloads go on. In the last minute the sound fades; any key on the remote then gives 30 minutes more.</div>
+    ${[30, 60, 90].map((n) => `<button data-min="${n}">In ${n} minutes</button>`).join("")}
+    ${s ? `<button data-min="end">At the end of ${/S\d+E\d+/.test(s.name) ? "this episode" : "this film"}</button>` : ""}
+    ${on ? `<button data-min="off" class="danger">No sleep timer</button>` : ""}`).onclick = async (e) => {
+    const n = e.target.dataset.min; if (!n) return;
+    closeSheet();
+    const r = await api("POST", "/sleep", n === "off" ? {} : n === "end" ? {end: true} : {minutes: +n});
+    await refresh();
+    if (r.ok) toast(r.armed ? `The TV goes off ${sleepText()}` : "No sleep timer");
+  };
+}
+
 function powerSheet() {
   openSheet(`${sheetHead("TV box")}
       <div class="idle" style="font-size:13px" id="boxinfo"></div>
       ${status?.auto_off?.armed
         ? `<button data-a="afteroff">✕ Don't shut down after downloads</button>`
         : `<button data-a="afteron">Shut down when downloads finish</button>`}
+      <button data-sleepsheet>🌙 Sleep timer${status?.sleep?.armed ? ` · ${sleepText()}` : ""}…</button>
       <button data-space>Free up space…</button>
       <button data-a="reboot">Restart</button>
       <button data-a="off" class="danger">Shut down now…</button>`);
@@ -821,6 +840,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-soundsheet]")) return soundSheet();
   if (e.target.closest("[data-websheet]")) return webSheet();
   if (e.target.closest("[data-space]")) return spaceSheet();
+  if (e.target.closest("[data-sleepsheet]")) return sleepSheet();
   const dv = e.target.closest("button[data-dvol]");
   if (dv) { buzz(); return setVol({step: +dv.dataset.dvol}); }
   const b = e.target.closest("button[data-c]");
@@ -880,7 +900,11 @@ function renderDownloads() {
   const low = !status || room() > 4e9 ? "" : `<div class="tile" style="margin-top:12px;display:flex;align-items:center;gap:10px;border-color:var(--bad)">
       <div style="flex:1;font-size:13px"><b>Space is low</b><div class="meta">${esc(freeText())}</div></div>
       <button data-space style="min-height:38px;padding:4px 14px">Free up…</button></div>`;
-  const all = banner + low + html + moves;
+  const sl = status?.sleep || {};
+  const sleep = !sl.armed ? "" : `<div class="tile" style="margin-top:12px;display:flex;align-items:center;gap:10px">
+      <div style="flex:1;font-size:13px"><b>🌙 The TV goes off ${sl.last ? "in a minute" : sleepText()}</b></div>
+      <button data-sleepsheet style="min-height:38px;padding:4px 14px">Change…</button></div>`;
+  const all = banner + sleep + low + html + moves;
   const el = $("#downloads");
   if (el.dataset.h !== all && !el.querySelector("[data-sure]")) { el.dataset.h = all; el.innerHTML = all; }
 }

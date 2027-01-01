@@ -23,6 +23,7 @@ class Box:
     menu = None                    # TvMenu
     apps = None                    # Apps
     auto_off = None                # AutoOff
+    sleep = None                   # Sleep; None on a computer
     mover = None                   # Mover
     hotspot = None                 # Hotspot
     screen = None                  # screen.tv_screen: the TV that's connected now; None on a computer, which has its own
@@ -128,7 +129,7 @@ DEFAULT_CONFIG = {
     "hwdec": True,                       # measured in first-light 2a, 2026-10-08
     "bind": ["127.0.0.1", "wlan0", "eth0", "zt*"],
     "cec": "auto",                       # or "/dev/cec1"
-    "idle_standby_minutes": 0,           # 0 = never put the TV to standby
+    "idle_standby_minutes": 60,          # black or paused, and nobody there: the TV to standby; 0 = never
     "upload_kbps": 10,                   # upload cap (kB/s): a little back to the swarm, no more
     "connections": 200,                  # peers at once, over all downloads
     "seed_ratio": 0,                     # stop seeding (keep the file) after this; 0 = as soon as it's done

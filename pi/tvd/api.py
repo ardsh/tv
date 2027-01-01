@@ -89,7 +89,7 @@ def _differs(a, b, secs):
     """Is there news between two /status? Not the clock: the page lets a playing film's time run by itself."""
     def face(s):
         on = s["session"].get("key")
-        return json.dumps([{k: v for k, v in s["session"].items() if k != "position"}, s["fetches"], s["moves"], s["auto_off"],
+        return json.dumps([{k: v for k, v in s["session"].items() if k != "position"}, s["fetches"], s["moves"], s["auto_off"], s["sleep"],
                            [(c["key"], c["name"]) if c["key"] == on else c for c in s["continue"]],
                            {k: v for k, v in s["health"].items() if k not in ("tempC", "mem_free_mb")},
                            round(s["disk"]["free"] / 1e9), s["app"], s["app_running"]], default=str)
@@ -626,6 +626,14 @@ def setup(rq):
     else:
         box.hotspot.join(rq.body["name"], rq.body.get("password") or "")
     return {"ok": True}
+
+
+@route("POST", "/sleep")
+def sleep_timer(rq):
+    """{minutes} or {end: true}: the TV off then; {}: not at all."""
+    if not box.sleep:
+        raise ValueError("only on the Pi")
+    return box.sleep.set(rq.body.get("minutes"), bool(rq.body.get("end")))
 
 
 @route("POST", "/power")

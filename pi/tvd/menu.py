@@ -568,7 +568,8 @@ class TvMenu:
         now = []
         if p.session.get("state") in ("playing", "paused"):
             now = [item("Subtitles", self.subs_page, right=self._current_sub()),
-                   item("Audio language", self.audio_page)]
+                   item("Audio language", self.audio_page),
+                   *([item("Sleep timer", self.sleep_page, right=box.sleep.text())] if box.sleep else [])]
             show = show_dir(p.session.get("key") or "")
             if show:                             # an episode: its show's list, right here
                 now.insert(0, item("Episodes", lambda: self.episodes_page(show), right=p.session.get("name") or ""))
@@ -623,6 +624,18 @@ class TvMenu:
             item("Shut down", lambda: self.confirm("Shut down the TV box?", "Shut down", lambda: power("off"),
                                                    note="To turn it back on, press the button on the Pi")),
         ], note=note))
+
+    def sleep_page(self):
+        def pick(text, **how):
+            box.sleep.set(**how)
+            self.close()
+            self.player.say(text, 3000)
+        last = "episode" if show_dir(self.player.session.get("key") or "") else "film"
+        items = [item(f"In {n} minutes", lambda n=n: pick(f"The TV goes off in {n} minutes", minutes=n)) for n in (30, 60, 90)]
+        items.append(item(f"At the end of this {last}", lambda: pick(f"The TV goes off at the end of this {last}", end=True)))
+        if box.sleep.text():
+            items.insert(0, item("No sleep timer", lambda: pick("No sleep timer"), right=f"now: {box.sleep.text()}"))
+        self.push(Screen("Sleep timer", items, note="The place is kept. In the last minute the sound fades; any key then gives 30 minutes more."))
 
     def space_page(self, chosen=None, sel=0):
         """What can go without a loss. OK takes a line out of the choice or back in; the first line deletes the chosen ones."""

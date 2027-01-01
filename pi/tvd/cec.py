@@ -151,7 +151,7 @@ class Cec:
         if p is None:
             return
         t = time.time()
-        if not held_again and box.auto_off and box.auto_off.cancel(f"remote {name}"):
+        if not held_again and (box.auto_off and box.auto_off.cancel(f"remote {name}") or box.sleep and box.sleep.key()):
             return                     # the key only meant "stay on"
         if box.apps and (box.apps.active or box.apps.busy) and box.apps.key(name, held_again):
             return                     # an app has the screen: the key was typed into it
@@ -422,3 +422,15 @@ class Cec:
             return
         self._send(0, OP["image_view_on"])
         self.claim()
+
+    def standby(self):
+        """Outbound: the TV off. Only if it shows us: on another input someone may be watching. True if it was told."""
+        if not self.dev or not self.active:
+            return False
+        self._send(0, OP["standby"])
+
+        def obeyed():                  # not every TV does: the log says so
+            time.sleep(20)
+            event("cec.standby", tv_gone=not (box.screen and box.screen()))
+        threading.Thread(target=obeyed, daemon=True).start()
+        return True

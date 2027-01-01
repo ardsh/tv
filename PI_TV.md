@@ -393,7 +393,7 @@ up one level, 5 closes it, and it closes itself after 3 minutes without a key. T
 - **Library**: downloads on top, then the Pi's films and shows, then each plug-in disk. ■ on a film or episode opens its options: play, start
   over, watched, skip, delete.
 - **Settings**: Wi-Fi with password entry or set up with a phone (section 20), sound, free up space, restart, shut down, and the state of the box.
-- While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language) and **Audio**.
+- While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language), **Audio** and the **Sleep timer**.
 
 On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
 
@@ -423,7 +423,7 @@ has this version (`ETag`). Films go from the file to the network inside the kern
 - **Library**: shows with the next episode, films, each plug-in disk, albums.
 - **A title**: episodes with pictures and ✓ for watched, a button that continues, sources to pick.
 - **The player**: on every page as a small bar, with the volume in it: two buttons and a slider. A tap opens seek, subtitles, audio, timing, and *Boost*, which makes one film louder than 100 %. An app on the TV (YouTube) gets the volume alone.
-- **⏻**: restart, shut down, shut down when downloads finish, free up space (also a tap on "GB free" at the top). **🌐**: bookmarks of the Web app.
+- **⏻**: restart, shut down, shut down when downloads finish, sleep timer, free up space (also a tap on "GB free" at the top). **🌐**: bookmarks of the Web app.
 
 A title of which something is here is drawn at once from the library. The details of the catalog come from `state/meta/` and are refreshed
 behind the page when they are older than 6 hours. Only the first visit to a new title waits for the internet.
@@ -498,6 +498,17 @@ plug-in disks. A person ticks and confirms; the watched ones are ticked already.
 - An episode that was open for less than 30 s does not count for "what is next".
 - **After a restart of mpv or tvd** the same item comes back at its place (`session.json`). **After a start of the Pi** nothing plays by itself: the black screen shows the QR code, and OK goes on with the last film.
 - A stream that ends early is not "watched": it is noted as `play.cut_short` and tried again.
+
+### The sleep timer, and a TV that nobody watches
+
+On the phone (⏻, or the player) and in the TV menu: in 30, 60 or 90 minutes, or at the end of this episode. Then the film stops, its place is kept, and the TV goes to standby over
+CEC. The Pi stays on, and downloads go on. In the last minute the sound fades (mpv's `volume-gain`, so that the volume itself stays as it was). Any key on the remote in that minute
+gives 30 minutes more, and does nothing else. With "at the end", no next episode starts.
+
+A screen that is black or paused for 60 minutes (`idle_standby_minutes`) goes to standby the same way, one minute after a message that any key cancels. It does not count while the menu, an app or the Wi-Fi setup is open, or while Spotify
+plays on the TV.
+
+The Pi sends standby only if the TV shows the Pi: on another input someone may be watching. The log says 20 s later whether the TV obeyed (`cec.standby`, `tv_gone`).
 
 ## 15. Subtitles
 
@@ -690,7 +701,7 @@ that can be read, and moves a broken one to `broken/`.
 | `stream_keep_hours` | 6 | how long a finished *Play* stays |
 | `subtitle_langs` | `["eng", "sqi"]` | subtitle languages, in order |
 | `auto_subs` | `true` | download subtitles by itself |
-| `idle_standby_minutes` | 0 | TV to standby when idle; 0 = never |
+| `idle_standby_minutes` | 60 | TV to standby when the screen is black or paused for so long; 0 = never |
 | `apps`, `addons` | | apps with their memory limit; catalogs and sources |
 
 **The code** is in `/opt/tv` on the stick, a copy of `pi/`.
@@ -730,6 +741,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /web` · `POST /web` · `/web/open {url}` | bookmarks of the Web app |
 | `POST /cec/claim` | reconnect the remote |
 | `GET /setup` · `POST /setup {name, password}` · `{alone}` | on the Pi's own Wi-Fi: networks in range; join one; use the TV without |
+| `POST /sleep {minutes \| end}` · `{}` | the TV off then; no sleep timer |
 | `POST /power {action}` | `off`, `reboot`, `after-downloads` |
 
 `/status` is built so that one request is enough to understand the state. `health` has mpv, the remote, internet, temperature, low voltage and free memory.
@@ -799,7 +811,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Nine parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Ten parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
@@ -809,6 +821,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |
+| `sleep` | the timer fades the sound, keeps the place and turns the TV off; a key gives more time; no next episode; an idle screen goes off, but not under music or on another input |
 | `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
@@ -840,6 +853,7 @@ on `TVBOOT`.
 - With both connected, the Wi-Fi is used first (route metric 303 against 1024).
 
 **Not tried on the real devices yet**
+- Standby over CEC (the sleep timer, an idle screen): whether this TV obeys.
 - On the Pi's own Wi-Fi, a phone's "Sign in to Wi-Fi" window with mobile data on.
 - The present start with the TV switched on, or switched on later.
 - 200 connections on this Wi-Fi, and the download speed on the Pi.

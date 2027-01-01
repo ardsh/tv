@@ -14,7 +14,7 @@ from .apps import Apps
 from .qr import watch_idle
 from .screen import tv_screen, watch_screen
 from .cec import Cec
-from .system import AutoOff
+from .system import AutoOff, Sleep
 from .server import serve
 from . import api  # noqa: F401 — its routes
 
@@ -31,6 +31,7 @@ def assemble(cfg, tv=True):
         POSTER_Q.on_ready = box.menu.posters_landed
         box.apps = Apps(cfg, box.player, box.cec, box.menu)
         box.hotspot = Hotspot()
+        box.sleep = Sleep(cfg)
 
 
 def start_downloads(cfg):
