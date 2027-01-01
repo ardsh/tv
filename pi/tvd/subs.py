@@ -29,6 +29,21 @@ def sub_file_lang(path):
     return os.path.basename(path).split("-", 1)[0]
 
 
+def subs_beside(player, key):
+    """[(file name, language, path)]: the downloaded subtitles as if they lay beside the film, for players that look there.
+    The one the TV would show has exactly the film's name, the others their language too."""
+    stem, out = os.path.splitext(os.path.basename(key))[0], {}
+    files, _, want, *_ = player.pick_subs(key, [])
+    want = want if want in files else files[-1] if files else None
+    for f in sorted(files, key=lambda f: f != want):
+        code = sub_file_lang(f)
+        given = os.path.splitext(os.path.basename(f))[0][len(code) + 1:]      # an id, or a name a person gave it
+        lang = LANG_NAMES.get(code, code) + (f" {given}" if re.search("[a-z]", given) else "")
+        names = (f"{stem}{tail}.srt" for tail in ("" if f == want else f".{lang}", *(f".{lang} {n}" for n in range(2, 99))))
+        out[next(n for n in names if n not in out)] = lang, f
+    return [(name, lang, f) for name, (lang, f) in out.items()]
+
+
 def os_hash(path):
     """OpenSubtitles' file hash: size + the 64-bit little-endian sum of the first
     and last 64 KiB. A match means a subtitle timed for exactly this file."""

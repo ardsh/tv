@@ -6,7 +6,7 @@ leaves the machine.
   python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|subs|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from xml.etree import ElementTree
 import libtorrent as lt
 
@@ -29,8 +29,8 @@ class Box:
         self.sent, self.conn, self.refuse = [], None, "\0"             # what it was told; files it can't read
         os.environ.update(TV_ROOT=self.root, TV_MPV_SOCK=f"{self.root}/mpv.sock")
         sys.path.insert(0, HERE)
-        names = ("base", "fetcher", "hotspot", "library", "main", "menu", "network", "player", "qr", "screen", "server", "subs")
-        self.base, self.fetcher, self.hotspots, self.library, self.main, self.menus, self.network, self.players, self.qr, self.screen, self.server, self.subs = (
+        names = ("base", "fetcher", "hotspot", "library", "main", "menu", "network", "player", "qr", "screen", "server", "sound", "subs")
+        self.base, self.fetcher, self.hotspots, self.library, self.main, self.menus, self.network, self.players, self.qr, self.screen, self.server, self.sound, self.subs = (
             importlib.import_module(f"tvd.{n}") for n in names)
         self.box = self.base.box
         self.fetcher.TRACKERS = []
@@ -360,10 +360,39 @@ def check_web(b):
     assert len(ask("GET", f"/stream/{key}", Range="bytes=-700")[2]) == 700 and ask("GET", f"/stream/{key}", Range="bytes=5120000-")[0] == 416
     link = ask("GET", f"/open/{key}")[2].decode().splitlines()[-1]           # what the page gives for VLC on a computer
     mac = ask("GET", f"/open/{key}", User_Agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")[2]
-    assert ElementTree.fromstring(mac).findtext(".//{*}location") == link and link.startswith(f"{b.url}/stream/")
+    assert ElementTree.fromstring(mac).findtext(".//{*}location") == link and link.startswith(f"{b.url}/files/")
     with urllib.request.urlopen(link) as r, open(film, "rb") as f:
         assert r.read() == f.read()
     assert ask("GET", "/open/file:Movies/No.mkv")[0] == 404
+    d = b.subs.subs_dir("file:Movies/On (2021).mkv")
+    os.makedirs(d, exist_ok=True)
+    for name in ("eng-1", "sqi-7", "sqi-natural"):
+        with open(f"{d}/{name}.srt", "w") as f:
+            f.write(name)
+    b.player.marks["file:Movies/On (2021).mkv"] = {"sub": {"file": f"{d}/sqi-7.srt", "lang": "sqi"}}
+    folder = link.rpartition("/")[0] + "/"                                  # what MX Player does: reads the folder, takes what has the film's name
+    with urllib.request.urlopen(folder) as r:
+        beside = [unquote(n) for n in re.findall('href="([^"]+)"', r.read().decode()) if n.startswith("On")]
+    assert beside == ["On (2021).Albanian natural.srt", "On (2021).English.srt", "On (2021).mkv", "On (2021).srt"], beside
+    got = {x["lang"]: ask("GET", x["url"])[2].decode() for x in json.loads(ask("GET", f"/subfiles/{key}")[2])}
+    assert got == {"Albanian": "sqi-7", "Albanian natural": "sqi-natural", "English": "eng-1"}, got
+    assert ask("GET", "/files/Movies/On%20(2021).srt")[2] == b"sqi-7", "the one that the TV shows has the film's name"
+    assert ask("GET", "/files/Nothing/")[0] == ask("GET", "/files/Movies/No.srt")[0] == 404 and ask("GET", "/files/../../etc/x.mkv")[0] == 404
+    sound, was = {"volume": 0.5, "muted": False}, b.sound.run             # a stand-in for the sound system
+
+    def wpctl(*cmd, **_):
+        if cmd[1:2] == ("set-volume",):
+            n = float(cmd[-1].strip("%+-")) / (100 if "%" in cmd[-1] else 1)
+            sound["volume"] = n if "%" not in cmd[-1] else sound["volume"] + (n if cmd[-1].endswith("+") else -n)
+        elif cmd[1:2] == ("set-mute",):
+            sound["muted"] = not sound["muted"] if cmd[-1] == "toggle" else cmd[-1] == "1"
+        return f"Volume: {sound['volume']:.2f}{' [MUTED]' if sound['muted'] else ''}" if cmd[1:2] == ("get-volume",) else ""
+    b.sound.run = wpctl
+    loud = lambda body: json.loads(ask("POST", "/audio/volume", json.dumps(body))[2])
+    heard = [[v["percent"], v["muted"]] for x in ({"step": 5}, {"set": 30}, {"mute": True}, {"step": -5}, {"step": 5}) if (v := loud(x))]
+    assert heard == [[55, False], [30, False], [30, True], [25, True], [30, False]], heard
+    assert json.loads(ask("GET", "/audio/volume")[2])["percent"] == 30
+    b.sound.run = was
     big = "Movies/Big & Long (2022).mkv"
     with open(f"{b.base.LIB}/{big}", "wb") as f:
         f.truncate(300 << 20)

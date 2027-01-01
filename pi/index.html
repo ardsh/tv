@@ -22,7 +22,8 @@
     font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + var(--tabs) + var(--mini) + 24px);
   }
-  body.mini-on { --mini: 70px; }
+  body.mini-on { --mini: 118px; }
+  body.pc.mini-on { --mini: 70px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0 4px; }
   #away:not([hidden]) { position: fixed; inset: 0; z-index: 99; display: grid; place-items: center; text-align: center; background: var(--bg); font-size: 18px; }
   #away p { color: var(--dim); font-size: 14px; }
@@ -45,12 +46,13 @@
   }
   button:active { background: #2d313b; }
   button:disabled { opacity: .5; }
-  button.primary { background: var(--accent); color: #1a1205; border-color: var(--accent); font-weight: 700; }
+  button.primary, a.btn.primary { background: var(--accent); color: #1a1205; border-color: var(--accent); font-weight: 700; }
   .hbtn { flex: 0 0 auto; min-height: 38px; padding: 0 12px; font-size: 16px; }
   .controls { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
   .controls.small { margin-top: 8px; }
   .controls.small button { padding: 8px 0; min-height: 40px; font-size: 13px; }
   .row1 { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
+  .row1:empty { display: none; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
   .idle { color: var(--dim); }
   .danger { color: var(--bad); }
@@ -66,7 +68,7 @@
   .tabs a .dot { position: absolute; top: 6px; left: calc(50% + 8px); background: var(--accent); color: #1a1205; border-radius: 99px;
     font-size: 10px; padding: 0 5px; line-height: 15px; }
   .mini { position: fixed; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + var(--tabs) + 6px); z-index: 8;
-    background: #20232b; border: 1px solid var(--line); border-radius: 14px; display: flex; align-items: center; gap: 10px;
+    background: #20232b; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
     padding: 8px 8px 8px 8px; overflow: hidden; box-shadow: 0 6px 24px #0008; cursor: pointer; }
   .mini .art { flex: none; width: 34px; aspect-ratio: 2 / 3; border-radius: 5px; background: #2b2f38 center / cover no-repeat; }
   .mini .txt { flex: 1; min-width: 0; }
@@ -75,6 +77,11 @@
   .mini button { flex: none; min-height: 0; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 16px; background: #2b2f38; }
   .mini button.primary { background: var(--accent); }
   .mini .line { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); }
+
+  .vol { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; cursor: default; }
+  .vol input { flex: 1; min-width: 0; height: 40px; margin: 0; accent-color: var(--accent); }
+  .vol button, .mini .vol button { flex: none; min-height: 0; width: 52px; height: 40px; padding: 0; border-radius: 12px; font-size: 18px; }
+  .vol span { flex: none; width: 46px; text-align: right; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
   /* player sheet */
   .bar { height: 30px; margin: 12px 0 2px; position: relative; cursor: pointer; touch-action: none; }
@@ -110,7 +117,7 @@
   .search { display: flex; gap: 8px; margin-top: 10px; }
   .search input { flex: 1; min-width: 0; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 2px; }
-  .chips button { flex: 0 0 auto; padding: 6px 14px; min-height: 36px; border-radius: 99px; font-size: 13px; }
+  .chips button, .chips a.btn { flex: 0 0 auto; padding: 6px 14px; min-height: 36px; border-radius: 99px; font-size: 13px; }
   .chips button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
   #where { align-items: center; } #where span { color: var(--dim); font-size: 13px; }
   .chips.wrap { flex-wrap: wrap; overflow: visible; }
@@ -132,8 +139,9 @@
   .ep .st .have { color: var(--accent); }
   .ep .st .ok { color: var(--ok); }
   .ep .side { display: flex; flex-direction: column; gap: 6px; flex: none; }
-  .ep .side:has(a) { flex-direction: row; }              /* on a computer: a third button, and room for it */
-  .ep .side button, .ep .side a { min-height: 0; width: 42px; height: 34px; padding: 0; font-size: 15px; }
+  .ep .side:has([data-openhere]) { flex-flow: row wrap; justify-content: flex-end; width: 90px; }     /* a third button */
+  @media (min-width: 700px) { .ep .side:has([data-openhere]) { width: auto; } }
+  .ep .side button { min-height: 0; width: 42px; height: 34px; padding: 0; font-size: 15px; }
   .ep.now .t { color: var(--accent); }
   .ep .side button.on { color: var(--ok); border-color: var(--ok); }
   .ep.future { opacity: .5; cursor: default; }
@@ -181,7 +189,7 @@
 </head>
 <body>
 <header><h1>TV</h1><span class="health" id="health"></span>
-  <button class="hbtn onpi" data-websheet aria-label="Web bookmarks and history">🌐</button><button class="hbtn onpi" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn onpi" data-powersheet aria-label="TV box">⏻</button></header>
+  <button class="hbtn onpi" data-websheet aria-label="Web bookmarks and history">🌐</button><button class="hbtn onpi" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn onpi" data-powersheet aria-label="TV box"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" style="vertical-align:-2px"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button></header>
 
 <div class="chips" id="where" role="group" aria-label="Where films play" hidden><span>Films play on</span><button data-where="pc">💻 This PC</button><button data-where="tv">📺 The TV</button></div>
 
@@ -289,10 +297,24 @@ async function play(key, start, name) {
   return r;
 }
 
-// In a normal browser on a computer: the film in that computer's own player. The link gives a small file that VLC opens.
-const openLink = (key, text = "") => PCWIN || !matchMedia("(pointer: fine)").matches ? ""
-  : `<a class="btn" href="/open/${encodeURIComponent(key)}" aria-label="Open in VLC on this computer" title="Open in VLC on this computer"
-      onclick="event.stopPropagation(); toast('Open the file that was just downloaded: the film plays on this computer')">💻${text}</a>`;
+// The film on this device, in its own player. Android asks which one (MX Player, VLC …); a computer gets a small file that VLC opens.
+const ANDROID = /Android/.test(navigator.userAgent);
+const openLink = (key, text) => PCWIN || !ANDROID && !matchMedia("(pointer: fine)").matches ? ""
+  : `<button data-openhere="${esc(key)}" aria-label="Play on this device" onclick="event.stopPropagation(); openHere(this.dataset.openhere)">${
+      ANDROID ? "📱" : "💻"}${text ? ANDROID ? " Play on this phone" : " Play on this computer" : ""}</button>`;
+async function openHere(key) {
+  const file = key.split("/").pop().replace(/\.\w+$/, ""), path = key.slice(5).split("/").map(encodeURIComponent).join("/");
+  const subs = await fetch("/subfiles/" + encodeURIComponent(key)).then((r) => r.ok ? r.json() : []).catch(() => []);
+  const href = ANDROID ? `intent://${location.host}/files/${path}#Intent;scheme=http;action=android.intent.action.VIEW;type=video/*;S.title=${encodeURIComponent(file)};end`
+    : "/open/" + encodeURIComponent(key);
+  openSheet(`${sheetHead(file)}
+    <a class="btn primary" href="${esc(href)}">▶ ${ANDROID ? "Open in MX Player, VLC …" : "Open in VLC"}</a>
+    ${ANDROID ? "" : `<div class="idle" style="font-size:13px">Then open the small file that the browser downloads (if it asks, choose Keep). The film itself stays on the Pi.</div>`}
+    <div class="lbl">Subtitles</div>
+    ${subs.length ? `<div class="chips">${subs.map((x) => `<a class="btn" href="${esc(x.url)}" download>⬇ ${esc(x.lang)}</a>`).join("")}</div>
+      <div class="idle" style="font-size:13px">${ANDROID ? "MX Player looks for these by itself. If it shows none, or for another player: download one (if Chrome asks, choose Keep) and pick it in the player's subtitle menu. It lands in the phone's Movies or Download folder."
+        : "Download one and drop it on VLC's window while the film plays."}</div>` : `<div class="idle" style="font-size:13px">None on the Pi for this one. Those inside the film are in the player's menu.</div>`}`);
+}
 
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
@@ -308,19 +330,19 @@ const pos = () => {
   return s.duration ? Math.min(p, s.duration) : p;
 };
 function renderMini() {
-  const s = playing(), el = $("#mini");
-  document.body.classList.toggle("mini-on", !!s);
-  if (!s) { el.hidden = true; el.dataset.k = ""; return; }
-  el.hidden = false;
-  const k = [s.key, s.paused, !!s.queue?.length].join("|");
+  const s = playing(), el = $("#mini"), app = status?.app;      // an app on the TV (YouTube …): only its loudness
+  document.body.classList.toggle("mini-on", !!(s || app));
+  el.hidden = !s && !app;
+  const k = s ? [s.key, s.paused, !!s.queue?.length].join("|") : app || "";
   if (el.dataset.k !== k) {                  // rebuild only when what's on changes; time ticks in place
     el.dataset.k = k;
-    el.innerHTML = `<div class="art" style="background-image:url('${s.key.startsWith("file:") ? thumb(s.key) : ""}')"></div>
+    el.innerHTML = !s ? VOL : `<div class="art" style="background-image:url('${s.key.startsWith("file:") ? thumb(s.key) : ""}')"></div>
       <div class="txt"><div class="t">${esc(s.name)}</div><div class="s" id="mini-s"></div></div>
       <button data-c="seek" data-v="-10" aria-label="Back 10 seconds">⟲</button>
       <button class="primary" data-c="pause" data-v="toggle" aria-label="Play or pause">${s.paused ? "▶" : "❚❚"}</button>
       ${s.queue?.length ? `<button data-c="next" aria-label="Next episode">⏭</button>` : ""}
-      <div class="line" id="mini-line"></div>`;
+      ${VOL}<div class="line" id="mini-line"></div>`;
+    if (k) loadVol();
   }
   tick();
 }
@@ -335,7 +357,34 @@ function tick() {
   }
 }
 setInterval(tick, 500);
-$("#mini").onclick = (e) => { if (!e.target.closest("button")) playerSheet(); };
+$("#mini").onclick = (e) => { if (!e.target.closest("button, .vol") && playing()) playerSheet(); };
+
+// How loud, where the sound goes now: on every page while something is on, and in the player. The buttons step it, the slider sets it as it moves.
+const VOL = `<div class="vol onpi"><button data-dvol="-5" aria-label="Quieter">🔉</button><input type="range" min="0" max="100" data-vol aria-label="Volume"><button data-dvol="5" aria-label="Louder">🔊</button><span></span></div>`;
+let vol = null, volSending = false;
+const volNext = [];
+function paintVol() {
+  for (const row of document.querySelectorAll(".vol")) {
+    const slider = row.querySelector("input");
+    if (!volSending && !slider.matches(":active")) slider.value = vol?.percent ?? 0;
+    row.querySelector("span").textContent = vol?.muted ? "muted" : vol?.percent == null ? "–" : vol.percent + "%";
+  }
+}
+async function loadVol() { paintVol(); vol = await fetch("/audio/volume").then((r) => r.json()).catch(() => vol); paintVol(); }
+async function setVol(body) {             // one at a time; of a moving slider only where it is now
+  const last = volNext.at(-1);
+  if (last && "set" in last && "set" in body) last.set = body.set; else volNext.push(body);
+  if (volSending) return;
+  volSending = true;
+  while (volNext.length) { const v = await api("POST", "/audio/volume", volNext.shift()); if (v.ok) vol = v; }
+  volSending = false;
+  paintVol();
+}
+document.addEventListener("input", (e) => {
+  if (!e.target.matches("[data-vol]")) return;
+  e.target.parentElement.querySelector("span").textContent = e.target.value + "%";
+  setVol({set: +e.target.value});
+});
 
 let playerOpen = false;
 // The browser knows language names; these are OpenSubtitles' own codes
@@ -382,8 +431,9 @@ async function playerSheet() {
       <button class="primary" data-c="pause" data-v="toggle">${s.paused ? "▶" : "❚❚"}</button>
       <button data-c="seek" data-v="+10">10 ⟳</button><button data-c="seek" data-v="+30">30 ⟳</button>
     </div>
+    ${VOL}
     <div class="controls small" style="grid-template-columns:${s.queue?.length ? "1fr 1fr 1fr 1fr" : "1fr 1fr 1fr"}">
-      <button data-c="vol" data-v="-5">Vol −</button><button data-c="vol" data-v="+5">Vol +</button>
+      <button data-c="vol" data-v="-5" title="This film only, up to 150 %">Boost −</button><button data-c="vol" data-v="+5" title="This film only, up to 150 %">Boost +</button>
       ${s.queue?.length ? `<button data-c="next">Next ⏭</button>` : ""}
       <button data-c="stop">■ Stop</button>
     </div>
@@ -400,6 +450,7 @@ async function playerSheet() {
     ${s.album ? `<div class="row1"><button data-openalbum="${esc(s.album)}">▦ This album — all its videos</button></div>` : ""}
     <div class="row1 onpi"><button data-soundsheet>🔊 Speaker & volume…</button></div>`);
   el.querySelector(".panel").scrollTop = keepScroll;
+  loadVol();
   const bar = $("#p-bar");
   const seekTo = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (s.duration || 0); };
   const preview = (t) => { const p = s.duration ? t / s.duration * 100 : 0; $("#p-fill").style.width = p + "%"; $("#p-knob").style.left = p + "%"; $("#p-pos").textContent = fmt(t); };
@@ -560,7 +611,7 @@ function itemSheet(key, name) {
   } else openSheet(`${sheetHead(name)}
       <button class="primary" data-a="play">▶ Play</button>
       <button data-a="over">Start over</button>
-      ${openLink(key, " Open in VLC on this computer")}
+      ${openLink(key, true)}
       <button data-a="${watched ? "unwatched" : "watched"}">${watched ? "○ Mark unwatched" : "✓ Mark watched"}</button>
       <button data-a="forget">Forget position</button>
       ${pk && pk.f.state === "fetching" && pk.e.progress < 1 ? `<button data-a="skip">✕ Skip this episode <span style="color:var(--dim);font-size:12px">(stop downloading it)</span></button>` : ""}
@@ -598,7 +649,7 @@ function powerSheet() {
       <div class="idle" style="font-size:13px" id="boxinfo"></div>
       ${status?.auto_off?.armed
         ? `<button data-a="afteroff">✕ Don't shut down after downloads</button>`
-        : `<button data-a="afteron">⏻ Shut down when downloads finish</button>`}
+        : `<button data-a="afteron">Shut down when downloads finish</button>`}
       <button data-a="reboot">Restart</button>
       <button data-a="off" class="danger">Shut down now…</button>`);
   const h = status?.health || {};
@@ -713,7 +764,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-soundsheet]")) return soundSheet();
   if (e.target.closest("[data-websheet]")) return webSheet();
   const dv = e.target.closest("button[data-dvol]");
-  if (dv) return deviceVolume({step: +dv.dataset.dvol});
+  if (dv) { buzz(); return setVol({step: +dv.dataset.dvol}); }
   const b = e.target.closest("button[data-c]");
   if (b) return ctl(b.dataset.c, b.dataset.v);
   const t = e.target.closest(".lib[data-key]");
@@ -753,8 +804,8 @@ function renderDownloads() {
   }).join("")}</div>`;
   const ao = status?.auto_off || {};
   const banner = !ao.armed ? "" : `<div class="tile" style="margin-top:12px;display:flex;align-items:center;gap:10px;border-color:var(--accent)">
-      <div style="flex:1;font-size:13px">${ao.countdown != null ? `<b>⏻ Shutting down in ${ao.countdown} s</b>`
-        : `<b>⏻ Shuts down when downloads finish</b><div class="meta">Waiting for ${esc(ao.waiting || "…")}</div>`}</div>
+      <div style="flex:1;font-size:13px">${ao.countdown != null ? `<b>Shutting down in ${ao.countdown} s</b>`
+        : `<b>Shuts down when downloads finish</b><div class="meta">Waiting for ${esc(ao.waiting || "…")}</div>`}</div>
       <button data-autooff style="min-height:38px;padding:4px 14px">${ao.countdown != null ? "Stay on" : "Cancel"}</button></div>`;
   const mv = status?.moves || [];
   const moves = !mv.length ? "" : `<h2>Moving to drives</h2><div class="list">${mv.map((m) => {
@@ -1153,7 +1204,7 @@ function renderTitle() {
         <button data-watch="${esc(t.local.key)}" class="${t.local.mark?.finished ? "on" : ""}">${t.local.mark?.finished ? "✓ Watched" : "Mark watched"}</button></div>
       <div class="row2"><button data-playlocal="${esc(t.local.key)}" data-start="0">Start over</button>
         <button data-delete="${esc(t.local.key)}" class="danger">Delete…</button></div>
-      ${openLink(t.local.key, " Open in VLC on this computer") && `<div class="row1">${openLink(t.local.key, " Open in VLC on this computer")}</div>`}` : ""}
+      <div class="row1">${openLink(t.local.key, true)}</div>` : ""}
     <p class="desc clamp" onclick="this.classList.toggle('clamp')">${esc(t.description || "")}</p>
     ${t.trailer ? `<div class="row1"><button data-trailer="${esc(t.trailer)}">▶ Trailer on the TV</button></div>` : ""}
     ${t.type === "series" ? `
@@ -1325,22 +1376,15 @@ $("#show").onclick = async (e) => {
 
 // ---------------------------------------------------------------- sound
 let soundTimer = null;
-async function deviceVolume(body) {
-  const v = await api("POST", "/audio/volume", body);
-  if (v.ok) toast(`${v.output} · ${v.muted ? "muted" : v.percent + "%"}`);
-  if (soundShown()) loadSound();
-}
 async function loadSound() {
   const a = await fetch("/audio").then((r) => r.json()).catch(() => null);
   if (!a?.outputs) return ($("#sound").innerHTML = `<div class="idle">Sound settings unavailable.</div>`);
   const busy = a.scanning || a.pairing;
   const res = a.result;
-  const vol = a.volume || {};
+  vol = a.volume;
   $("#sound").innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-      <button data-mute style="min-height:40px;padding:4px 12px">${vol.muted ? "🔇" : "🔊"}</button>
-      <input type="range" min="0" max="100" step="1" value="${vol.percent ?? 0}" data-volslider style="flex:1;accent-color:var(--accent)">
-      <span style="width:42px;text-align:right;font-variant-numeric:tabular-nums">${vol.muted ? "muted" : (vol.percent ?? "–") + "%"}</span>
+      ${VOL}<button data-mute aria-label="Mute" style="min-height:40px;padding:4px 12px">${vol.muted ? "🔇" : "Mute"}</button>
     </div>
     <div class="chips wrap" style="margin-top:0">${a.outputs.map((o) =>
       `<button data-out="${o.id}" class="${o.default ? "on" : ""}">${o.kind === "bluetooth" ? "🔊 " : "📺 "}${esc(o.name)}</button>`).join("")}</div>
@@ -1358,6 +1402,7 @@ async function loadSound() {
       <button data-scan ${busy ? "disabled" : ""}>${a.scanning ? "Scanning…" : "Scan for Bluetooth devices"}</button>
       <div class="meta" style="color:var(--dim);font-size:12px">Put the speaker or buds in pairing mode first. Spotify: pick “Pi TV” in the Spotify app (Premium).</div>
     </div>`;
+  paintVol();
   clearTimeout(soundTimer);
   if (busy && soundShown()) soundTimer = setTimeout(loadSound, 2000);
 }
@@ -1368,10 +1413,10 @@ function soundSheet() {
   loadSound();
 }
 const soundShown = () => !location.hash || !$("#sheet").hidden && $("#sheet").contains($("#sound"));
-$("#sound").onchange = (e) => { if (e.target.matches("[data-volslider]")) deviceVolume({set: +e.target.value}); };
 $("#sound").onclick = async (e) => {
+  if (e.target.closest("[data-dvol]")) return;             // as in the bar below
   e.stopPropagation();
-  if (e.target.closest("[data-mute]")) return deviceVolume({mute: true});
+  if (e.target.closest("[data-mute]")) { await setVol({mute: true}); return loadSound(); }
   const o = e.target.closest("[data-out]");
   if (o) { await api("POST", "/audio", {output: +o.dataset.out}); return loadSound(); }
   const b = e.target.closest("[data-bt]");

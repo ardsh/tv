@@ -39,6 +39,8 @@ def sink_volume(step=None, mute=False):
         run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
     elif step:
         run("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{abs(step)}%{'+' if step > 0 else '-'}")
+        if step > 0:                   # louder means: to be heard
+            run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0")
     out = run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
     m = re.search(r"Volume: ([\d.]+)", out)
     name = next((o["name"] for o in audio_outputs() if o["default"]), "Sound")
@@ -47,11 +49,12 @@ def sink_volume(step=None, mute=False):
 
 def set_sink_volume(percent):
     run("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{max(0, min(100, int(percent))) / 100:.2f}")
+    run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0")
     return sink_volume()
 
 
-def volume_view():
-    name, pct, muted = sink_volume()
+def volume_view(sink):
+    name, pct, muted = sink
     return {"output": name, "percent": pct, "muted": muted}
 
 

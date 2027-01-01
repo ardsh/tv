@@ -421,7 +421,7 @@ has this version (`ETag`). Films go from the file to the network inside the kern
 - **Find**: search and browse, by genre and by service.
 - **Library**: shows with the next episode, films, each plug-in disk, albums.
 - **A title**: episodes with pictures and ✓ for watched, a button that continues, sources to pick.
-- **The player**: on every page as a small bar; a tap opens seek, subtitles, audio, timing and volume.
+- **The player**: on every page as a small bar, with the volume in it: two buttons and a slider. A tap opens seek, subtitles, audio, timing, and *Boost*, which makes one film louder than 100 %. An app on the TV (YouTube) gets the volume alone.
 - **⏻**: restart, shut down, shut down when downloads finish. **🌐**: bookmarks of the Web app.
 
 A title of which something is here is drawn at once from the library. The details of the catalog come from `state/meta/` and are refreshed
@@ -568,13 +568,19 @@ A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, star
 - The window talks to `127.0.0.1:7677` (`pi/lan.py`), which passes everything on to the Pi except `/here`, which plays. It answers only that address.
 - Plug the stick in, and the same window goes on from the stick. Put it back in the Pi, and it finds the Pi again.
 
-**On any other computer (Mac, Windows), with a normal browser:** open the Pi's page and click 💻 *Open in VLC on this computer*, at a film, an episode or in a ⋯ menu. The browser downloads a small
-playlist file (`GET /open/<key>`) that holds only the film's address. Open that file, and the film plays in the computer's own player, straight from the Pi.
+### On a phone, or a computer without this app
 
-- A Mac gets `.xspf`, which belongs to VLC there. Every other computer gets `.m3u`, which opens in the player that is set as the default for it.
-- It only plays. The place is not kept, and subtitles are those inside the film file: VLC takes no others from the network.
+In a normal browser, a film, an episode and every ⋯ menu have *Play on this phone* (📱, Android) or *Play on this computer* (💻). The film plays in the device's own player, straight from the Pi.
+Nothing is stored on the device.
+
+- **Android**: the link is an `intent:` address, so Android shows its own list of players (MX Player, VLC, …).
+- **A computer**: the browser downloads a small playlist file (`GET /open/<key>`) that holds only the film's address. Open it. A Mac gets `.xspf`, which belongs to VLC there. Every other computer gets `.m3u`, which opens in
+  the default player for it.
+- **Subtitles**: `GET /files/<folder>/` shows the library as a folder of files, with the downloaded subtitles beside the film. The one that the TV would show has exactly the film's name (`<film>.srt`), the others their language
+  too (`<film>.English.srt`). MX Player looks for subtitles there by itself. VLC and mpv do not: the same window has each subtitle as a download. Chrome calls a download without https insecure; choose *Keep*.
+- It only plays: the place is not kept.
 - "Shut down when downloads finish" waits while such a player reads the film.
-- The link is not shown on phones, nor in the Pi TV window, which plays in mpv.
+- Not shown on an iPhone, nor in the Pi TV window, which plays in mpv.
 
 **The Pi must never fail because of the computer:**
 
@@ -693,7 +699,8 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /library` · `/shows` · `/shelves` · `/albums` | what is here |
 | `GET /thumb/<key>` | poster, or a picture from the video |
 | `GET /stream/<key>` | the video, for other devices |
-| `GET /open/<key>` | a playlist file that opens the video in the computer's own player |
+| `GET /open/<key>` · `GET /files/<folder>/` · `/files/<folder>/<file>` | for a phone's or computer's own player: a playlist file; the library as folders of films with their subtitles |
+| `GET /subfiles/<key>` | a film's downloaded subtitles: language and address |
 | `POST /afar/<key>` · `GET /subfile/<key>?f=` | for a player on another machine: what to play; which subtitles (`{tracks}`); its place (`{position, duration}`); a subtitle file |
 | `POST /play {key \| path \| url, start?, wake?}` | on the TV |
 | `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |
@@ -704,7 +711,8 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `POST /fetch/<hash>/keep` · `/pause {paused}` · `/skip {episode, skip}` | keep; hold; leave an episode out |
 | `DELETE /item/<key>` | delete from the library |
 | `POST /move {keys, disk}` · `DELETE /move/<id>` · `POST /disk/<label>/eject` | plug-in disks |
-| `GET /audio` · `POST /audio {output}` · `/audio/volume` | sound outputs |
+| `GET /audio` · `POST /audio {output}` | sound outputs |
+| `GET /audio/volume` · `POST /audio/volume {step \| set \| mute}` | how loud; louder also ends a mute |
 | `POST /bluetooth/scan` · `/pair` · `/connect` · `/disconnect` | speakers |
 | `GET /apps` · `POST /apps/<id>` · `/apps/leave` · `DELETE /apps` | apps |
 | `GET /web` · `POST /web` · `/web/open {url}` | bookmarks of the Web app |

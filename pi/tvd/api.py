@@ -2,7 +2,7 @@
 import json, os, re, threading, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlparse
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
 from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
@@ -14,9 +14,9 @@ from .network import OWN_NAME
 from .server import problem, Reply, route
 from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
 from .stream import send_film
-from .subs import install_sub, sub_file_lang, subs_answer, subs_for, track_view
+from .subs import install_sub, sub_file_lang, subs_answer, subs_beside, subs_for, track_view
 from .system import power
-from .text import natural
+from .text import natural, VIDEO_EXT
 from .titles import frame_for, lib_id, poster_for
 
 DAY = "max-age=86400"
@@ -204,7 +204,7 @@ def open_elsewhere(rq, key):
     A Mac may give .m3u to its Music app; .xspf belongs to VLC there. Other players know only .m3u."""
     if not (box.fetcher and box.fetcher.by_key(key)):
         resolve(key)
-    name, url = " ".join(item_name(key).split()), f"http://{rq.headers.get('Host')}/stream/{quote(key, safe='')}?wait=1"
+    name, url = " ".join(item_name(key).split()), f"http://{rq.headers.get('Host')}/files/{quote(key[5:])}"
     if "Macintosh" in rq.headers.get("User-Agent", ""):
         ext, ctype, text = "xspf", "application/xspf+xml", (
             '<?xml version="1.0" encoding="UTF-8"?>\n<playlist version="1" xmlns="http://xspf.org/ns/0/"><trackList><track>'
@@ -213,6 +213,34 @@ def open_elsewhere(rq, key):
         ext, ctype, text = "m3u", "audio/x-mpegurl", f"#EXTM3U\n#EXTINF:-1,{name}\n{url}\n"
     return Reply(text.encode(), ctype, cache="no-store",
                  headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}.{ext}"})
+
+
+@route("GET", "/files/{path:rest}")
+def files(rq, path):
+    """The library as folders of files, for players on other devices: a film, and its downloaded subtitles beside it.
+    MX Player reads the folder's list, or asks for <film>.srt, and so finds them by itself."""
+    folder, _, name = path.rpartition("/")
+    if os.path.splitext(name)[1].lower() in VIDEO_EXT:
+        rq.q["wait"] = "1"
+        return stream(rq, f"file:{path}")
+    films = [i["key"] for i in library() if os.path.dirname(i["key"][5:]) == folder]
+    subs = {n: f for key in films for n, _, f in subs_beside(box.player, key)}
+    event("files", path=path, agent=rq.headers.get("User-Agent"))
+    if name in subs:
+        with open(subs[name], "rb") as f:
+            return Reply(f.read(), "application/x-subrip")
+    if name or not films:
+        raise FileNotFoundError(path)
+    rows = "".join(f"<li><a href={quoteattr(quote(n))}>{escape(n)}</a></li>\n" for n in sorted([*map(os.path.basename, films), *subs]))
+    title = f"Index of /files/{escape(folder)}"
+    return Reply(f"<!DOCTYPE html><html><head><title>{title}</title></head><body><h1>{title}</h1><ul>\n{rows}</ul></body></html>\n".encode(),
+                 "text/html; charset=utf-8", cache="no-store")
+
+
+@route("GET", "/subfiles/{key:rest}")
+def subtitle_files(rq, key):
+    folder = quote(os.path.dirname(key[5:]))
+    return [{"lang": lang, "url": f"/files/{folder}/{quote(name)}"} for name, lang, _ in subs_beside(box.player, key)]
 
 
 @route("POST", "/afar/{key:rest}")
@@ -447,7 +475,7 @@ def eject(rq, name):
 
 @route("GET", "/audio")
 def audio(rq):
-    return {"outputs": audio_outputs(), "bluetooth": bluetooth_devices(), "volume": volume_view(), **BT.view()}
+    return {"outputs": audio_outputs(), "bluetooth": bluetooth_devices(), "volume": volume_view(sink_volume()), **BT.view()}
 
 
 @route("POST", "/audio")
@@ -455,17 +483,22 @@ def choose_output(rq):
     return set_output(rq.body["output"])
 
 
+@route("GET", "/audio/volume")
+def volume_now(rq):
+    return volume_view(sink_volume())
+
+
 @route("POST", "/audio/volume")
 def volume(rq):
     """The device's volume: the TV output, or the speaker itself."""
     b, p = rq.body, box.player
     if b.get("mute"):
-        sink_volume(mute=True)
+        v = sink_volume(mute=True)
     elif b.get("set") is not None:
-        set_sink_volume(b["set"])
+        v = set_sink_volume(b["set"])
     else:
-        sink_volume(int(b.get("step", 5)))
-    v = volume_view()
+        v = sink_volume(int(b.get("step", 5)))
+    v = volume_view(v)
     if p.session.get("state") in ("playing", "paused"):
         p.say(f"{v['output']} · {'muted' if v['muted'] else str(v['percent']) + '%'}", 1500)
     return {"ok": True, **v}
