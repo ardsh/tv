@@ -3,7 +3,7 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg, mpv and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|sleep|space|subs|web]     all at once by default"""
+  python3 pi/test_tvd.py [black|downloads|lan|later|priority|screen|setup|sleep|space|subs|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, types, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote, unquote
@@ -382,6 +382,64 @@ def check_sleep(b):
     until(off, 9)
     assert b.player.session["state"] == "paused"
     print("sleep: a black or paused screen goes off when nobody is there, not under music")
+
+
+def check_later(b):
+    """The watchlist, and new episodes: a catalog and sources stand in for the internet."""
+    day = lambda n: time.strftime("%Y-%m-%dT00:00:00.000Z", time.gmtime(time.time() + n * 86400))
+    show = lambda tid, name, *out: {"id": tid, "type": "series", "name": name, "videos": [{"season": s, "episode": e, "released": day(at)} for s, e, at in out]}
+    cat = {"tt1": show("tt1", "Goes On", (1, 1, -60), (1, 2, -53), (1, 3, -46), (1, 4, -4), (1, 5, -1), (1, 6, 6)),
+           "tt2": show("tt2", "Long Ago", (1, 1, -900), (1, 2, -890)), "tt3": show("tt3", "Never Watched", (1, 1, -9), (1, 2, -2)),
+           "tt4": show("tt4", "Saved", (1, 1, -400), (2, 1, -3)), "tt5": {"id": "tt5", "type": "movie", "name": "A: Film"}}
+    asked, shared = [], {(1, 4), (2, 1)}                                        # S1E5 is out, but nobody shares it yet
+    b.box.catalog.meta = lambda tid, kind=None: cat[tid]
+    b.box.catalog.sources = lambda tid, s, e, save=True: (asked.append((tid, s, e, save)), {"sources": [1] if (s, e) in shared else []})[1]
+    b.base.write_json("library-ids.json", {f"Shows/{c['name']}": tid for tid, c in cat.items()})
+    for name, n in (("Goes On", 2), ("Long Ago", 1), ("Never Watched", 1)):
+        os.makedirs(f"{b.base.LIB}/Shows/{name}/Season 1")
+        for e in range(1, n + 1):
+            open(f"{b.base.LIB}/Shows/{name}/Season 1/{name} S01E0{e}.mkv", "wb").close()
+    b.player.set_watched("file:Shows/Goes On/Season 1/Goes On S01E01.mkv", True)
+    b.player.set_watched("file:Shows/Long Ago/Season 1/Long Ago S01E01.mkv", True)
+    later = importlib.import_module("tvd.later")
+    shows = lambda: b.call("GET", "/shows")[1]
+    save = lambda tid, **more: b.call("POST", "/watchlist", {"id": tid, **{k: cat[tid][k] for k in ("type", "name")}, "year": "2026–", **more})
+    assert (r := save("tt4"))[1].get("on"), r
+    assert save("tt5")[1]["on"] and save("tt5")[1]["on"] and b.call("POST", "/watchlist", {"on": True})[0] == 400
+    assert [c["name"] for c in shows()["watchlist"]] == ["A: Film", "Saved"], "the last one first, each once"
+
+    later.look_for_new()
+    assert [(s["name"], s["text"]) for s in shows()["new"]] == [("Saved", "New: S2E01"), ("Goes On", "2 new: S1E03 – S1E04")], shows()["new"]
+    assert not any(save for *_, save in asked), "a person picks from that list by number"
+    asked.clear(), shared.add((1, 5)), later.look_for_new()
+    assert shows()["new"][0]["text"] == "3 new: S1E03 – S1E05" and asked == [("tt1", 1, 5, False)], (shows()["new"], asked)
+    b.box.catalog.meta = lambda tid, kind=None: 1 / 0                           # offline: what was known stays
+    later.look_for_new()
+    b.box.catalog.meta = lambda tid, kind=None: cat[tid]
+    assert len(shows()["new"]) == 2
+    b.menu.open()
+    browse = next(i for i in b.menu.stack[-1].items if i["label"] == "Browse")
+    assert browse["right"].startswith("new episodes: Goes On, Saved"), browse
+    b.base.write_json("browse.json", {"at": time.time(), "rows": [{"shelf": "Top", "titles": [{"id": "tt9", "name": "X"}]}]})
+    b.menu.browse_page()
+    rows = [(r["name"], [c["name"] for c in r["cards"]]) for r in b.menu.stack[-1].rows]
+    assert [r[0] for r in rows] == ["New episodes", "Watchlist", "Top"] and rows[1][1] == ["A: Film", "Saved"], rows
+    for e in (3, 4, 5):
+        open(f"{b.base.LIB}/Shows/Goes On/Season 1/Goes On S01E0{e}.mkv", "wb").close()
+    assert [s["name"] for s in shows()["new"]] == ["Saved"], "it's here now"
+    print("later: new episodes of followed and saved shows, once there is a source; on the phone and in the TV's Browse")
+
+    b.menu.title_page({"id": "tt5", "type": "movie", "name": "A: Film"})
+    until(lambda: any("watchlist" in i["label"] for i in b.menu.stack[-1].items))
+    star = lambda: next(i for i in b.menu.stack[-1].items if i["label"][0] in "★☆")
+    star()["action"]()
+    assert [c["name"] for c in shows()["watchlist"]] == ["Saved"]
+    b.player.marks["file:Movies/A  Film (2026).mkv"] = {"finished": True, "updatedAt": "2026-01-01T00:00:00+00:00"}      # seen before: saved to see it again
+    save("tt5"), time.sleep(1.1)
+    assert len(shows()["watchlist"]) == 2
+    b.player.set_watched("file:Movies/A  Film (2026).mkv", True), b.player.set_watched("file:Shows/Saved/Season 2/Saved S02E01.mkv", True)
+    assert not shows()["watchlist"] and not shows()["new"], "watched"
+    print("later: the watchlist, from the phone and the remote; what was watched leaves it")
 
 
 def check_space(b):
@@ -947,7 +1005,7 @@ def check_lan(b):
         pc.wait(10)
 
 
-CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "sleep": check_sleep, "space": check_space}
+CHECKS = {"web": check_web, "lan": check_lan, "later": check_later, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "sleep": check_sleep, "space": check_space}
 SIZE_MB = {"priority": 300, "space": 48}
 
 if __name__ == "__main__":

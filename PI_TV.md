@@ -285,6 +285,7 @@ The modules are in layers. Each one imports only from those above it in this tab
 | `hotspot` | the Pi's own Wi-Fi, where it knows no other (section 20) |
 | `disks`, `links`, `library` | plug-in disks; links to videos on web pages; what is here, by show and film |
 | `titles`, `catalog`, `subs` | which title a file is; titles and sources from Stremio addons; subtitles |
+| `later` | the watchlist, new episodes |
 | `files`, `fetcher` | move and delete; the torrent session |
 | `sound`, `player` | speakers and volume; play, remember, recover, and the connection to mpv's socket |
 | `posters`, `menu`, `apps`, `qr` | the menu on the TV and its pictures; YouTube and Web; the QR code on the idle screen |
@@ -421,7 +422,7 @@ is on the phone in less than 0.1 s. A playing film's time runs by itself and is 
 **It is light.** One connection serves many requests (HTTP/1.1 keep-alive). Text is compressed: the page is 28 kB on the way (98 kB as a file), and nothing at all if the phone
 has this version (`ETag`). Films go from the file to the network inside the kernel (`sendfile`). All open phones share one look at the state.
 
-- **Home**: Continue watching, recently added, downloads.
+- **Home**: Continue watching, new episodes, the watchlist, recently added, downloads.
 - **Find**: search and browse, by genre and by service.
 - **Library**: shows with the next episode, films, each plug-in disk, albums.
 - **A title**: episodes with pictures and ✓ for watched, a button that continues, sources to pick.
@@ -453,6 +454,13 @@ link, work without any addon.
 - Dolby Vision, HDR, remuxes, cinema recordings and foreign dubs lose points, and so do sizes that are too large or too small to be good.
 
 The list is short and numbered. A person picks. Nothing is fetched otherwise.
+
+**The watchlist** keeps titles for later without taking space: ☆ *Save for later* on a title's page, on the phone and on the TV. It is a row on the phone's Home and Find, and in the TV's Browse. Name and poster are stored with it
+(`watchlist.json`), so it shows without internet. A film leaves it when it is watched to the end, a show when an episode is, if that is after it was saved.
+
+**New episodes** (`later.py`). Soon after the start and every 6 hours tvd looks at the shows that someone follows: an episode watched in the last year, or a place on the watchlist. An episode is new if it
+came out in the last 30 days, is later than the last one that is here or was watched, and has a source. The earlier ones that are missing are counted with it ("8 new: S4E03 – S4E10"). They are a row above the watchlist, and a hint next
+to *Browse* in the TV menu. Nothing is downloaded by itself. Offline, the last answer stays (`new-episodes.json`).
 
 ## 13. Downloads
 
@@ -678,6 +686,7 @@ Passwords go to `iwd` as files, never on a command line, which `sudo` writes to 
     session.json                what is on, and the queue
     fetches.json                downloads: identity, files, why
     idents.json, library-ids.json   which title a file is
+    watchlist.json, new-episodes.json   for later; what came out of the shows someone follows
     last-sources.json, last-subs.json   the last numbered lists
     continue-hidden.json, albums.json, net.json
     hotspot.json                the password of the Pi's own Wi-Fi
@@ -720,6 +729,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /events?since=&event=` | the log (`since`: a time, or `30m`, `3h`, `2d`) |
 | `GET /find?q=` · `/discover?genre=` · `/genres` | search and browse |
 | `GET /title/<id>` | details, episodes, what is here |
+| `POST /watchlist {id, type, name, year, poster, on?}` | save a title for later, or take it off; the list is in `/shows`, with the new episodes |
 | `GET /sources/<id>?s=&e=` · `&pack=1` | ranked sources; season packs |
 | `GET /library` · `/shows` · `/shelves` · `/albums` | what is here |
 | `GET /thumb/<key>` | poster, or a picture from the video |
@@ -814,13 +824,14 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Ten parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Eleven parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
 | `black` | a QR reader gets the page's address from the black screen; the code follows the address, makes way for the menu and a film, and comes back in a long pause |
 | `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
 | `lan` | the real `pc.py` plays the Pi's films over the network: place, subtitles, next episode; the Pi goes off in the middle and nothing is lost |
+| `later` | new episodes of followed and saved shows, once there is a source; the watchlist from the phone and the remote, and what leaves it |
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |

@@ -9,6 +9,7 @@ from .disks import disk_of
 from .library import item_name, library_groups, playlist, show_dir
 from .titles import lib_id
 from .subs import find_subs, install_sub
+from .later import new_episodes, new_text, remember, watchlist
 from .files import delete_item, free_up, spare
 from .sound import audio_outputs, bluetooth_devices, bt_connect, set_output, sink_volume
 from .posters import cached_shelves, fetch_shelves, poster_file, POSTER_H, POSTER_Q, POSTER_W, SHELF_FRESH
@@ -278,7 +279,9 @@ class TvMenu:
 
         def screen(shelves):
             s = Screen(title, kind="posters", hint="The catalogs didn't answer — try again in a moment")
-            s.rows = [{"name": sh["shelf"], "cards": sh["titles"], "off": 0} for sh in shelves if sh.get("titles")]
+            own = [] if genre else [{"shelf": "New episodes", "titles": [{**c, "name": f"{c['name']}   {new_text(c)}"} for c in new_episodes()]},
+                                    {"shelf": "Watchlist", "titles": watchlist()}]
+            s.rows = [{"name": sh["shelf"], "cards": sh["titles"], "off": 0} for sh in own + shelves if sh.get("titles")]
             s.pr = s.pc = s.ptop = 0
             return s
         rows, age = cached_shelves(genre)
@@ -583,11 +586,12 @@ class TvMenu:
         # Back (or 5) on this page closes the menu.
         downloading = sum(1 for r in (box.fetcher.status() if box.fetcher else []) if r["state"] == "fetching" and not r["paused"])
         on = p.session.get("state") in ("playing", "paused")     # which shortcut keys apply right now
+        news = ", ".join(s["name"] for s in new_episodes()[:2])[:50]
         key_for = {"search": "8" if on else "◀", "browse": "7" if on else "▶", "library": ""}
         return Screen("Pi TV", now + [
             item("Continue watching", self.continue_page, right=str(len(p.continue_list()) or "")),
             item("Search", self.search_keyboard, right=key_for["search"]),
-            item("Browse", right=key_for["browse"], action=lambda: self.push(Screen("Browse", [
+            item("Browse", right="   ".join(filter(None, [news and f"new episodes: {news}", key_for["browse"]])), action=lambda: self.push(Screen("Browse", [
                 item("Popular & new", lambda: self.browse_page(), right="films and series"),
                 item("By genre", self.genres_page)]))),
             item("Library", self.library_page, right=f"⬇ {downloading} downloading" if downloading else key_for["library"]),
@@ -1010,6 +1014,15 @@ class TvMenu:
     def title_page(self, card):
         tid, kind = card["id"], card.get("type")
 
+        def later(t):
+            on = any(c["id"] == tid for c in watchlist())
+
+            def flip():
+                remember({**card, **{k: t.get(k) for k in ("name", "poster", "year", "rating")}}, not on)
+                self.pop()
+                self.player.say(f"{'Off' if on else 'On'} the watchlist: {t['name']}", 2500)
+            return item("★ On the watchlist: take it off" if on else "☆ Save for later", flip, right="" if on else "first in Browse")
+
         def page():
             t = box.catalog.title(tid, kind, self.player.marks)
             if kind == "series":
@@ -1018,12 +1031,13 @@ class TvMenu:
                     eps = [e for e in t["episodes"] if e["season"] == n]
                     have = sum(bool((e.get("local") or {}).get("key")) and not e["local"].get("skip") for e in eps)
                     return f"{have} of {len(eps)} here" if have else f"{len(eps)} episodes"
-                return Screen(t["name"], [item(f"Season {n}", lambda n=n, t=t: self.season_page(t, tid, n), right=count(n))
-                                          for n in seasons], note=(t.get("description") or "")[:150], hint="No episodes listed")
+                return Screen(t["name"], [*(item(f"Season {n}", lambda n=n, t=t: self.season_page(t, tid, n), right=count(n))
+                                            for n in seasons), later(t)], note=(t.get("description") or "")[:150])
             items = []
             if (t.get("local") or {}).get("key"):
                 items.append(item("Play (already on the TV)", lambda k=t["local"]["key"]: self.play(k)))
             items.append(item("Choose a source…", lambda: self.sources_page(t["name"], tid)))
+            items.append(later(t))
             return Screen(t["name"], items, note=(t.get("description") or "")[:150])
         self.load(card["name"], page)
 

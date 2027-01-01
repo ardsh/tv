@@ -6,6 +6,7 @@ from .hotspot import Hotspot
 from .network import announce_address, lets_in, watch_addresses, watch_internet
 from .disks import DISK
 from .catalog import Catalog
+from .later import watch_new
 from .files import Mover
 from .player import Player
 from .posters import POSTER_Q, warm_browse
@@ -88,7 +89,7 @@ def main():
                      "address": lambda: watch_addresses(lambda: announce_address(cfg["bind"], port)),
                      "screen": lambda: watch_screen(box.player), "qr": lambda: watch_idle(box.player),
                      "hotspot": box.hotspot.watch,
-                     "browse-warm": lambda: warm_browse(TvMenu.P_COLS * 2)}.items():
+                     "new-episodes": watch_new, "browse-warm": lambda: warm_browse(TvMenu.P_COLS * 2)}.items():
         threading.Thread(target=fn, daemon=True, name=name).start()
     done.wait()
     save()

@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape, quoteattr
 from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
 from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
 from .disks import DISK
+from .later import new_episodes, new_text, remember, watchlist
 from .files import delete_item, eject_drive, free_up, spare
 from .library import following_episodes, item_name, library, library_groups, resolve
 from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
@@ -139,7 +140,14 @@ def shows(rq):
         sh["id"] = lib_id(sh["dir"], sh["episodes"][0]["key"])
     for f in films:
         f["id"] = lib_id(f["key"], f["key"]) if not f.get("fetching") else None
-    return {"shows": shows, "films": films, "disks": DISK.view()}
+    return {"shows": shows, "films": films, "disks": DISK.view(), "watchlist": watchlist(),
+            "new": [{**s, "text": new_text(s)} for s in new_episodes()]}
+
+
+@route("POST", "/watchlist")
+def watchlist_edit(rq):
+    """{id, type, name, year, poster, rating}: a title for later; with on: false it goes."""
+    return remember(rq.body, rq.body.get("on", True))
 
 
 @route("GET", "/shelves")

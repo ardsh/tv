@@ -202,6 +202,7 @@
   <div id="remotehint"></div>
   <div id="downloads"></div>
   <div id="continue"></div>
+  <div id="later"></div>
   <form class="search" id="link"><input id="url" type="url" placeholder="Paste a link: YouTube, a video, a page with a video" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
   <div id="recent"></div>
   <h2 class="onpi">Sound</h2>
@@ -585,6 +586,7 @@ async function loadLib() {
 }
 async function renderRecent() {
   const l = await loadLib(); if (!l) return;
+  $("#later").innerHTML = ownRows();
   const shows = [...l.shows].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || "")).slice(0, 10);
   const films = l.films.filter((f) => !f.fetching).slice(-10).reverse();
   $("#recent").innerHTML = (shows.length ? `<h2>Shows</h2><div class="posters">${shows.map(showCard).join("")}</div>` : "")
@@ -598,7 +600,7 @@ function showCard(sh) {
     : n.kind === "next" ? `Next: ${SE(n.season, n.episode)}` : `${eps.length} episode${eps.length > 1 ? "s" : ""}`;
   return posterCard({key: eps[0].key, name: sh.name, mark: n?.kind === "resume" ? {position: n.position, duration: n.duration} : null},
     {art: eps[0].key, href: showHref(sh), sub, noMore: true, dim: !n,
-     badge: sh.unwatched && sh.unwatched < eps.length ? `${sh.unwatched} new` : null});
+     badge: sh.unwatched && sh.unwatched < eps.length ? `${sh.unwatched} left` : null});
 }
 function filmCard(f) {
   return posterCard(f, {href: f.id ? `title/${f.id}/movie` : null, dim: f.mark?.finished,
@@ -962,10 +964,13 @@ $("#downloads").onclick = async (e) => {
 };
 
 // ---------------------------------------------------------------- find
-const poster = (t) => `<div class="p" data-id="${esc(t.id)}" data-type="${esc(t.type)}">
+const poster = (t) => `<div class="p" data-id="${esc(t.id)}" data-type="${esc(t.type)}"${t.eps ? ` data-at="${t.eps[0][0]}"` : ""}>
     <div class="img">${esc(t.name)}${t.poster ? `<img loading="lazy" alt="" src="${esc(t.poster)}" onerror="this.remove()">` : ""}
-      ${t.rating ? `<span class="badge">★ ${esc(t.rating)}</span>` : ""}</div>
-    <div class="n">${esc(t.name)}</div><div class="y">${esc(t.year || "")}</div></div>`;
+      ${t.eps ? `<span class="badge next">New</span>` : t.rating ? `<span class="badge">★ ${esc(t.rating)}</span>` : ""}</div>
+    <div class="n">${esc(t.name)}</div><div class="y">${esc(t.text || t.year || "")}</div></div>`;
+// Our own rows: new episodes of shows someone here follows, and what was saved for later.
+const ownRows = () => [["New episodes", lib?.new], ["Watchlist", lib?.watchlist]].filter(([, t]) => t?.length).map(([name, t]) =>
+  `<h2>${name}</h2><div class="posters">${t.map(poster).join("")}</div>`).join("");
 let discovered = null, genres = null;
 async function showGenres(active) {
   if (!genres) genres = await fetch("/genres").then((r) => r.json()).catch(() => []);
@@ -999,7 +1004,7 @@ async function showFind(q) {
     return;
   }
   if (!q) {
-    const paint = (rows) => { el.dataset.shown = ""; el.innerHTML = rowsHtml(rows, (r) => r.addon || ""); };
+    const paint = (rows) => { el.dataset.shown = ""; el.innerHTML = ownRows() + rowsHtml(rows, (r) => r.addon || ""); };
     if (!discovered) {                       // paint the last rows at once, then refresh them
       discovered = store.get("discover");
       if (discovered) paint(discovered); else el.innerHTML = `<div class="idle" style="margin-top:16px">Loading catalogs…</div>`;
@@ -1046,6 +1051,7 @@ $("#q").oninput = () => {
 $("#search").onsubmit = (e) => { e.preventDefault(); $("#q").blur(); $("#q").oninput(); };
 document.addEventListener("click", (e) => {
   const p = e.target.closest(".p[data-id]");
+  if (p?.dataset.at) store.set("season:" + p.dataset.id, +p.dataset.at);
   if (p) location.hash = `title/${p.dataset.id}/${p.dataset.type}`;
 });
 
@@ -1235,6 +1241,7 @@ function epStatus(l, released, seen) {
   if (!l && seen) return `<span class="ok">✓ watched</span>`;
   if (!l) {
     if (released && new Date(released) > new Date()) return `Airs ${new Date(released).toLocaleDateString(undefined, {month: "short", day: "numeric"})}`;
+    if (released && Date.now() - new Date(released) < 30 * 864e5) return `<span class="have">New · ${new Date(released).toLocaleDateString(undefined, {month: "short", day: "numeric"})}</span>`;
     return released ? new Date(released).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
   }
   if (l.skip) return `<span>Skipped — ⋯ to get it</span>`;
@@ -1274,6 +1281,7 @@ function moveRow(keys, n) {
   if (!onPi.length) return "";
   return moveTargets().map((d) => `<div class="row1"><button data-moveseason="${esc(d.name)}" style="font-size:13px">⇢ Move season ${n} (${onPi.length} episode${onPi.length > 1 ? "s" : ""}) to ${esc(d.name)}</button></div>`).join("");
 }
+const saved = (id) => !!lib?.watchlist?.some((c) => c.id === id);
 function renderTitle() {
   const t = title, el = $("#title");
   el.dataset.id = t.id;
@@ -1294,7 +1302,8 @@ function renderTitle() {
         <button data-delete="${esc(t.local.key)}" class="danger">Delete…</button></div>
       <div class="row1">${openLink(t.local.key, true)}</div>` : ""}
     <p class="desc clamp" onclick="this.classList.toggle('clamp')">${esc(t.description || "")}</p>
-    ${t.trailer ? `<div class="row1"><button data-trailer="${esc(t.trailer)}">▶ Trailer on the TV</button></div>` : ""}
+    <div class="chips">${t.local ? "" : `<button data-later class="${saved(t.id) ? "on" : ""}" aria-pressed="${saved(t.id)}">${saved(t.id) ? "★ On the watchlist" : "☆ Save for later"}</button>`}
+      ${t.trailer ? `<button data-trailer="${esc(t.trailer)}">▶ Trailer on the TV</button>` : ""}</div>
     ${t.type === "series" ? `
       <div class="chips">${seasons.map((s) => `<button data-season="${s}" class="${s === season ? "on" : ""}">Season ${s}</button>`).join("")}</div>
       <div class="row2"><button data-packs="${season}" style="font-size:13px">⬇ Whole season ${season}</button>
@@ -1327,6 +1336,17 @@ async function reloadTitle(background) {
 $("#title").onclick = async (e) => {
   const sb = e.target.closest("[data-season]");
   if (sb) { season = +sb.dataset.season; store.set("season:" + title.id, season); return renderTitle(); }
+  const sv = e.target.closest("[data-later]");
+  if (sv) {
+    buzz(); sv.disabled = true;
+    const {id, type, name, year, poster, rating} = title;
+    const r = await api("POST", "/watchlist", {id, type, name, year, poster, rating, on: !saved(id)});
+    await loadLib();
+    $("#results").dataset.shown = "-";             // its first row is the watchlist: drawn anew
+    if (r.ok) toast(r.on ? "On the watchlist: first on Home and in Find" : "Off the watchlist");
+    sv.disabled = false; sv.classList.toggle("on", saved(id)); sv.setAttribute("aria-pressed", saved(id));
+    return (sv.textContent = saved(id) ? "★ On the watchlist" : "☆ Save for later");
+  }
   const tr = e.target.closest("[data-trailer]");
   if (tr && here()) return playHere({url: tr.dataset.trailer, name: title.name + " — trailer"});
   if (tr) { const r = await api("POST", "/play", {url: tr.dataset.trailer, name: title.name + " — trailer", why: "trailer on the phone"});

@@ -218,10 +218,11 @@ class Catalog:
             out.update(local=local(tid), seen=seen.get(tid))
         return out
 
-    def sources(self, tid, season=None, episode=None, pack=False):
+    def sources(self, tid, season=None, episode=None, pack=False, save=True):
         """Ranked sources for a movie, an episode, or (pack) a whole season. Packs come
         from the same stream addon: every season pack contains the first episode, so
-        its list holds them all; we keep the releases named for the season alone."""
+        its list holds them all; we keep the releases named for the season alone.
+        save: a person looks at the list, and may pick from it by number."""
         kind = "series" if season is not None else "movie"
         m = self.meta(tid, kind)
         ident = {"id": tid, "type": kind, "name": m.get("name"),
@@ -268,8 +269,9 @@ class Catalog:
         srcs = srcs[:20]
         for n, src in enumerate(srcs, 1):
             src["n"] = n
-        write_json("last-sources.json", {"at": now(), "identity": ident, "sources": srcs})
-        event("find.sources", id=sid, count=len(srcs))
+        if save:
+            write_json("last-sources.json", {"at": now(), "identity": ident, "sources": srcs})
+            event("find.sources", id=sid, count=len(srcs))
         return {"identity": ident, "sources": srcs}
 
 

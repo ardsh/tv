@@ -6,6 +6,7 @@
   hotspot               the Pi's own Wi-Fi, for giving it yours from a phone
   disks links library   what there is to watch
   titles catalog subs   what it's called, where it can be had, its subtitles
+  later                 the watchlist; new episodes
   files fetcher         moving, deleting, downloading
   sound player          speakers; mpv: play, remember, recover
   posters menu apps qr  what the TV shows besides films
