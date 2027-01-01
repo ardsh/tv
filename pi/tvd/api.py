@@ -1,0 +1,496 @@
+"""Every route of the phone page and the `tv` command: thin skins over the verbs. Reads first, then actions."""
+import json, os, re, threading, time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote, urlparse
+
+from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
+from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
+from .disks import DISK
+from .files import delete_item, eject_drive
+from .library import library, library_groups, resolve
+from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
+from .server import Reply, route
+from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
+from .stream import send_film
+from .subs import install_sub, subs_answer, track_view
+from .system import power
+from .text import natural
+from .titles import frame_for, lib_id, poster_for
+
+DAY = "max-age=86400"
+
+
+# ---------------------------------------------------------------- the page
+
+@route("GET", "/")
+def page(rq):
+    with open(f"{HERE}/index.html", "rb") as f:
+        return Reply(f.read(), "text/html; charset=utf-8")
+
+
+@route("GET", "/icon.svg")
+def icon(rq):
+    with open(f"{HERE}/icon.svg", "rb") as f:
+        return Reply(f.read(), "image/svg+xml", cache=DAY)
+
+
+@route("GET", "/manifest.json")
+def manifest(rq):
+    return Reply({"name": "TV", "short_name": "TV", "start_url": "/", "display": "standalone",
+                  "background_color": "#0e0f12", "theme_color": "#0e0f12",
+                  "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}, "application/manifest+json")
+
+
+# ---------------------------------------------------------------- what's going on
+
+@route("GET", "/status")
+def status(rq):
+    return box.player.status()
+
+
+@route("GET", "/live")
+def news(rq):
+    """/status as server-sent events: at the start, whenever something in it changes, and every 15 s
+    (so both ends know the other is still there)."""
+    rq.endless("text/event-stream")
+    rq.wfile.write(b"retry: 1000\n\n")
+    shown, at, seen = None, 0, live.n
+    while True:
+        s, looked = _look()
+        if looked - at > 15 or _differs(shown, s, looked - at):
+            rq.wfile.write(b"data: " + json.dumps(s, ensure_ascii=False).encode() + b"\n\n")
+            shown, at = s, looked
+        # Progress of downloads has no event: every 2 s at least, all phones at the same moment
+        n = live.wait(seen, 2 - time.time() % 2)
+        if n != seen:
+            time.sleep(0.05)                    # one thing rarely changes alone
+            seen = live.n
+
+
+_looking, _last = threading.Lock(), [None, 0, -1]
+
+
+def _look():
+    """(/status, when): one look serves every phone that wants to know about the same moment."""
+    with _looking:
+        if _last[2] != live.n or time.time() - _last[1] > 0.5:
+            _last[2] = live.n
+            _last[:2] = box.player.status(), time.time()
+        return _last[0], _last[1]
+
+
+def _differs(a, b, secs):
+    """Is there news between two /status? Not the clock: the page lets a playing film's time run by itself."""
+    def face(s):
+        on = s["session"].get("key")
+        return json.dumps([{k: v for k, v in s["session"].items() if k != "position"}, s["fetches"], s["moves"], s["auto_off"],
+                           [(c["key"], c["name"]) if c["key"] == on else c for c in s["continue"]],
+                           {k: v for k, v in s["health"].items() if k not in ("tempC", "mem_free_mb")},
+                           round(s["disk"]["free"] / 1e9), s["app"], s["app_running"]], default=str)
+    was, now_at = a["session"].get("position") or 0, b["session"].get("position") or 0
+    expected = was + (secs if a["session"].get("state") == "playing" else 0)
+    return abs(now_at - expected) > 1.5 or face(a) != face(b)
+
+
+@route("GET", "/events")
+def events(rq):
+    since, name, limit, out = _since(rq.q.get("since")), rq.q.get("event", ""), int(rq.q.get("limit", 500)), []
+    try:
+        with open(f"{STATE}/events.ndjson", errors="replace") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    for line in reversed(lines):
+        try:                                    # a line cut short (or zeroed) by a power cut: skip it
+            ev = json.loads(line.strip("\0 \n"))
+            if (not since or ev["at"] >= since) and ev["event"].startswith(name):
+                out.append(ev)
+        except (ValueError, KeyError, TypeError):
+            continue
+        if len(out) >= limit:
+            break
+    return out[::-1]
+
+
+def _since(s):
+    if s and (m := re.fullmatch(r"(\d+)([mhd])", s)):
+        delta = timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[m[2]]: int(m[1])})
+        return (datetime.now(timezone.utc) - delta).isoformat(timespec="seconds")
+    return s
+
+
+# ---------------------------------------------------------------- what's here
+
+@route("GET", "/library")
+def all_files(rq):
+    return [{**i, "mark": box.player.marks.get(i["key"])} for i in library()]
+
+
+@route("GET", "/shows")
+def shows(rq):
+    shows, films = library_groups(box.player.marks)
+    for sh in shows:
+        sh["id"] = lib_id(sh["dir"], sh["episodes"][0]["key"])
+    for f in films:
+        f["id"] = lib_id(f["key"], f["key"]) if not f.get("fetching") else None
+    return {"shows": shows, "films": films, "disks": DISK.view()}
+
+
+@route("GET", "/shelves")
+def shelves(rq):
+    lib = [i for i in library() if not i.get("fetching")]
+    rows = [{"shelf": "Continue watching", "items": box.player.continue_list()}]
+    rows += [{"shelf": f, "items": [i for i in lib if i["folder"] == f]} for f in sorted({i["folder"] for i in lib}, key=natural)]
+    return [r for r in rows if r["items"]]
+
+
+@route("GET", "/albums")
+def album_list(rq):
+    """Newest first, each video with its place."""
+    s, marks, out = box.player.session, box.player.marks, []
+    on = s.get("key") if s.get("state") in ("playing", "paused") else None
+    for url, al in sorted(albums().items(), key=lambda kv: kv[1]["at"], reverse=True):
+        if al.get("v") != ALBUM_V and not al.get("refreshing"):      # read by an older album_files: again
+            al["refreshing"] = True
+            threading.Thread(target=lambda u=url, at=al["at"]: remember_album(u, *album_files(u), at=at), daemon=True).start()
+        videos = [{**it, "key": "url:" + it["url"], "mark": marks.get("url:" + it["url"]), "playing": on == "url:" + it["url"]}
+                  for it in al["items"]]
+        out.append({"url": url, "title": al.get("title") or urlparse(url).netloc, "at": al["at"], "videos": videos,
+                    "playing": any(v["playing"] for v in videos)})
+    return out
+
+
+@route("DELETE", "/albums")
+def forget_album(rq):
+    """Off the list; the videos' places stay."""
+    gone = albums().pop(rq.q.get("url", ""), None)
+    if gone:
+        write_json("albums.json", albums())
+    return {"ok": bool(gone)}
+
+
+@route("GET", "/thumb/{key:rest}")
+def picture(rq, key):
+    poster = poster_for(key)
+    if poster:
+        return Reply(b"", code=302, cache=DAY, headers={"Location": poster})
+    with open(frame_for(key), "rb") as f:
+        return Reply(f.read(), "image/jpeg", cache=DAY)
+
+
+@route("GET", "/stream/{key:rest}")
+def stream(rq, key):
+    try:
+        return send_film(rq, resolve(key))
+    except FileNotFoundError:
+        rec = box.fetcher and box.fetcher.by_key(key)
+        if not rec or not rec.get("file"):
+            raise
+        return send_film(rq, box.fetcher.file_path(rec), rec, wait=rq.q.get("wait") == "1")
+
+
+@route("GET", "/relay/{rid:relay}/{kind:piece}/{name}")
+def relay(rq, rid, kind, name):
+    target = rq.q.get("u") or ""
+    data, ctype = relay_fetch(rid, target)
+    if kind == "pl" or data.lstrip()[:7] == b"#EXTM3U":
+        return Reply(relay_playlist(rid, target, data.decode("utf-8", "replace")).encode(), "application/vnd.apple.mpegurl", cache="no-store")
+    if kind in ("seg", "map"):
+        data = undisguise(data)
+        ctype = "video/mp4" if data[4:8] in (b"ftyp", b"moof", b"styp", b"sidx") else "video/mp2t"
+    return Reply(data, ctype or "application/octet-stream", cache="no-store")
+
+
+# ---------------------------------------------------------------- what there is to find
+
+@route("GET", "/find")
+def find(rq):
+    return box.catalog.find(rq.q.get("q", ""))
+
+
+@route("GET", "/discover")
+def discover(rq):
+    return box.catalog.discover(rq.q.get("genre"))
+
+
+@route("GET", "/genres")
+def genres(rq):
+    return box.catalog.genres()
+
+
+@route("GET", "/title/{tid:rest}")
+def title(rq, tid):
+    return box.catalog.title(tid, rq.q.get("type"), box.player.marks)
+
+
+@route("GET", "/sources/{tid:rest}")
+def sources(rq, tid):
+    return box.catalog.sources(tid, rq.q.get("s"), rq.q.get("e"), pack=rq.q.get("pack") == "1")
+
+
+# ---------------------------------------------------------------- playing
+
+@route("POST", "/play")
+def play(rq):
+    b, p = rq.body, box.player
+    how = {"why": b.get("why", "request"), "start": b.get("start"), "wake": b.get("wake", True)}
+    if b.get("url"):                            # a direct source: straight to mpv, never stored
+        return p.play("url:" + b["url"], name=b.get("name"), **how)
+    if b.get("path"):
+        full = os.path.realpath(b["path"])
+        if full.startswith(os.path.realpath(DISKS) + os.sep):
+            b["key"] = "file:@" + os.path.relpath(full, DISKS)
+        elif full.startswith(os.path.realpath(LIB) + os.sep):
+            b["key"] = "file:" + os.path.relpath(full, LIB)
+        else:
+            raise ValueError("path must be inside the library or on a plugged-in disk")
+    return p.play(b["key"], **how) if b.get("key") else p.resume_last("api")
+
+
+@route("POST", "/ctl")
+def control(rq):
+    return box.player.ctl(rq.body["cmd"], rq.body.get("value"))
+
+
+@route("POST", "/mark/{key:rest}")
+def mark(rq, key):
+    return box.player.set_watched(key, bool(rq.body.get("watched", True)))
+
+
+@route("DELETE", "/mark/{key:rest}")
+def forget(rq, key):
+    box.player.forget(key)
+    event("mark.forgotten", key=key)
+    return {"ok": True, "forgot": key}
+
+
+@route("GET", "/tracks")
+def tracks(rq):
+    return track_view(box.player)
+
+
+@route("GET", "/subs")
+def find_subtitles(rq):
+    key = rq.q.get("key") or box.player.session.get("key") or box.player.session.get("last")
+    if not key:
+        raise ValueError("nothing playing; pass key=")
+    return subs_answer(key, box.catalog.cfg, box.player, rq.q.get("lang"),
+                       {"q": rq.q.get("q"), "season": rq.q.get("s"), "episode": rq.q.get("e")})
+
+
+@route("POST", "/subs")
+def take_subtitle(rq):
+    b = rq.body
+    if b.get("n") is None:
+        return install_sub(b.get("key") or box.player.session.get("key"), b, box.player)
+    last = read_json("last-subs.json", {})
+    pick = next((x for x in last.get("subs", []) if x["n"] == int(b["n"])), None)
+    if not pick:
+        raise ValueError(f"no subtitle #{b['n']} in the last list")
+    return install_sub(last["key"], pick, box.player)
+
+
+# ---------------------------------------------------------------- downloads and files
+
+def _downloads():
+    if not box.fetcher:
+        raise ConnectionError("downloads are still starting" if not box.downloads_ready.is_set() else "downloads did not start: see journalctl -u tvd")
+    return box.fetcher
+
+
+@route("GET", "/fetches")
+def fetches(rq):
+    return box.fetcher.status() if box.fetcher else []
+
+
+@route("POST", "/fetch")
+def fetch(rq):
+    """Grab one explicitly picked source: {n} from last-sources.json, or {source, identity},
+    or {magnet}. keep=false is Play (temporary), true is Download."""
+    b, dl = rq.body, _downloads()
+    why, ident = b.get("why") or "picked", b.get("identity") or {}
+    play, keep, wake = bool(b.get("play")), bool(b.get("keep", not b.get("play"))), b.get("wake", True)
+    if b.get("n") is not None:
+        last = read_json("last-sources.json", {})
+        src = next((x for x in last.get("sources", []) if x.get("n") == int(b["n"])), None)
+        if not src:
+            raise ValueError(f"no source #{b['n']} in the last list")
+        ident, why = last["identity"], f"{why} #{b['n']}"
+    elif b.get("magnet") or b.get("hash"):
+        src = _magnet(b.get("magnet") or "", b.get("hash") or "", b.get("file_index"))
+    else:
+        src = b["source"]
+    if src.get("kind") != "url":
+        return dl.grab(src, ident, why, keep=keep, play=play, wake=wake)
+    if keep:
+        raise ValueError("direct links are play-only")
+    name = ident.get("name")
+    if ident.get("season") is not None:
+        name = f"{name} S{int(ident['season']):02d}E{int(ident['episode']):02d}"
+    return box.player.play("url:" + src["url"], why=why, wake=wake, name=name)
+
+
+def _magnet(magnet, infohash, file_index):
+    m = re.search(r"btih:([0-9a-fA-F]{40})", magnet) or re.fullmatch(r"([0-9a-fA-F]{40})", infohash)
+    if not m:
+        raise ValueError("need a v1 magnet or a 40-hex infohash")
+    dn = re.search(r"[?&]dn=([^&]+)", magnet)
+    return {"kind": "torrent", "hash": m[1].lower(), "file_index": file_index,
+            "release": unquote(dn[1]).replace("+", " ") if dn else None,
+            "trackers": [unquote(t) for t in re.findall(r"[?&]tr=([^&]+)", magnet)]}
+
+
+@route("POST", "/fetch/{h:hash}/keep")
+def keep_fetch(rq, h):
+    return _downloads().keep(h)
+
+
+@route("POST", "/fetch/{h:hash}/pause")
+def pause_fetch(rq, h):
+    return _downloads().pause(h, bool(rq.body.get("paused", True)), why=rq.body.get("why", "phone"))
+
+
+@route("POST", "/fetch/{h:hash}/skip")
+def skip_episode(rq, h):
+    return _downloads().set_skip(h, rq.body["episode"], bool(rq.body.get("skip", True)), why=rq.body.get("why", "phone"))
+
+
+@route("DELETE", "/fetch/{h}")
+def remove_fetch(rq, h):
+    return _downloads().remove(h.lower(), delete=rq.q.get("keep_files", "0") != "1", why="request")
+
+
+@route("DELETE", "/item/{key:rest}")
+def remove_item(rq, key):
+    return delete_item(box.player, key, why="phone")
+
+
+@route("POST", "/move")
+def move(rq):
+    b = rq.body
+    return box.mover.add(b.get("keys") or ([b["key"]] if b.get("key") else []), b["disk"], why=b.get("why") or "phone")
+
+
+@route("DELETE", "/move/{job}")
+def cancel_move(rq, job):
+    return box.mover.cancel(job)
+
+
+@route("POST", "/disk/{name}/eject")
+def eject(rq, name):
+    return eject_drive(box.player, name)
+
+
+# ---------------------------------------------------------------- sound
+
+@route("GET", "/audio")
+def audio(rq):
+    return {"outputs": audio_outputs(), "bluetooth": bluetooth_devices(), "volume": volume_view(), **BT.view()}
+
+
+@route("POST", "/audio")
+def choose_output(rq):
+    return set_output(rq.body["output"])
+
+
+@route("POST", "/audio/volume")
+def volume(rq):
+    """The device's volume: the TV output, or the speaker itself."""
+    b, p = rq.body, box.player
+    if b.get("mute"):
+        sink_volume(mute=True)
+    elif b.get("set") is not None:
+        set_sink_volume(b["set"])
+    else:
+        sink_volume(int(b.get("step", 5)))
+    v = volume_view()
+    if p.session.get("state") in ("playing", "paused"):
+        p.say(f"{v['output']} · {'muted' if v['muted'] else str(v['percent']) + '%'}", 1500)
+    return {"ok": True, **v}
+
+
+@route("POST", "/bluetooth/scan")
+def bt_scan(rq):
+    return BT.scan()
+
+
+@route("POST", "/bluetooth/pair")
+def bt_pair(rq):
+    return BT.pair(rq.body["mac"])
+
+
+@route("POST", "/bluetooth/connect")
+def bt_on(rq):
+    return bt_connect(rq.body["mac"], True)
+
+
+@route("POST", "/bluetooth/disconnect")
+def bt_off(rq):
+    return bt_connect(rq.body["mac"], False)
+
+
+# ---------------------------------------------------------------- apps, and the box itself
+
+def _apps():
+    if not box.apps:
+        raise ValueError("only on the Pi")
+    return box.apps
+
+
+@route("GET", "/apps")
+def apps(rq):
+    a = box.apps
+    return {"apps": [{"id": k, "name": x["name"]} for k, x in (a.available() if a else {}).items()],
+            "active": a.active if a else None, "running": a.running if a else None}
+
+
+@route("POST", "/apps/leave")
+def leave_app(rq):
+    """Back to Pi TV, the app frozen behind it."""
+    return _apps().leave(rq.body.get("why") or "phone")
+
+
+@route("POST", "/apps/{app}")
+def open_app(rq, app):
+    return _apps().open(app, why=rq.body.get("why") or "phone")
+
+
+@route("DELETE", "/apps")
+def close_app(rq):
+    """End it (its memory back); Pi TV if it was on."""
+    return _apps().close("phone")
+
+
+@route("GET", "/web")
+def web(rq):
+    return {**web_lists(), "now": web_now(), "ready": WEB_APP in (box.apps.available() if box.apps else {})}
+
+
+@route("POST", "/web")
+def web_change(rq):
+    return web_edit(rq.body)
+
+
+@route("POST", "/web/open")
+def web_show(rq):
+    return web_open(rq.body["url"], why=rq.body.get("why") or "phone")
+
+
+@route("POST", "/cec/claim")
+def claim_remote(rq):
+    """A person's "reconnect the remote": may switch the TV to us."""
+    if not box.cec.dev:
+        raise ConnectionError("no CEC adapter (is the TV on?)")
+    box.cec.claim()
+    event("cec.claimed", why=rq.body.get("why") or "phone: reconnect remote")
+    return {"ok": True}
+
+
+@route("POST", "/power")
+def power_button(rq):
+    action = rq.body.get("action")
+    if action == "after-downloads":
+        return box.auto_off.set(rq.body.get("on", True))
+    answer = power(action)
+    box.player.say("Shutting down — press the button on the Pi to turn it back on" if action == "off" else "Restarting…", 8000)
+    return answer

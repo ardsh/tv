@@ -3,12 +3,13 @@
 One truth, four windows onto it: an HTTP API, a CLI, a single web page, and
 the TV's own remote. All four are thin skins over the same verbs.
 
-## The API (tvd, port 7676)
+## The API (tvd, ports 80 and 7676)
 
 Small enough to memorize:
 
 ```
 GET  /status                     the whole world in one JSON (see below)
+GET  /live                       /status as server-sent events: at once, at each change, every 15 s
 GET  /find?q=…                   search titles      → [Title]
 GET  /discover?genre=            browse rows        → [{shelf, addon, titles}] — one per catalog
                                  in every manifest of addons.catalogs (Cinemeta Popular/New/
@@ -65,9 +66,11 @@ for completed items. Two screens can therefore share a fetch only by watching
 roughly the same region — an accepted limit of a one-household box, not a bug
 to engineer around.
 
-**Trust boundary — a decision, not an omission.** tvd binds to loopback, the
-LAN address, and the ZeroTier address — enumerated interfaces, never
-`0.0.0.0` semantics on whatever appears. Inside that boundary there is no
+**Trust boundary — a decision, not an omission.** tvd answers on loopback, the
+LAN address, and the ZeroTier address — enumerated interfaces (`bind`), never
+whatever appears. systemd holds the ports (`tvd.socket`), so each connection is
+checked as it comes in (`lets_in`): on one of those interfaces, and from a
+private address or the same network. Inside that boundary there is no
 authentication: this is a household appliance and every device on those
 networks is household — deliberately the same trust model the stack has today.
 Two backstops: destructive verbs are `realpath`-confined to `/media/tv`

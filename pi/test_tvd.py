@@ -3,10 +3,9 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent and ffmpeg; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [downloads|priority|screen|subs]     all at once by default"""
-import importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
-from http.server import ThreadingHTTPServer
-from unittest.mock import MagicMock
+  python3 pi/test_tvd.py [downloads|priority|screen|subs|web]     all at once by default"""
+import gzip, http.client, importlib, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
+from ipaddress import ip_network
 from urllib.parse import quote
 import libtorrent as lt
 
@@ -28,35 +27,34 @@ class Box:
         self.mpv = {"track-list": [], "paused-for-cache": False, "idle-active": True}   # what the stand-in mpv answers
         self.sent, self.conn, self.refuse = [], None, "\0"             # what it was told; files it can't read
         os.environ.update(TV_ROOT=self.root, TV_MPV_SOCK=f"{self.root}/mpv.sock")
-        spec = importlib.util.spec_from_file_location("tvd", f"{HERE}/tvd.py")
-        self.tvd = t = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(t)
-        t.TRACKERS = []
+        sys.path.insert(0, HERE)
+        names = ("base", "fetcher", "library", "main", "menu", "network", "player", "screen", "server", "subs")
+        self.base, self.fetcher, self.library, self.main, self.menus, self.network, self.players, self.screen, self.server, self.subs = (
+            importlib.import_module(f"tvd.{n}") for n in names)
+        self.box = self.base.box
+        self.fetcher.TRACKERS = []
         self._fake_mpv()
         self.seeder = lt.session({"listen_interfaces": "127.0.0.1:0", "enable_dht": False, "enable_lsd": False,
                                   "enable_upnp": False, "enable_natpmp": False, "upload_rate_limit": seed_rate,
                                   "unchoke_slots_limit": -1, "enable_incoming_utp": False})
         global_limits(self.seeder)
         self.hash = self.seed("Loop.2020", mb)
-        os.makedirs(t.STATE), os.makedirs(t.LIB)
-        self.cfg = {**t.DEFAULT_CONFIG, "port_forwarding": False}
-        t.CATALOG = t.Catalog(self.cfg)
-        cec = MagicMock(ok=True, active=True)          # the TV and its remote
-        self.player = cec.player = t.Player(cec)
-        self.menu = cec.menu = t.TvMenu(self.player, cec)
+        os.makedirs(self.base.STATE), os.makedirs(self.base.LIB)
+        self.cfg = {**self.base.DEFAULT_CONFIG, "port_forwarding": False, "cec": "none"}
+        self.main.assemble(self.cfg, tv=False)
+        self.player = self.box.player
+        self.menu = self.box.menu = self.menus.TvMenu(self.player, self.box.cec)
         self.menu.last_key = time.time()       # a key was just pressed: it closes itself when idle
-        t.AUTO_OFF = t.AutoOff()
-        t.AUTO_OFF.player = t.Api.player = self.player
         self.start_fetcher()
         self.player.mpv.connected.wait(5)
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), t.Api)
-        srv.daemon_threads = True
-        self.url = f"http://127.0.0.1:{srv.server_port}"
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        sock = socket.create_server(("127.0.0.1", 0))
+        self.addr = sock.getsockname()
+        self.url = f"http://127.0.0.1:{self.addr[1]}"
+        self.server.serve(sock)
 
     def _fake_mpv(self):
         srv = socket.socket(socket.AF_UNIX)
-        srv.bind(self.tvd.MPV_SOCK)
+        srv.bind(self.box.mpv_sock)
         srv.listen()
 
         def serve():
@@ -85,15 +83,13 @@ class Box:
 
     def start_fetcher(self):
         """tvd's start (again): what's in the state folder is all it knows."""
-        t = self.tvd
-        t.FETCHER = t.Fetcher(self.cfg)
-        t.FETCHER.ses.apply_settings({"enable_dht": False, "enable_lsd": False, "listen_interfaces": "127.0.0.1:0",
-                                      "enable_outgoing_utp": False, "min_reconnect_time": 1})   # one peer is all there is
-        t.FETCHER.player = self.player
-        global_limits(t.FETCHER.ses)
+        self.main.start_downloads(self.cfg)
+        self.box.fetcher.ses.apply_settings({"enable_dht": False, "enable_lsd": False, "listen_interfaces": "127.0.0.1:0",
+                                             "enable_outgoing_utp": False, "min_reconnect_time": 1})   # one peer is all there is
+        global_limits(self.box.fetcher.ses)
 
     def meet(self, h=None):
-        self.tvd.FETCHER.handles[h or self.hash].connect_peer(("127.0.0.1", self.seeder.listen_port()))
+        self.box.fetcher.handles[h or self.hash].connect_peer(("127.0.0.1", self.seeder.listen_port()))
 
     def call(self, method, path, body=None):
         req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body or {}).encode() if method == "POST" else None)
@@ -113,7 +109,7 @@ class Box:
         return next((r for r in self.call("GET", "/fetches")[1] if r["hash"] == (h or self.hash)), None)
 
     def got(self, h=None):
-        return self.tvd.FETCHER.handles[h or self.hash].status().total_payload_download
+        return self.box.fetcher.handles[h or self.hash].status().total_payload_download
 
     def speed(self, secs, h=None):
         a = self.got(h)
@@ -130,8 +126,8 @@ def until(what, secs=20):
 
 def check_screen(b):
     """A TV on HDMI-A-1 as the kernel shows it, and mpv taking its size only as it starts."""
-    t, hdmi = b.tvd, f"{b.root}/drm/card1-HDMI-A-1"
-    t.DRM = f"{b.root}/drm"
+    hdmi, scr = f"{b.root}/drm/card1-HDMI-A-1", b.screen
+    scr.DRM = f"{b.root}/drm"
     os.makedirs(hdmi)
     tv, restarts = {}, []
 
@@ -156,7 +152,7 @@ def check_screen(b):
             mpv_starts()
             b.conn.shutdown(socket.SHUT_RDWR)
         return subprocess.CompletedProcess(cmd, 0)
-    t.sudo = sudo
+    scr.sudo = sudo
     b.mpv.update({"aid": False, "track-list": [{"id": 1, "type": "audio"}]})     # a film begun without an output
     outs, sound = [], []                           # no TV as the sound system started: no HDMI output
 
@@ -165,11 +161,10 @@ def check_screen(b):
             sound.append(cmd)
             outs.append({"kind": "tv"})
         return ""
-    t.run, t.audio_outputs = run, lambda: outs
-    b.player.cec.menu = None
-    hint = lambda: any(c.args[1:] == (60000,) for c in b.player.cec._osd.call_args_list)
+    scr.run, scr.audio_outputs = run, lambda: outs
+    hint = lambda: any(c[0] == "show-text" and c[2] == 60000 for c in b.sent)
     size = lambda: (b.mpv["display-width"], b.mpv["display-height"])
-    film = f"{t.LIB}/Movies/On (2021).mkv"
+    film = f"{b.base.LIB}/Movies/On (2021).mkv"
     os.makedirs(os.path.dirname(film), exist_ok=True)
     open(film, "wb").close()
 
@@ -177,7 +172,7 @@ def check_screen(b):
     show(), mpv_starts()
     b.player.play("file:Movies/On (2021).mkv", wake=False)
     b.player.session.update(position=600.0, duration=7200.0)
-    threading.Thread(target=t.watch_screen, args=(b.player, 0.2), daemon=True).start()
+    threading.Thread(target=scr.watch_screen, args=(b.player, 0.2), daemon=True).start()
     time.sleep(1.5)
     assert not restarts, "no EDID yet: nothing better to change to"
     assert not sound, "no TV yet: the sound system would find none again"
@@ -216,9 +211,9 @@ def check_downloads(b):
     still = lambda: (time.sleep(1), b.speed(2))[1] == 0
 
     assert pause(True)[1]["paused"] and b.row()["paused"] and b.row()["rate"] == 0 and still()
-    assert b.tvd.AUTO_OFF.waiting_for() is None, "a paused download must not hold up 'shut down when finished'"
+    assert b.box.auto_off.waiting_for() is None, "a paused download must not hold up 'shut down when finished'"
     before = b.row()["progress"]
-    b.tvd.FETCHER.shutdown()
+    b.box.fetcher.shutdown()
     b.start_fetcher()
     b.meet()
     assert b.row()["paused"] and still(), "paused must survive a restart"
@@ -247,8 +242,8 @@ def check_downloads(b):
     print("CLI pauses; playing it, or the film running dry, lets it go on")
 
     b.meet()
-    until(lambda: os.path.exists(f"{b.tvd.LIB}/{FILM[5:]}"), 60)
-    until(lambda: b.tvd.FETCHER.records[b.hash]["state"] == "done")
+    until(lambda: os.path.exists(f"{b.base.LIB}/{FILM[5:]}"), 60)
+    until(lambda: b.box.fetcher.records[b.hash]["state"] == "done")
     reader.join(10)
     assert not reader.is_alive() and pause(True)[0] == 400
     print("finished: in the library, nothing left to pause")
@@ -278,7 +273,7 @@ def check_priority(b):
     assert ahead() > 600 and not b.row(other)["held"]    # more than enough in hand: nobody waits
     on(b.row()["buffer"] * 4500 - 60)                    # skipped to a minute before the end of what's here
     until(lambda: b.row(other)["held"])
-    b.tvd.FETCHER.shutdown()                             # a restart in the middle of it, nothing on any more
+    b.box.fetcher.shutdown()                             # a restart in the middle of it, nothing on any more
     b.player.session.update(state="stopped", key=None)
     b.start_fetcher()
     b.meet(other)
@@ -297,29 +292,86 @@ def check_subs(b):
              "blank lines, BOM, CRLF": f"\ufeff\n\n1\n{one}\n\n{a}\n\n\n\n2\n{odd}\n{z}".replace("\n", "\r\n")}
     for name, text in files.items():
         with open(f"{b.root}/x.srt", "wb") as f:
-            f.write(b.tvd.tidy_srt(text.encode()))
+            f.write(b.subs.tidy_srt(text.encode()))
         r = subprocess.run(["ffmpeg", "-v", "error", "-i", f"{b.root}/x.srt", "-f", "srt", "-"], capture_output=True, text=True)
         got = [(c.split("\n")[1], "\n".join(c.split("\n")[2:])) for c in r.stdout.strip().split("\n\n") if c]
         assert got == want, (name, got, r.stderr)
-    assert b.tvd.tidy_srt(b"[Script Info]\n") == b"[Script Info]\n"
-    assert b.tvd.albanian_letters("VETĖM NĖ SHTĖPI, ē'ėshtė? ĒUN – é".encode()).decode() == "VETËM NË SHTËPI, ç'është? ÇUN – é"
+    assert b.subs.tidy_srt(b"[Script Info]\n") == b"[Script Info]\n"
+    assert b.subs.albanian_letters("VETĖM NĖ SHTĖPI, ē'ėshtė? ĒUN – é".encode()).decode() == "VETËM NË SHTËPI, ç'është? ÇUN – é"
     key = "file:Movies/On (2021).mkv"                              # one damaged file among an item's subtitles
-    os.makedirs(b.tvd.subs_dir(key))
+    os.makedirs(b.subs.subs_dir(key))
     for n in ("eng-1", "sqi-bad", "eng-2"):
-        open(f"{b.tvd.subs_dir(key)}/{n}.srt", "w").close()
+        open(f"{b.subs.subs_dir(key)}/{n}.srt", "w").close()
     b.refuse = "sqi-bad"
     b.player._attach_subs(key)
     assert {"eng-1", "eng-2"} <= {os.path.basename(c[1])[:-4] for c in b.sent if c[0] == "sub-add"}
     assert {"English (downloaded)", "bad"} == {c[3] for c in b.sent if c[0] == "sub-add"}, "a named file shows its name"
     assert ["set", "sub-delay", "0"] in b.sent
     b.sent.clear()                                                 # picked in a computer, played on the Pi
-    b.player.marks[key] = {"sub": {"file": f"/run/media/me/tvroot/media/tv/subs/{os.path.basename(b.tvd.subs_dir(key))}/eng-1.srt", "lang": "eng"}}
+    b.player.marks[key] = {"sub": {"file": f"/run/media/me/tvroot/media/tv/subs/{os.path.basename(b.subs.subs_dir(key))}/eng-1.srt", "lang": "eng"}}
     b.player._attach_subs(key)
     assert ["eng-1"] == [os.path.basename(c[1])[:-4] for c in b.sent if c[0] == "sub-add" and c[2] == "select"], b.sent
     print("subs: damaged files are repaired, one mpv can't read doesn't stop the others")
 
 
-CHECKS = {"subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
+def check_web(b):
+    """What a phone's browser does: one connection for many requests, compressed, live news; and who may."""
+    film = f"{b.base.LIB}/Movies/On (2021).mkv"
+    os.makedirs(os.path.dirname(film))
+    with open(film, "wb") as f:
+        f.write(bytes(range(256)) * 20000)
+    key = quote("file:Movies/On (2021).mkv")
+    c = http.client.HTTPConnection(*b.addr, timeout=10)
+
+    def ask(method, path, body=None, **headers):
+        c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+        r = c.getresponse()
+        return r.status, r.headers, r.read()
+    code, h, packed = ask("GET", "/", Accept_Encoding="gzip")
+    line = c.sock.getsockname()
+    plain = ask("GET", "/")[2]
+    assert gzip.decompress(packed) == plain and len(packed) < len(plain) / 3, (len(packed), len(plain))
+    assert ask("GET", "/", If_None_Match=h["ETag"])[0] == 304, "the phone has this page already"
+    assert ask("GET", "/nowhere")[0] == 404 and ask("POST", "/ctl", '{"cmd":')[0] == 400 and ask("GET", "/thumb/file:no")[0] == 404
+    assert ask("HEAD", f"/stream/{key}")[1]["Content-Length"] == "5120000"
+    code, h, part = ask("GET", f"/stream/{key}", Range="bytes=1000-1999")
+    assert code == 206 and h["Content-Range"] == "bytes 1000-1999/5120000" and part == (bytes(range(256)) * 9)[232:1232]
+    assert len(ask("GET", f"/stream/{key}", Range="bytes=-700")[2]) == 700 and ask("GET", f"/stream/{key}", Range="bytes=5120000-")[0] == 416
+    assert ask("DELETE", f"/item/{key}", Origin="http://evil.example")[0] == 403 and os.path.exists(film), "another website deleted a film"
+    assert ask("GET", "/status", Origin="http://evil.example")[0] == 200 and c.sock.getsockname() == line, "every request opened a connection"
+    b.call("POST", "/play", {"key": "file:Movies/On (2021).mkv", "wake": False})
+    live = http.client.HTTPConnection(*b.addr, timeout=10)
+    live.request("GET", "/live")
+    news = live.getresponse()
+
+    def read():
+        while not (text := news.readline()).startswith(b"data: "):
+            pass
+        return json.loads(text[6:])
+    assert read()["session"]["key"] == "file:Movies/On (2021).mkv"
+    t = time.time()
+    b.call("POST", "/ctl", {"cmd": "stop"})
+    while read()["session"]["state"] != "stopped":
+        pass
+    assert time.time() - t < 0.5, f"the news took {time.time() - t:.1f} s"
+
+    class Conn:
+        def __init__(self, here):
+            self.here = here
+
+        def getsockname(self):
+            return self.here, 80, 0, 0
+    b.network.addresses = lambda patterns: {"192.168.1.5": ip_network("192.168.1.0/24"), "2001:db8:1:2::5": ip_network("2001:db8:1:2::/64"),
+                                            "fe80::5": ip_network("fe80::/64")}
+    may = lambda here, there: b.network.lets_in(Conn(here), (there, 5), [])
+    assert may("::ffff:192.168.1.5", "::ffff:192.168.1.9") and may("2001:db8:1:2::5", "2001:db8:1:2::9") and may("::1", "::1")
+    assert may("fe80::5%wlan0", "fe80::9%wlan0") and may("::ffff:127.0.0.1", "::ffff:127.0.0.1")
+    assert not may("2001:db8:1:2::5", "2606:4700::1"), "the whole internet can reach an IPv6 address"
+    assert not may("::ffff:192.168.1.5", "::ffff:1.1.1.1") and not may("::ffff:10.9.9.9", "::ffff:10.9.9.1"), "not one of our interfaces"
+    print("web: one connection, compressed, ranges, live news, strangers kept out")
+
+
+CHECKS = {"web": check_web, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
 SIZE_MB = {"priority": 300}
 
 if __name__ == "__main__":

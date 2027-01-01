@@ -16,8 +16,7 @@ is back, into the app again; the windows, the lock and the film are handed over 
 
 The Pi boots from this stick and goes on from the same state files: nothing that only holds for
 a computer may be saved there (see keep_for_the_pi)."""
-import ctypes, fcntl, json, os, shutil, signal, subprocess, sys, threading, time, urllib.request
-from http.server import ThreadingHTTPServer
+import ctypes, fcntl, json, os, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.expanduser("~/.local/share/pi-tv")
@@ -27,7 +26,7 @@ SYNC = 4                                         # seconds between flushes to th
 WAIT = "PITV_WAIT"                               # env: {lock, page, mpv, film, volume} handed over a restart
 PLACES = f"{DATA}/places.json"                   # places in films not on the stick yet: it was out
 PORT = 7677                                      # not tvd's 7676: the laptop's own catalog has it
-PI = ("http://tv.local:7676/", "http://tv.fritz.box:7676/", "http://tv.lan:7676/")
+PI = ("http://tv.local/", "http://tv.fritz.box/", "http://tv.lan/")
 
 
 def out(*cmd):
@@ -132,11 +131,13 @@ def cached(m, duration):
     return bool(duration) and any(x["start"] < 1 and x["end"] > duration - 3 for x in r)
 
 
-def away(tvd, back, lock, show):
+def away(back, lock, show):
     """The stick is out: the windows stay and the film goes on from memory, its place kept here."""
+    from tvd.base import now
+    from tvd.player import Mpv
     page, mpv, film = Child(back["page"]), Child(back["mpv"]), back["film"]
     stop = threading.Event()
-    m = tvd.Mpv(lambda ev: stop.set() if ev.get("event") == "client-message" and ev.get("args") == ["tv-stop"] else None)
+    m = Mpv(lambda ev: stop.set() if ev.get("event") == "client-message" and ev.get("args") == ["tv-stop"] else None)
     m.start()
     m.connected.wait(3)
     kept = 0
@@ -151,7 +152,7 @@ def away(tvd, back, lock, show):
                 m.cmd("show-text", "The USB stick is out — plug it in to go on", 3600 * 1000)
             film.update(dry=dry, paused=bool(m.get("pause")) and not dry)
             if stop.is_set() or time.time() - kept > 3:
-                keep_place(film, tvd.now())
+                keep_place(film, now())
                 kept = time.time()
         if film and (stop.is_set() or mpv.poll() is not None):
             film = None
@@ -166,7 +167,7 @@ def away(tvd, back, lock, show):
             focus()
         if stick():
             if film:
-                keep_place(film, tvd.now())
+                keep_place(film, now())
                 film["whole"] = cached(m, film.get("duration"))
             restart(lock, page=page.pid, mpv=mpv.pid, film=film, volume=m.get("volume", 100))
 
@@ -236,9 +237,8 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, HERE)
     os.environ.update(TV_ROOT=root or DATA, TV_MPV_SOCK=f"{RUN}/mpv.sock")
-    import tvd
     if back and not root:
-        return away(tvd, back, lock, show)
+        return away(back, lock, show)
     if not root:
         for url in PI:
             try:
@@ -247,38 +247,28 @@ def main():
                 continue
             return focus() or window(url)
         return say("Plug in the Pi's USB stick, or turn on the Pi.")
-    tvd.PORT, tvd.PC = PORT, True
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), tvd.Api)          # this computer only
-    srv.daemon_threads = True
-
-    def not_here(*_):
-        raise ValueError("only on the Pi")
-    tvd.power = not_here                                             # never this computer
-    tvd.wifi_failover = lambda: False
-    tvd.Cec._find_adapter = staticmethod(lambda choice: (None, None))
-    cfg = {**tvd.load_config(), "cec": "none", "port_forwarding": False}
-    tvd.CATALOG = tvd.Catalog(cfg)
-    tvd.FETCHER = tvd.Fetcher(cfg) if tvd.lt else None
-    cec = tvd.Cec(cfg)
-    tvd.MPV_SOCK = f"{RUN}/not-yet"                                  # connects once everything below is in place
-    p = tvd.Api.player = cec.player = tvd.Player(cec)
+    from tvd import main as tvd
+    from tvd.base import box, event, load_config, now, write_json
+    from tvd.library import following_episodes
+    box.pc, box.port = True, PORT
+    sock = socket.create_server(("127.0.0.1", PORT))                 # this computer only
+    cfg = {**load_config(), "cec": "none", "port_forwarding": False}
+    box.mpv_sock = f"{RUN}/not-yet"                                  # connects once everything below is in place
+    tvd.assemble(cfg, tv=False)
+    p = box.player
     tv_volume, last = p.volume, p.session.get("key") or p.session.get("last")
 
     def keep_for_the_pi():
         """On the stick nothing is ever playing here (the Pi would start it by itself when it's
         turned on), and the volume is the TV's."""
-        tvd.write_json("session.json", {"state": "stopped", "last": p.session.get("key") or p.session.get("last"), "volume": tv_volume})
+        write_json("session.json", {"state": "stopped", "last": p.session.get("key") or p.session.get("last"), "volume": tv_volume})
     p._save_session = keep_for_the_pi
     p.session, p.volume = {"state": "stopped", "last": last}, back["volume"] if back else 100
     places_to(p)
-    tvd.AUTO_OFF, tvd.MOVER = tvd.AutoOff(), tvd.Mover()
-    tvd.AUTO_OFF.player = tvd.MOVER.player = p
-    if tvd.FETCHER:
-        tvd.FETCHER.player = p
     film = back and back["film"]
     if film and film["whole"]:                                       # it plays on from memory: tvd follows it again
         p.session = {"state": "paused" if film["paused"] else "playing", "key": film["key"], "name": film["name"], "paused": film["paused"],
-                     "position": film["position"], "duration": film["duration"], "queue": tvd.following_episodes(film["key"])}
+                     "position": film["position"], "duration": film["duration"], "queue": following_episodes(film["key"])}
     on_event = p.mpv.on_event
 
     def from_mpv(ev):
@@ -290,16 +280,18 @@ def main():
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: stop.set())
+    tvd.serve(sock)
+    threading.Thread(target=tvd.start_downloads, args=(cfg,), daemon=True).start()
     threading.Thread(target=tvd.watch_internet, daemon=True).start()
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    tvd.event("pc.started", root=root)
+    event("pc.started", root=root)
     mpv, page = (Child(back["mpv"]), Child(back["page"])) if back else (player(), window(f"http://127.0.0.1:{PORT}/"))
-    tvd.MPV_SOCK = f"{RUN}/mpv.sock"
+    box.mpv_sock = f"{RUN}/mpv.sock"
     started = flushed = time.time()
     if back and p.mpv.connected.wait(10):
         p.mpv.cmd("set", "keep-open", "no")
         p.mpv.cmd("show-text", "", 1)
         if film and not film["whole"]:                               # the rest is on the stick again
+            box.downloads_ready.wait(20)
             p.play(film["key"], why="the stick is back", start=film["position"], wake=False, paused=film["paused"])
     # until the page is closed; a film still on plays to its end (or until it's closed) first
     while not stop.wait(0.5) and (page.poll() is None or p.session.get("state") in ("playing", "paused")):
@@ -315,7 +307,7 @@ def main():
             s = p.session
             on = s.get("state") in ("playing", "paused") and {"dry": False, **{k: s.get(k) for k in ("key", "name", "position", "duration", "paused")}}
             if on:
-                keep_place(on, tvd.now())
+                keep_place(on, now())
             restart(lock, page=page.pid, mpv=mpv.pid, film=on or None, volume=p.volume)
         if own and time.time() - flushed > SYNC:
             flush(root)
@@ -324,14 +316,11 @@ def main():
                 subprocess.run(["udisksctl", "unmount", "-b", os.path.realpath(BOOT)], capture_output=True)    # the Pi starts from it
     if p.session.get("state") in ("playing", "paused"):
         p.ctl("stop")                                                # its place is kept
-    srv.shutdown()
-    left = [r for r in (tvd.FETCHER.status() if tvd.FETCHER else []) if r["state"] == "fetching"]
-    if tvd.FETCHER:
-        tvd.FETCHER.shutdown()
-    with p.lock:
-        p._save_marks()
-        p._save_session()
-    tvd.event("pc.stopped")
+    left = [r for r in (box.fetcher.status() if box.fetcher else []) if r["state"] == "fetching"]
+    p.dirty = True
+    tvd.save()
+    p._save_session()
+    event("pc.stopped")
     for proc in (mpv, page):
         if proc.poll() is None:
             proc.terminate()
@@ -349,11 +338,7 @@ def main():
 
 def install():
     os.makedirs(DATA, exist_ok=True)
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, HERE)
-    import tvd
-    with open(f"{DATA}/icon.svg", "w") as f:
-        f.write(tvd.ICON_SVG)
+    shutil.copy(f"{HERE}/icon.svg", f"{DATA}/icon.svg")
     path = os.path.expanduser("~/.local/share/applications/pi-tv.desktop")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:

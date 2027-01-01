@@ -10,9 +10,10 @@ act on is also, not coincidentally, a system a human can debug at 2 a.m.
 
 1. **One call to see everything.** `tv status -j` / `GET /status` returns the
    complete world. An agent never assembles state from five places.
-2. **The code fits in a context window.** tvd is one file. The agent can read
-   the entire program, reason about it, and patch it in place. Growth that
-   breaks this rule must justify itself.
+2. **A subject fits in a context window.** tvd is a package of small modules in
+   layers: each imports only from those before it (`tvd/__init__.py` lists them).
+   The agent can read one whole, reason about it, and patch it in place. A
+   circle between modules must justify itself.
 3. **Files over databases.** Every piece of state is a small, pretty-printed
    JSON file with an obvious name. `Read` is the query language.
 4. **The event log is the memory.** `events.ndjson` — one JSON object per

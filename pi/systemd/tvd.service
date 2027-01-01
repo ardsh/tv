@@ -1,7 +1,8 @@
 [Unit]
-Description=tvd — the TV daemon (API :7676, CEC remote, marks)
-# Not after the network: tvd finds its address when there is one, the remote needs none.
-After=mpv.service
+Description=tvd — the TV daemon (phone page and API, CEC remote, downloads)
+# Its listening sockets are tvd.socket's. Not after the network: the remote needs none.
+Requires=tvd.socket
+After=mpv.service tvd.socket
 # The stick is slow at many small reads at once: alone tvd starts in 2.5 s, next to all of
 # these in 8. The remote and the menu first (Type=notify: until tvd answers).
 Before=bluetooth.service librespot.service user@1000.service
@@ -15,7 +16,6 @@ Group=alarm
 SupplementaryGroups=video input
 Slice=tv.slice
 Environment=XDG_RUNTIME_DIR=/run/user/1000
-# -m: Python keeps the compiled file only for a module, not for a script it's given.
 WorkingDirectory=/opt/tv
 ExecStart=/usr/bin/python3 -m tvd
 Restart=always

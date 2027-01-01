@@ -1442,43 +1442,60 @@ function rerender() {
   if (v === "album") showAlbum(albumOpen);
 }
 
+// What's going on comes by itself (/live: a /status whenever something changes); after an action of
+// one's own refresh() asks at once. Nothing heard for 20 s, or the line breaks: offline.
+let line = null, heard = 0;
 async function refresh() {
-  try {
-    const prev = status?.session?.state + status?.session?.key + JSON.stringify(status?.continue?.map((i) => i.key));
-    status = await fetch("/status").then((r) => r.json());
-    if (!$("#away").hidden) return location.reload();       // pc.py: the stick is back, maybe with other films
-    statusAt = Date.now();
-    const h = status.health;
-    document.body.classList.toggle("pc", !!status.pc);
-    $("#health").innerHTML = [
-      h.mpv ? "" : `<span class="bad">player down</span>`,
-      h.internet === false ? `<span class="bad">no internet</span>` : "",
-      h.cec || status.pc ? "" : `<span class="bad">remote ✗</span>`,
-      (status.disk.free / 1e9).toFixed(0) + " GB free",
-    ].filter(Boolean).join(" · ");
-    renderMini();
-    renderDownloads();
-    // The TV sends its remote's keys only to the device it thinks is on screen; after
-    // another device claims that, keys stop until someone re-picks the source (2026-10-13).
-    const rh = h.cec && h.cec_active === false ? `<div class="tile" style="margin-top:10px;display:flex;align-items:center;gap:10px">
-        <div style="flex:1;font-size:13px"><b>The TV remote may not reach the Pi</b>
-          <div class="meta">Reconnect, or pick “Pi TV” in the TV's Source menu.</div></div>
-        <button data-claim style="min-height:38px;padding:4px 12px">Reconnect remote</button></div>` : "";
-    if ($("#remotehint").dataset.h !== rh) { $("#remotehint").dataset.h = rh; $("#remotehint").innerHTML = rh; }
-    if (prev !== status.session.state + status.session.key + JSON.stringify(status.continue?.map((i) => i.key))) {
-      renderContinue();
-      if (playerOpen && !playing()) closeSheet();
-      if (status.session.state === "stopped") rerender();       // a film ended: marks moved
-    }
-  } catch {
-    $("#health").innerHTML = `<span class="bad">offline</span>`;
-    $("#away").hidden = !document.body.classList.contains("pc");
+  const s = await fetch("/status").then((r) => r.json()).catch(() => null);
+  s ? show(s) : offline();
+}
+function listen() {
+  const lost = line && Date.now() - heard > 20000;
+  if (lost) offline();
+  if (document.hidden || lost || line?.readyState === EventSource.CLOSED) { line?.close(); line = null; }
+  if (document.hidden || line) return;
+  heard = Date.now();
+  line = new EventSource("/live");
+  line.onmessage = (e) => { heard = Date.now(); show(JSON.parse(e.data)); };
+  line.onerror = offline;                  // the browser connects again by itself
+}
+function offline() {
+  $("#health").innerHTML = `<span class="bad">offline</span>`;
+  $("#away").hidden = !document.body.classList.contains("pc");
+}
+function show(now) {
+  const face = (s) => s?.session?.state + s?.session?.key + JSON.stringify(s?.continue?.map((i) => i.key));
+  const prev = face(status);
+  status = now;
+  if (!$("#away").hidden) return location.reload();       // pc.py: the stick is back, maybe with other films
+  statusAt = Date.now();
+  const h = status.health;
+  document.body.classList.toggle("pc", !!status.pc);
+  $("#health").innerHTML = [
+    h.mpv ? "" : `<span class="bad">player down</span>`,
+    h.internet === false ? `<span class="bad">no internet</span>` : "",
+    h.cec || status.pc ? "" : `<span class="bad">remote ✗</span>`,
+    (status.disk.free / 1e9).toFixed(0) + " GB free",
+  ].filter(Boolean).join(" · ");
+  renderMini();
+  renderDownloads();
+  // The TV sends its remote's keys only to the device it thinks is on screen; after
+  // another device claims that, keys stop until someone re-picks the source (2026-10-13).
+  const rh = h.cec && h.cec_active === false ? `<div class="tile" style="margin-top:10px;display:flex;align-items:center;gap:10px">
+      <div style="flex:1;font-size:13px"><b>The TV remote may not reach the Pi</b>
+        <div class="meta">Reconnect, or pick “Pi TV” in the TV's Source menu.</div></div>
+      <button data-claim style="min-height:38px;padding:4px 12px">Reconnect remote</button></div>` : "";
+  if ($("#remotehint").dataset.h !== rh) { $("#remotehint").dataset.h = rh; $("#remotehint").innerHTML = rh; }
+  if (prev !== face(status)) {
+    renderContinue();
+    if (playerOpen && !playing()) closeSheet();
+    if (status.session.state === "stopped") rerender();       // a film ended: marks moved
   }
 }
 route();
-if (current) refresh();                  // Home refreshes itself; any other view needs the mini player now
-setInterval(() => document.hidden || refresh(), 2000);
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
+listen();
+setInterval(listen, 5000);
+document.addEventListener("visibilitychange", listen);
 </script>
 </body>
 </html>

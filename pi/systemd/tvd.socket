@@ -1,0 +1,13 @@
+[Unit]
+Description=The phone page's doors: port 80 (http://tv.local) and 7676
+
+# systemd opens them early in the start and keeps them: whoever asks while tvd isn't up yet (the start, a
+# deploy) gets the answer when it is. All addresses, IPv6 too (the router's name for the Pi has both), also ones that
+# come later; who may talk is checked per connection (tvd/network.py lets_in, config `bind`).
+[Socket]
+ListenStream=80
+ListenStream=7676
+BindIPv6Only=both
+
+[Install]
+WantedBy=sockets.target

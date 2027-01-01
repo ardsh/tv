@@ -7,14 +7,14 @@ Three moving parts. Each earns its place; nothing else gets one.
 | Part | What | Why this one |
 |---|---|---|
 | **mpv** | The player. Persistent process, `--idle`, JSON IPC socket, `--vo=gpu --gpu-context=drm` | Lowest-footprint serious player; renders to KMS from a bare console (no display server at all); uses the Pi 5's HEVC hardware decoder; live `sub-add`; the IPC protocol replaces the entire 1700-line play-agent |
-| **tvd** | The spine. **One Python file** (~1000 lines, stdlib + the libtorrent bindings that ship inside Arch's `libtorrent-rasterbar`) | libtorrent *in-process* deletes the whole separate torrent-daemon-plus-WebUI-API layer while giving direct piece-priority control (sequential, first/last, per-file) — the exact primitives the streaming trick needs. Python because the agent must be able to read the whole program in one breath and patch it in place on the Pi; on a 1 GB board the ~120 MB it costs is affordable and the honest trade |
+| **tvd** | The spine. **One Python package** (`pi/tvd/`, stdlib + the libtorrent bindings that ship inside Arch's `libtorrent-rasterbar`) | libtorrent *in-process* deletes the whole separate torrent-daemon-plus-WebUI-API layer while giving direct piece-priority control (sequential, first/last, per-file) — the exact primitives the streaming trick needs. Python because the agent must be able to read a whole subject in one breath (a module each, in layers: `tvd/__init__.py`) and patch it in place on the Pi; on a 1 GB board the ~120 MB it costs is affordable and the honest trade |
 | **files** | `/media/tv/state/` (see [01-domain.md](01-domain.md)) | `cat` is the admin UI |
 
 Supporting cast (not services, just tools): `ffmpeg` (thumb frames),
 `yt-dlp` (YouTube/Twitch into mpv), `cec-ctl` (TV remote & power),
 `claude` (the operator — [04-agent.md](04-agent.md)).
 
-If tvd ever needs to be harder, colder, smaller: it's a single-file spec with a
+If tvd ever needs to be harder, colder, smaller: it's a small spec with a
 tiny API, and a Go rewrite (single static binary, ~15 MB) is a weekend swap
 behind the same interfaces. That is the escape hatch, not the plan.
 

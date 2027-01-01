@@ -4,15 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HOST=${1:-tv}
-rsync -a --checksum --itemize-changes tvd.py index.html tv disk-mount sniff.js CLAUDE.md mpv systemd webapp "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
+python3 -m compileall -q tvd                    # a typo stops here, not on the TV
+rsync -a --checksum --itemize-changes --delete --exclude=__pycache__ tvd "$HOST:/opt/tv/" | tee /tmp/tv-deploy.$$
+rsync -a --checksum --itemize-changes index.html icon.svg tv disk-mount sniff.js CLAUDE.md mpv systemd webapp "$HOST:/opt/tv/" | tee -a /tmp/tv-deploy.$$
 ssh "$HOST" 'set -e
-  sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/librespot.service /opt/tv/systemd/tv-stick-check.service /etc/systemd/system/
+  sudo install -m644 /opt/tv/systemd/tv.slice /opt/tv/systemd/mpv.service /opt/tv/systemd/tvd.service /opt/tv/systemd/tvd.socket /opt/tv/systemd/librespot.service /opt/tv/systemd/tv-stick-check.service /etc/systemd/system/
   sudo install -m644 /opt/tv/systemd/tv.tmpfiles /etc/tmpfiles.d/tv.conf
   sudo systemd-tmpfiles --create /etc/tmpfiles.d/tv.conf
   sudo ln -sf /opt/tv/tv /usr/local/bin/tv
   ln -sf /opt/tv/CLAUDE.md /media/tv/CLAUDE.md
   sudo install -m644 /opt/tv/systemd/90-tv-disks.rules /opt/tv/systemd/91-tv-uinput.rules /opt/tv/systemd/92-tv-stick.rules /etc/udev/rules.d/
   sudo install -m644 /opt/tv/systemd/tv-modules.conf /etc/modules-load.d/tv.conf
+  sudo install -m644 /opt/tv/systemd/tv-wifi.conf /etc/modprobe.d/tv-wifi.conf      # the Wi-Fi driver: from the next start
   sudo install -m644 /opt/tv/systemd/sysctl-tv.conf /etc/sysctl.d/90-tv.conf && sudo sysctl -q -p /etc/sysctl.d/90-tv.conf
   sudo install -d /etc/systemd/zram-generator.conf.d && sudo install -m644 /opt/tv/systemd/zram-tv.conf /etc/systemd/zram-generator.conf.d/tv.conf
   sudo install -d /etc/systemd/logind.conf.d && sudo install -m644 /opt/tv/systemd/logind-tv.conf /etc/systemd/logind.conf.d/tv.conf
@@ -32,7 +35,7 @@ ssh "$HOST" 'set -e
     ln -s /opt/tv/webapp $ws/resources/app
   fi
   sudo systemctl daemon-reload
-  sudo systemctl enable -q mpv tvd librespot tv-stick-check
+  sudo systemctl enable -q mpv tvd.socket tvd librespot tv-stick-check
   sudo systemctl mask -q systemd-vconsole-setup    # a console font nobody sees
   sudo systemctl start tvd librespot
   [ "$(cat /sys/class/tty/tty0/active)" != tty1 ] || sudo systemctl start mpv    # an app has the screen (console 2)
@@ -44,7 +47,9 @@ ssh "$HOST" 'set -e
 # tvd first: the *new* tvd is the one that sees mpv come back and recovers the session.
 # Only when tvd itself changed: the page and CLI are read from disk on every use, and a
 # restart can stutter whatever is streaming through tvd right now.
-if grep -qE ' (tvd\.py|systemd/tvd\.service)$' /tmp/tv-deploy.$$ || ! ssh "$HOST" systemctl is-active -q tvd; then
+if grep -qE '^[<>c*]\S* +(tvd/|systemd/tvd\.)' /tmp/tv-deploy.$$ || ! ssh "$HOST" systemctl is-active -q tvd; then
+  # the phone page's ports stay open meanwhile (tvd.socket), unless they are what changed
+  grep -q ' systemd/tvd\.socket$' /tmp/tv-deploy.$$ && ssh "$HOST" 'sudo systemctl stop tvd tvd.socket'
   ssh "$HOST" 'sudo systemctl restart tvd; sleep 2'
 else
   echo "tvd unchanged: not restarted"

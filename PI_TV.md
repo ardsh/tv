@@ -80,11 +80,11 @@ What follows from that:
 
 ```
    phone / laptop browser              TV remote                      ssh / an agent
-          │ HTTP :7676                     │ HDMI-CEC                      │ `tv …` (JSON)
+          │ HTTP :80                       │ HDMI-CEC                      │ `tv …` (JSON)
           ▼                                ▼                               ▼
  ┌─────────────────────────────────────────────────────────────────────────────────────┐
- │ tvd  — one Python file, standard library + libtorrent                                │
- │  Api · Player · Catalog · Fetcher · Cec · TvMenu · Apps · Disks · Mover · AutoOff    │
+ │ tvd  — one Python program, standard library + libtorrent                             │
+ │  server, api · Player · Catalog · Fetcher · Cec · TvMenu · Apps · Disks · Mover      │
  └───┬──────────────┬───────────────┬───────────────┬────────────────┬─────────────────┘
      │ JSON IPC     │ libtorrent    │ HTTPS         │ systemd, chvt  │ JSON files
      ▼              ▼               ▼               ▼                ▼
@@ -99,7 +99,7 @@ What follows from that:
 | Part | What it does | Runs as |
 |---|---|---|
 | **mpv** | the player: owns the screen, decodes, draws subtitles and the menu | `mpv.service` |
-| **tvd** | everything else: API, page, remote, menu, downloads, memory of what was watched | `tvd.service` |
+| **tvd** | everything else: API, page, remote, menu, downloads, memory of what was watched | `tvd.service`, with its ports in `tvd.socket` |
 | **PipeWire + WirePlumber** | mixes and routes sound | user session of `alarm` |
 | **librespot** | makes the box a Spotify Connect speaker | `librespot.service` |
 | **cage + seatd** | a one-window display server for apps, only while one is open | unit `tv-app` |
@@ -167,6 +167,8 @@ mount disks, power.
 | File | Does |
 |---|---|
 | `mpv.service`, `tvd.service`, `librespot.service` | the services |
+| `tvd.socket` | the ports of the phone page, open before tvd is (section 11) |
+| `tv-wifi.conf` | two switches of the Wi-Fi driver, for a quick connection (section 20) |
 | `tv.slice` | their common memory limits (section 24) |
 | `92-tv-stick.rules`, `tv-stick-check.service` | the fast start (section 5) |
 | `90-tv-disks.rules` | mounts plug-in disks (section 18) |
@@ -179,7 +181,7 @@ mount disks, power.
 
 ## 5. From power-on to the menu
 
-The aim is the shortest time until the remote works. Measured on this box, with the TV off:
+The aim is the shortest time until the remote and the phone page work. Measured on this box:
 
 | Step | Done after |
 |---|---|
@@ -188,17 +190,17 @@ The aim is the shortest time until the remote works. Measured on this box, with 
 | *Linux starts to count here* | *0 s* |
 | The stick is mounted | 1.9 s |
 | systemd runs | 3 to 4.5 s |
-| mpv runs | 6.5 s |
-| **tvd answers: remote and menu work** | **9.9 s** |
-| Wi-Fi connected | 11.4 s |
-| **The phone page answers** | **11.9 s** |
-| Sound system ready | 12.5 s |
+| The ports of the phone page are open | 6.3 s |
+| mpv runs | 6.6 s |
+| Wi-Fi connected | 8.4 s |
+| **tvd answers: remote, menu and phone page work** | **8.7 s** |
+| Sound system ready, downloads loaded | 12 s |
 
-From the restart command to an answering phone page: 23 s.
+That is 18 s after the power is connected. A phone that asks between 8.4 and 8.7 s waits for its answer and gets no error.
 
 ### How the time is saved
 
-The limit is the stick, not the processor. tvd's own work at its start is 0.7 s; the rest is waiting for
+The limit is the stick, not the processor. tvd's own work at its start is 0.15 s; the rest is waiting for
 small reads, and every other program that reads at the same moment makes that longer. A start is about 5,500 reads.
 
 1. **Small read-ahead.** `92-tv-stick.rules` sets it to 128 kB. The kernel picks 2 MB for this stick, and then
@@ -209,9 +211,10 @@ small reads, and every other program that reads at the same moment makes that lo
 3. **No waiting for the stick.** `usb-storage.delay_use=0` removes the kernel's pause of one second.
 4. **Quiet.** No serial console and few messages (`quiet loglevel=3`). Each line on a serial console holds the kernel up.
 5. **Order.** tvd is `Type=notify`: it reports when it answers. Bluetooth, Spotify and the user session with
-   PipeWire start only then (`Before=` in `tvd.service`). tvd waits for no network; it looks for its address
-   every second until it has one.
-6. **Compiled Python.** tvd runs as a module (`python3 -m tvd`), so Python keeps the compiled file.
+   PipeWire start only then (`Before=` in `tvd.service`).
+6. **Nothing waits that need not.** tvd answers first, and loads libtorrent and the downloads afterwards, in the background. It waits for
+   no network: systemd opens its ports, and the kernel reports a new address.
+7. **Quick Wi-Fi.** Connected 1.5 s after the search begins (section 20).
 
 What does not help here, measured: reading all needed files in one go before (it holds up everything else), a compressed kernel (unpacking
 takes what loading saves), writing the log to the stick later, and setting the read-ahead before systemd starts (0.2 s).
@@ -268,25 +271,30 @@ gives neither. `watch_screen` in tvd therefore looks every second until the firs
 
 ## 6. tvd, the program in the middle
 
-`pi/tvd.py` is one file of Python. It needs only the standard library, plus the libtorrent module. One file means that
-an agent can read all of it and change it in place, and that installing is copying.
+`pi/tvd/` is a Python package. It needs only the standard library, plus the libtorrent module. Installing is copying, and an agent can read one
+subject at a time and change it in place.
 
-| Class or group | Job |
+The modules are in layers. Each one imports only from those above it in this table:
+
+| Module | Job |
 |---|---|
-| `Player`, `Mpv` | play, remember, recover; the connection to mpv's socket |
-| `Catalog` | titles, episodes and sources from Stremio addons |
-| `Fetcher` | the torrent session |
-| `Cec` | the TV remote and the TV's power and input |
-| `TvMenu`, `PosterFetcher` | the menu on the TV and its pictures |
-| `Apps`, `VKeyboard` | YouTube and Web |
-| `Disks`, `Mover` | plug-in disks, and moving films to them |
-| `Bluetooth`, `audio_*`, `sink_*` | speakers and volume |
-| `AutoOff` | "shut down when downloads finish" |
-| `find_link`, `relay_*`, `album_files` | links to videos on web pages |
-| `watch_internet`, `watch_screen` | background watchers: network, TV |
-| `Api` | the HTTP server |
+| `base` | paths, state files, the log, settings; `box` and `live` (below) |
+| `text`, `keys` | names, times, languages; key codes |
+| `network`, `system` | internet, Wi-Fi, who may talk to tvd; memory, power, `AutoOff` |
+| `disks`, `links`, `library` | plug-in disks; links to videos on web pages; what is here, by show and film |
+| `titles`, `catalog`, `subs` | which title a file is; titles and sources from Stremio addons; subtitles |
+| `files`, `fetcher` | move and delete; the torrent session |
+| `sound`, `player` | speakers and volume; play, remember, recover, and the connection to mpv's socket |
+| `posters`, `menu`, `apps` | the menu on the TV and its pictures; YouTube and Web |
+| `screen`, `cec` | the picture follows the TV; the TV remote, and the TV's power and input |
+| `server`, `stream`, `api` | HTTP itself; a film over HTTP; every route, as a small function |
+| `main` | puts it together: `assemble()` makes the parts, then the page answers, then the rest starts |
 
-It runs as many small threads: one per HTTP request, one that reads mpv's socket, one for the remote, one for the torrent
+- **`box`** holds the parts that run (`box.player`, `box.fetcher`, `box.menu`, …). A part finds another one there. A part that is not there is `None`:
+  the downloads for the first seconds, the menu and the apps on a computer.
+- **`live`** is the news: `event()` and the player call `live.changed()`, and whoever shows the state waits for that. Nobody has to ask again and again.
+
+It runs as many small threads: one per HTTP connection, one that reads mpv's socket, one for the remote, one for the torrent
 session, and the watchers. Slow work never runs on the thread that reads the remote or mpv.
 
 **Item keys.** Everything playable has a key, and marks, subtitles and queues hang on it:
@@ -390,8 +398,17 @@ Posters are made by `ffmpeg` into raw 240x360 pictures and shown as mpv overlays
 
 ## 11. The phone page
 
-`http://tv.lan:7676` or `http://tv.local:7676`, on the home Wi-Fi. One HTML file (`pi/index.html`) without a build step, which can be added to the home
-screen. It reads `/status` and calls the API; it keeps no state of its own.
+`http://tv.local`, on the home Wi-Fi; with a FRITZ!Box also `http://tv.fritz.box`. One HTML file (`pi/index.html`) without a build step, which can be added to the home
+screen. It shows what `/live` reports and calls the API; it keeps no state of its own.
+
+**It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote
+is on the phone in less than 0.1 s. A playing film's time runs by itself and is not sent. A hidden page closes the line. Nothing heard for
+20 s means "offline".
+
+**It answers early and without errors.** systemd opens the ports (`tvd.socket`) and keeps them, also while tvd starts or restarts. Who asks then waits a moment for the answer.
+
+**It is light.** One connection serves many requests (HTTP/1.1 keep-alive). Text is compressed: the page is 28 kB on the way (98 kB as a file), and nothing at all if the phone
+has this version (`ETag`). Films go from the file to the network inside the kernel (`sendfile`). All open phones share one look at the state.
 
 - **Home**: Continue watching, recently added, downloads.
 - **Find**: search and browse, by genre and by service.
@@ -527,7 +544,7 @@ A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, star
 
 `python3 pi/pc.py` runs this TV on a Linux computer that has the stick in it. It is for when the TV is elsewhere, and to let downloads go on.
 
-- **The same program.** It loads `tvd.py` and starts its parts on `127.0.0.1:7677` with the stick's `media/tv`. The page opens in a window of its own (Chrome, `--app`), and films in an mpv window. The
+- **The same program.** It loads the package `tvd` and makes the same parts (`assemble(tv=False)`) on `127.0.0.1:7677` with the stick's `media/tv`. The page opens in a window of its own (Chrome, `--app`), and films in an mpv window. The
   mouse works as in any player.
 - **The same places.** A film goes on where it was on the TV, and the other way round.
 - **One window.** A second start brings the first one to the front.
@@ -546,10 +563,15 @@ again into a waiting state, keeps the place on the computer, and goes on when th
 
 ## 20. Network
 
-- **Wi-Fi** by `iwd`, which also does DHCP. Two networks are saved. The 5 GHz one does not connect by itself, as it is slow behind the TV.
+- **Wi-Fi** by `iwd`, which also does DHCP. Several networks are saved; it takes the strongest one in range, on 2.4 or 5 GHz.
+- **Two driver switches** (`tv-wifi.conf`) make the connection quick and steady. `feature_disable=0x200000`: no statistics of every channel after
+  the first search, which take 3.2 s in which nothing connects. `roamoff=1`: the chip does not change the access point by itself, which cuts
+  the line for 2 s; iwd still does that when the signal gets weak.
 - **If the Wi-Fi has no internet** for 2 minutes, tvd moves to another saved network that has.
-- **Addresses**: `tv.lan`, `tv.local` and the number. tvd shows the number on the TV when it changes.
-- **Where tvd listens**: this machine itself, the Wi-Fi, and ZeroTier if present (`bind`), on port 7676. It looks for new addresses every 10 s.
+- **Names**: `tv.local` (from the Pi itself), and the router's own name for it: `tv.fritz.box`, `tv.lan` or `tv`. The number works too. tvd shows it on the TV when it changes, and in
+  the menu under Settings. The kernel reports the change (rtnetlink).
+- **Ports**: 80, so that the name alone is enough, and 7676. Both for IPv4 and IPv6: a router's name has both addresses, and a phone takes either.
+- **Who gets an answer**: section 25.
 - **Cable**: the port exists as `end0`, and gets an address by `systemd-networkd`. See section 28.
 - The time comes from the network at each start.
 
@@ -585,7 +607,7 @@ that can be read, and moves a broken one to `broken/`.
 | Setting | Default | Is |
 |---|---|---|
 | `hwdec` | `true` | prefer HEVC sources |
-| `bind` | loopback, `wlan0`, `eth0`, `zt*` | where to listen: interface names |
+| `bind` | loopback, `wlan0`, `eth0`, `zt*` | where tvd answers: interface names |
 | `cec` | `auto` | which CEC device |
 | `connections` | 200 | peers over all downloads |
 | `upload_kbps` | 10 | upload limit in kB/s |
@@ -601,11 +623,12 @@ that can be read, and moves a broken one to `broken/`.
 
 ## 22. The HTTP API
 
-Port 7676, JSON. There is no login (section 25).
+Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `{"ok": false, "error": …}` with a status of 400 or more.
 
 | Request | Does |
 |---|---|
 | `GET /status` | everything: session, downloads, continue, moves, disk, health |
+| `GET /live` | the same as server-sent events: at once, at each change, and every 15 s |
 | `GET /events?since=&event=` | the log (`since`: a time, or `30m`, `3h`, `2d`) |
 | `GET /find?q=` · `/discover?genre=` · `/genres` | search and browse |
 | `GET /title/<id>` | details, episodes, what is here |
@@ -676,7 +699,9 @@ tv rm <key>                        delete
 
 **Everyone on the home Wi-Fi may use the TV.** That is the intention: whoever has the Wi-Fi password belongs to the household. So the page has no login or PIN.
 
-- tvd listens only on named interfaces, never on "all". The router does not forward the page to the internet.
+- **Every connection is checked** (`lets_in` in `tvd/network.py`): it must arrive on a named interface (`bind`) and come from a private address or from the same network.
+  An IPv6 address of the Pi is public, so the second rule keeps the internet out even if the router lets something through.
+- **Another website cannot use the TV** through a phone's browser: a request that changes something must come from the page itself (`Origin`).
 - Deleting is confined to `/media/tv` by its real path, whoever asks.
 - Subtitles are only loaded from the subtitle addon's own servers.
 - Websites run in the app's own profile, without pop-ups, and cannot leave their site.
@@ -685,12 +710,12 @@ tv rm <key>                        delete
 
 ## 26. Deploying and testing
 
-**Deploy**: `pi/deploy.sh <host>` copies `pi/` to `/opt/tv`, installs the system files, and restarts only what changed: tvd if `tvd.py` or its unit changed, mpv only if its
+**Deploy**: `pi/deploy.sh <host>` copies `pi/` to `/opt/tv`, installs the system files, and restarts only what changed: tvd if `tvd/` or its units changed, mpv only if its
 settings changed *and* nothing is on. The page and the command line are read at each use, and need no restart. `npm install --omit=peer` in `pi/webapp/` first, for the ad filter.
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent and ffmpeg. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Four parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent and ffmpeg. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Five parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
@@ -698,6 +723,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
+| `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
 
 **Measure a start**: `systemd-analyze`, and `journalctl -b -o short-monotonic -u tvd -u mpv`. The firmware's part is only in its own log (section 5).
 

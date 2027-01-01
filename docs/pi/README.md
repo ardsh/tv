@@ -12,7 +12,7 @@ of users. There is one household, one TV, one screen of state.
 - **mpv** is the hands. It owns the HDMI output directly (DRM/KMS — no X, no
   Wayland, no desktop), decodes HEVC in hardware, and takes orders over a unix
   socket.
-- **`tvd`** is the spine. One process, one file of code, four verbs:
+- **`tvd`** is the spine. One process, one small package of code, four verbs:
   *find, fetch, play, remember.* It talks to the open metadata/source APIs
   (Cinemeta, Torrentio), runs its own torrent session (libtorrent, sequential,
   watch-while-fetching), drives mpv, and writes everything it knows to disk as
