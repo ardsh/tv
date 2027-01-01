@@ -14,9 +14,9 @@ from .network import OWN_NAME
 from .server import problem, Reply, route
 from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
 from .stream import send_film
-from .subs import install_sub, sub_file_lang, subs_answer, subs_beside, subs_for, track_view
+from .subs import get_sub, GETTING, install_sub, sub_file_lang, subs_answer, subs_beside, subs_for, track_view
 from .system import power
-from .text import natural, VIDEO_EXT
+from .text import LANG_NAMES, natural, same_lang, VIDEO_EXT
 from .titles import frame_for, lib_id, poster_for
 
 DAY = "max-age=86400"
@@ -215,6 +215,10 @@ def open_elsewhere(rq, key):
                  headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}.{ext}"})
 
 
+def sub_langs():
+    return box.catalog.cfg.get("subtitle_langs", ["eng"])
+
+
 @route("GET", "/files/{path:rest}")
 def files(rq, path):
     """The library as folders of files, for players on other devices: a film, and its downloaded subtitles beside it.
@@ -223,14 +227,19 @@ def files(rq, path):
     if os.path.splitext(name)[1].lower() in VIDEO_EXT:
         rq.q["wait"] = "1"
         return stream(rq, f"file:{path}")
-    films = [i["key"] for i in library() if os.path.dirname(i["key"][5:]) == folder]
-    subs = {n: f for key in films for n, _, f in subs_beside(box.player, key)}
+    keys = [i["key"] for i in library()]
+    if name and any(os.path.dirname(k[5:]) == path for k in keys):      # a folder without its last /, as MX Player asks for it
+        return Reply(b"", code=301, headers={"Location": f"/files/{quote(path)}/"})
+    if GETTING.acquire(timeout=10):          # a subtitle that's on its way is worth the wait
+        GETTING.release()
+    films = [k for k in keys if os.path.dirname(k[5:]) == folder]
+    subs = {n: f for key in films for n, _, f in subs_beside(key, sub_langs())}
+    if name not in subs and (name or not films):
+        raise FileNotFoundError(path)
     event("files", path=path, agent=rq.headers.get("User-Agent"))
-    if name in subs:
+    if name:
         with open(subs[name], "rb") as f:
             return Reply(f.read(), "application/x-subrip")
-    if name or not films:
-        raise FileNotFoundError(path)
     rows = "".join(f"<li><a href={quoteattr(quote(n))}>{escape(n)}</a></li>\n" for n in sorted([*map(os.path.basename, films), *subs]))
     title = f"Index of /files/{escape(folder)}"
     return Reply(f"<!DOCTYPE html><html><head><title>{title}</title></head><body><h1>{title}</h1><ul>\n{rows}</ul></body></html>\n".encode(),
@@ -239,8 +248,18 @@ def files(rq, path):
 
 @route("GET", "/subfiles/{key:rest}")
 def subtitle_files(rq, key):
-    folder = quote(os.path.dirname(key[5:]))
-    return [{"lang": lang, "url": f"/files/{folder}/{quote(name)}"} for name, lang, _ in subs_beside(box.player, key)]
+    """What a phone can take: the preferred languages first, without a url where there's none here yet (POST gets it)."""
+    folder, langs = quote(os.path.dirname(key[5:])), sub_langs()
+    here = [{"lang": lang, "code": sub_file_lang(f), "url": f"/files/{folder}/{quote(name)}"} for name, lang, f in subs_beside(key, langs)]
+    want = [[x for x in here if same_lang(x["code"], c)] or [{"lang": LANG_NAMES.get(c, c), "code": c, "url": None}] for c in langs]
+    first = [x for xs in want for x in xs]
+    return first + [x for x in here if x not in first]
+
+
+@route("POST", "/subfiles/{key:rest}")
+def get_subtitle_file(rq, key):
+    get_sub(key, rq.body["lang"], box.player, box.catalog.cfg)
+    return subtitle_files(rq, key)
 
 
 @route("POST", "/afar/{key:rest}")

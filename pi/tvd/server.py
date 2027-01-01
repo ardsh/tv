@@ -56,7 +56,10 @@ class Request(BaseHTTPRequestHandler):
 
     def handle_one_request(self):
         self.connection.settimeout(IDLE)
-        super().handle_one_request()
+        try:
+            super().handle_one_request()
+        except ConnectionResetError:         # a player that only wanted the first part
+            self.close_connection = True
 
     def _handle(self):
         self.connection.settimeout(None)     # an answer takes as long as it takes: a paused film holds it

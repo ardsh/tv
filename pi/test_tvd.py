@@ -373,11 +373,25 @@ def check_web(b):
     folder = link.rpartition("/")[0] + "/"                                  # what MX Player does: reads the folder, takes what has the film's name
     with urllib.request.urlopen(folder) as r:
         beside = [unquote(n) for n in re.findall('href="([^"]+)"', r.read().decode()) if n.startswith("On")]
-    assert beside == ["On (2021).Albanian natural.srt", "On (2021).English.srt", "On (2021).mkv", "On (2021).srt"], beside
+    assert beside == ["On (2021).Albanian natural.srt", "On (2021).Albanian.srt", "On (2021).mkv", "On (2021).srt"], beside
     got = {x["lang"]: ask("GET", x["url"])[2].decode() for x in json.loads(ask("GET", f"/subfiles/{key}")[2])}
     assert got == {"Albanian": "sqi-7", "Albanian natural": "sqi-natural", "English": "eng-1"}, got
-    assert ask("GET", "/files/Movies/On%20(2021).srt")[2] == b"sqi-7", "the one that the TV shows has the film's name"
+    assert ask("GET", "/files/Movies/On%20(2021).srt")[2] == b"eng-1", "English is what a phone's player shows by itself, whatever the TV shows"
     assert ask("GET", "/files/Nothing/")[0] == ask("GET", "/files/Movies/No.srt")[0] == 404 and ask("GET", "/files/../../etc/x.mkv")[0] == 404
+    b.subs.find_subs = lambda key, cfg, lang, **_: {"subs": [{"lang": lang, "id": "9"}] if lang == "eng" else []}      # a stand-in for OpenSubtitles
+
+    def install(key, pick, player, why):
+        os.makedirs(b.subs.subs_dir(key), exist_ok=True)
+        open(f"{b.subs.subs_dir(key)}/{pick['lang']}-{pick['id']}.srt", "w").close()
+    b.subs.install_sub = install
+    os.link(film, film.replace("On (2021)", "Bare (2022)"))
+    bare = f"/subfiles/{quote('file:Movies/Bare (2022).mkv')}"
+    offer = lambda method, body=None: [(x["lang"], x["url"]) for x in json.loads(ask(method, bare, body)[2])]
+    assert offer("GET") == [("English", None), ("Albanian", None)], "the preferred languages are offered though there's none here"
+    assert offer("POST", '{"lang": "eng"}') == [("English", "/files/Movies/Bare%20%282022%29.srt"), ("Albanian", None)]
+    assert ask("POST", bare, '{"lang": "sqi"}')[0] == 404
+    with urllib.request.urlopen(folder[:-1]) as r:                          # MX Player asks for the folder without the last /
+        assert r.url == folder and "Bare%20%282022%29.srt" in r.read().decode()
     sound, was = {"volume": 0.5, "muted": False}, b.sound.run             # a stand-in for the sound system
 
     def wpctl(*cmd, **_):

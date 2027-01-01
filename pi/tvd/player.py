@@ -11,7 +11,7 @@ from .links import (
     SNIFF_CAP_MB
 )
 from .library import following_episodes, item_name, library_groups, locate, playlist, resolve, show_dir
-from .subs import find_subs, here, install_sub, sub_file_lang, subs_for
+from .subs import find_subs, here, install_sub, preferred_first, sub_file_lang, subs_for
 from .sound import sink_volume
 
 
@@ -309,7 +309,7 @@ class Player:
         """Which subtitle a film starts with, given its own subtitle tracks (as mpv lists them). In order:
         1. this item's own choice (track or off, timing) comes back;
         2. else an episode inherits the show's last choice (language, or off);
-        3. else the newest downloaded subtitle is on;
+        3. else a downloaded one is on, in the first preferred language there is, unless the film has a better one inside;
         4. else, with no track in the preferred language, _attach_subs downloads one.
         Returns (downloaded files, "off" or {"ff": a track of the film} or None, the file, its language, timing, inherited?)."""
         mark = self.marks.get(key) or {}
@@ -336,7 +336,9 @@ class Player:
                 if (kind == "file") == bool(want_file):  # a timing shift only fits the same kind of track
                     delay = inherited.get("sub_delay")
         elif pick is None and files:
-            want_file = files[-1]
+            best = preferred_first(files, langs)[0]
+            inside = any(same_lang(t.get("lang"), langs[0]) for t in tracks if not t.get("external"))
+            want_file = best if same_lang(sub_file_lang(best), langs[0]) or not inside else None
         return files, pick, want_file, want_lang, delay, bool(inherited)
 
     @staticmethod

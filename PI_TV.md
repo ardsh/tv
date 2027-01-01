@@ -570,14 +570,16 @@ A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, star
 
 ### On a phone, or a computer without this app
 
-In a normal browser, a film, an episode and every ⋯ menu have *Play on this phone* (📱, Android) or *Play on this computer* (💻). The film plays in the device's own player, straight from the Pi.
+In a normal browser, every film's picture, every episode and every ⋯ menu have *Play on this phone* (📱, Android) or *Play on this computer* (💻). The film plays in the device's own player, straight from the Pi.
 Nothing is stored on the device.
 
 - **Android**: the link is an `intent:` address, so Android shows its own list of players (MX Player, VLC, …).
 - **A computer**: the browser downloads a small playlist file (`GET /open/<key>`) that holds only the film's address. Open it. A Mac gets `.xspf`, which belongs to VLC there. Every other computer gets `.m3u`, which opens in
   the default player for it.
-- **Subtitles**: `GET /files/<folder>/` shows the library as a folder of files, with the downloaded subtitles beside the film. The one that the TV would show has exactly the film's name (`<film>.srt`), the others their language
-  too (`<film>.English.srt`). MX Player looks for subtitles there by itself. VLC and mpv do not: the same window has each subtitle as a download. Chrome calls a download without https insecure; choose *Keep*.
+- **Subtitles**: `GET /files/<folder>/` shows the library as a folder of files, with the downloaded subtitles beside the film. English (the first of `subtitle_langs`) has exactly the film's name (`<film>.srt`), the others their
+  language too (`<film>.Albanian.srt`). MX Player looks there and shows the first by itself. VLC and mpv do not look.
+- **The window before it plays** has a download for each of those, and always one for English and Albanian. What the Pi does not have yet, it gets from OpenSubtitles (`POST /subfiles/<key>`). English it gets at once as the
+  window opens. Chrome calls a download without https insecure; choose *Keep*.
 - It only plays: the place is not kept.
 - "Shut down when downloads finish" waits while such a player reads the film.
 - Not shown on an iPhone, nor in the Pi TV window, which plays in mpv.
@@ -700,7 +702,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /thumb/<key>` | poster, or a picture from the video |
 | `GET /stream/<key>` | the video, for other devices |
 | `GET /open/<key>` · `GET /files/<folder>/` · `/files/<folder>/<file>` | for a phone's or computer's own player: a playlist file; the library as folders of films with their subtitles |
-| `GET /subfiles/<key>` | a film's downloaded subtitles: language and address |
+| `GET /subfiles/<key>` · `POST {lang}` | a film's downloaded subtitles: language and address; get the best one online |
 | `POST /afar/<key>` · `GET /subfile/<key>?f=` | for a player on another machine: what to play; which subtitles (`{tracks}`); its place (`{position, duration}`); a subtitle file |
 | `POST /play {key \| path \| url, start?, wake?}` | on the TV |
 | `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |

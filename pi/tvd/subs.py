@@ -1,5 +1,5 @@
 """Subtitles: found, repaired, installed, and which ones belong to a file."""
-import collections, hashlib, os, re, struct
+import collections, hashlib, os, re, struct, threading
 import urllib.error, urllib.parse, urllib.request
 
 from .base import box, event, ROOT, SUBS, write_durable, write_json
@@ -7,6 +7,9 @@ from .text import clean, LANG_NAMES, same_lang
 from .library import resolve
 from .titles import identity_for
 from .catalog import http_json, ident_id
+
+
+GETTING = threading.Lock()             # held while get_sub is at it
 
 
 def subs_dir(key):
@@ -29,17 +32,22 @@ def sub_file_lang(path):
     return os.path.basename(path).split("-", 1)[0]
 
 
-def subs_beside(player, key):
+def preferred_first(files, langs):
+    """The preferred languages in their order (English, unless config says otherwise), then the rest; the newest of each first."""
+    place = lambda f: next((i for i, c in enumerate(langs) if same_lang(sub_file_lang(f), c)), len(langs))
+    return sorted(files, key=lambda f: (place(f), -os.path.getmtime(f)))
+
+
+def subs_beside(key, langs):
     """[(file name, language, path)]: the downloaded subtitles as if they lay beside the film, for players that look there.
-    The one the TV would show has exactly the film's name, the others their language too."""
+    The first has exactly the film's name, which such a player shows by itself; the others have their language in it too."""
     stem, out = os.path.splitext(os.path.basename(key))[0], {}
-    files, _, want, *_ = player.pick_subs(key, [])
-    want = want if want in files else files[-1] if files else None
-    for f in sorted(files, key=lambda f: f != want):
+    files = preferred_first(subs_for(key), langs)
+    for f in files:
         code = sub_file_lang(f)
         given = os.path.splitext(os.path.basename(f))[0][len(code) + 1:]      # an id, or a name a person gave it
         lang = LANG_NAMES.get(code, code) + (f" {given}" if re.search("[a-z]", given) else "")
-        names = (f"{stem}{tail}.srt" for tail in ("" if f == want else f".{lang}", *(f".{lang} {n}" for n in range(2, 99))))
+        names = (f"{stem}{tail}.srt" for tail in ("" if f == files[0] else f".{lang}", *(f".{lang} {n}" for n in range(2, 99))))
         out[next(n for n in names if n not in out)] = lang, f
     return [(name, lang, f) for name, (lang, f) in out.items()]
 
@@ -243,7 +251,7 @@ def install_sub(key, sub, player, why="picked"):
     os.makedirs(d, exist_ok=True)
     path = f"{d}/{clean(sub['lang'])}-{clean(str(sub['id']))}.srt"
     write_durable(path, data, backup=False)
-    live = player.session.get("key") == key and player.session.get("state") != "stopped"
+    live = why != "phone" and player.session.get("key") == key and player.session.get("state") != "stopped"
     if live:
         try:
             player.mpv.cmd("sub-add", path, "select", sub.get("release") or sub["lang"], sub["lang"])
@@ -253,3 +261,14 @@ def install_sub(key, sub, player, why="picked"):
         player.remember_subs()
     event("subs.added", key=key, lang=sub["lang"], id=sub["id"], live=live, why=why, match=sub.get("match"))
     return {"ok": True, "path": path, "live": live}
+
+
+def get_sub(key, lang, player, cfg):
+    """A subtitle in lang for a film that plays on a phone: the best one online, unless there's one here. The TV isn't touched."""
+    with GETTING:
+        if any(same_lang(sub_file_lang(f), lang) for f in subs_for(key)):
+            return
+        found = [x for x in find_subs(key, cfg, lang, save=False, player=player)["subs"] if same_lang(x["lang"], lang)]
+        if not found:
+            raise FileNotFoundError(f"no {LANG_NAMES.get(lang, lang)} subtitles online for this one")
+        install_sub(key, found[0], player, why="phone")
