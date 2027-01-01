@@ -568,6 +568,14 @@ A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, star
 - The window talks to `127.0.0.1:7677` (`pi/lan.py`), which passes everything on to the Pi except `/here`, which plays. It answers only that address.
 - Plug the stick in, and the same window goes on from the stick. Put it back in the Pi, and it finds the Pi again.
 
+**On any other computer (Mac, Windows), with a normal browser:** open the Pi's page and click 💻 *Open in VLC on this computer*, at a film, an episode or in a ⋯ menu. The browser downloads a small
+playlist file (`GET /open/<key>`) that holds only the film's address. Open that file, and the film plays in the computer's own player, straight from the Pi.
+
+- A Mac gets `.xspf`, which belongs to VLC there. Every other computer gets `.m3u`, which opens in the player that is set as the default for it.
+- It only plays. The place is not kept, and subtitles are those inside the film file: VLC takes no others from the network.
+- "Shut down when downloads finish" waits while such a player reads the film.
+- The link is not shown on phones, nor in the Pi TV window, which plays in mpv.
+
 **The Pi must never fail because of the computer:**
 
 - What only holds for a computer is not saved on the stick (`keep_for_the_pi`): no playing session, and no volume.
@@ -685,6 +693,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /library` · `/shows` · `/shelves` · `/albums` | what is here |
 | `GET /thumb/<key>` | poster, or a picture from the video |
 | `GET /stream/<key>` | the video, for other devices |
+| `GET /open/<key>` | a playlist file that opens the video in the computer's own player |
 | `POST /afar/<key>` · `GET /subfile/<key>?f=` | for a player on another machine: what to play; which subtitles (`{tracks}`); its place (`{position, duration}`); a subtitle file |
 | `POST /play {key \| path \| url, start?, wake?}` | on the TV |
 | `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |

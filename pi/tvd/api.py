@@ -2,6 +2,7 @@
 import json, os, re, threading, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlparse
+from xml.sax.saxutils import escape
 
 from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
 from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
@@ -185,6 +186,7 @@ def picture(rq, key):
 
 @route("GET", "/stream/{key:rest}")
 def stream(rq, key):
+    box.player.sending.append(key)
     try:
         return send_film(rq, resolve(key))
     except FileNotFoundError:
@@ -192,6 +194,25 @@ def stream(rq, key):
         if not rec or not rec.get("file"):
             raise
         return send_film(rq, box.fetcher.file_path(rec), rec, wait=rq.q.get("wait") == "1")
+    finally:
+        box.player.sending.remove(key)
+
+
+@route("GET", "/open/{key:rest}")
+def open_elsewhere(rq, key):
+    """A small playlist file with the film's address: the computer that asks opens it in its own player.
+    A Mac may give .m3u to its Music app; .xspf belongs to VLC there. Other players know only .m3u."""
+    if not (box.fetcher and box.fetcher.by_key(key)):
+        resolve(key)
+    name, url = " ".join(item_name(key).split()), f"http://{rq.headers.get('Host')}/stream/{quote(key, safe='')}?wait=1"
+    if "Macintosh" in rq.headers.get("User-Agent", ""):
+        ext, ctype, text = "xspf", "application/xspf+xml", (
+            '<?xml version="1.0" encoding="UTF-8"?>\n<playlist version="1" xmlns="http://xspf.org/ns/0/"><trackList><track>'
+            f"<location>{escape(url)}</location><title>{escape(name)}</title></track></trackList></playlist>\n")
+    else:
+        ext, ctype, text = "m3u", "audio/x-mpegurl", f"#EXTM3U\n#EXTINF:-1,{name}\n{url}\n"
+    return Reply(text.encode(), ctype, cache="no-store",
+                 headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}.{ext}"})
 
 
 @route("POST", "/afar/{key:rest}")

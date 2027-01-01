@@ -38,7 +38,8 @@
   h3.folder span { color: var(--dim); font-weight: 400; }
   input { font-size: 16px; }                              /* no iOS zoom on focus */
 
-  button {
+  a.btn { display: grid; place-items: center; text-decoration: none; box-sizing: border-box; }
+  button, a.btn {
     font: inherit; color: var(--text); background: #22252d; border: 1px solid var(--line);
     border-radius: 10px; padding: 12px 0; cursor: pointer; min-height: 46px;
   }
@@ -131,7 +132,8 @@
   .ep .st .have { color: var(--accent); }
   .ep .st .ok { color: var(--ok); }
   .ep .side { display: flex; flex-direction: column; gap: 6px; flex: none; }
-  .ep .side button { min-height: 0; width: 42px; height: 34px; padding: 0; font-size: 15px; }
+  .ep .side:has(a) { flex-direction: row; }              /* on a computer: a third button, and room for it */
+  .ep .side button, .ep .side a { min-height: 0; width: 42px; height: 34px; padding: 0; font-size: 15px; }
   .ep.now .t { color: var(--accent); }
   .ep .side button.on { color: var(--ok); border-color: var(--ok); }
   .ep.future { opacity: .5; cursor: default; }
@@ -286,6 +288,11 @@ async function play(key, start, name) {
   refresh();
   return r;
 }
+
+// In a normal browser on a computer: the film in that computer's own player. The link gives a small file that VLC opens.
+const openLink = (key, text = "") => PCWIN || !matchMedia("(pointer: fine)").matches ? ""
+  : `<a class="btn" href="/open/${encodeURIComponent(key)}" aria-label="Open in VLC on this computer" title="Open in VLC on this computer"
+      onclick="event.stopPropagation(); toast('Open the file that was just downloaded: the film plays on this computer')">💻${text}</a>`;
 
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
@@ -553,6 +560,7 @@ function itemSheet(key, name) {
   } else openSheet(`${sheetHead(name)}
       <button class="primary" data-a="play">▶ Play</button>
       <button data-a="over">Start over</button>
+      ${openLink(key, " Open in VLC on this computer")}
       <button data-a="${watched ? "unwatched" : "watched"}">${watched ? "○ Mark unwatched" : "✓ Mark watched"}</button>
       <button data-a="forget">Forget position</button>
       ${pk && pk.f.state === "fetching" && pk.e.progress < 1 ? `<button data-a="skip">✕ Skip this episode <span style="color:var(--dim);font-size:12px">(stop downloading it)</span></button>` : ""}
@@ -1116,7 +1124,7 @@ function epRow(e, t) {
         ${l && !l.skip ? `<span class="play">▶</span>` : ""}${pct > 1 ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="body"><div class="t">${e.episode}. ${esc(e.name || "Episode " + e.episode)}</div>
         <div class="st">${epStatus(l, e.released)}</div></div>
-      <div class="side">${l && !l.skip ? `<button data-watch="${esc(l.key)}" class="${m?.finished ? "on" : ""}" aria-label="Watched">✓</button>` : ""}
+      <div class="side">${l && !l.skip ? `${openLink(l.key)}<button data-watch="${esc(l.key)}" class="${m?.finished ? "on" : ""}" aria-label="Watched">✓</button>` : ""}
         ${future ? "" : `<button data-srcs aria-label="Sources">${l ? "⋯" : "⬇"}</button>`}</div>
     </div>
     <div class="srcs" id="src-${e.season}-${e.episode}"></div>`;
@@ -1144,7 +1152,8 @@ function renderTitle() {
         <button class="primary" data-playlocal="${esc(t.local.key)}">▶ ${t.local.mark?.position > 30 && !t.local.mark.finished ? "Resume " + fmt(t.local.mark.position) : "Play"}</button>
         <button data-watch="${esc(t.local.key)}" class="${t.local.mark?.finished ? "on" : ""}">${t.local.mark?.finished ? "✓ Watched" : "Mark watched"}</button></div>
       <div class="row2"><button data-playlocal="${esc(t.local.key)}" data-start="0">Start over</button>
-        <button data-delete="${esc(t.local.key)}" class="danger">Delete…</button></div>` : ""}
+        <button data-delete="${esc(t.local.key)}" class="danger">Delete…</button></div>
+      ${openLink(t.local.key, " Open in VLC on this computer") && `<div class="row1">${openLink(t.local.key, " Open in VLC on this computer")}</div>`}` : ""}
     <p class="desc clamp" onclick="this.classList.toggle('clamp')">${esc(t.description || "")}</p>
     ${t.trailer ? `<div class="row1"><button data-trailer="${esc(t.trailer)}">▶ Trailer on the TV</button></div>` : ""}
     ${t.type === "series" ? `

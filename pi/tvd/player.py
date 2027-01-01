@@ -117,6 +117,7 @@ class Player:
         self.dirty = False
         self.loading = None            # key being loaded; suppresses stale end-file
         self.afar = None               # (key, when it was last heard of): on another machine, from here
+        self.sending = []              # the key of every /stream answer that is under way
         self.mpv = Mpv(self.on_mpv)
         self.mpv.start()
         threading.Thread(target=self._ticker, daemon=True, name="ticker").start()
@@ -554,7 +555,9 @@ class Player:
 
     def playing_afar(self):
         """The key of a film that another machine plays from here now."""
-        return self.afar[0] if self.afar and time.monotonic() - self.afar[1] < 60 else None
+        if self.afar and time.monotonic() - self.afar[1] < 60:
+            return self.afar[0]
+        return next((k for k in list(self.sending) if k != self.session.get("key")), None)      # not the TV's own mpv
 
     def _place(self, key, pos, dur, at, flush=False, final=False):
         m = self.marks.setdefault(key, {})

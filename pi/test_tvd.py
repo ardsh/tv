@@ -7,6 +7,7 @@ leaves the machine.
 import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote
+from xml.etree import ElementTree
 import libtorrent as lt
 
 warnings.simplefilter("ignore", DeprecationWarning)
@@ -357,6 +358,19 @@ def check_web(b):
     code, h, part = ask("GET", f"/stream/{key}", Range="bytes=1000-1999")
     assert code == 206 and h["Content-Range"] == "bytes 1000-1999/5120000" and part == (bytes(range(256)) * 9)[232:1232]
     assert len(ask("GET", f"/stream/{key}", Range="bytes=-700")[2]) == 700 and ask("GET", f"/stream/{key}", Range="bytes=5120000-")[0] == 416
+    link = ask("GET", f"/open/{key}")[2].decode().splitlines()[-1]           # what the page gives for VLC on a computer
+    mac = ask("GET", f"/open/{key}", User_Agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")[2]
+    assert ElementTree.fromstring(mac).findtext(".//{*}location") == link and link.startswith(f"{b.url}/stream/")
+    with urllib.request.urlopen(link) as r, open(film, "rb") as f:
+        assert r.read() == f.read()
+    assert ask("GET", "/open/file:Movies/No.mkv")[0] == 404
+    big = "Movies/Big & Long (2022).mkv"
+    with open(f"{b.base.LIB}/{big}", "wb") as f:
+        f.truncate(300 << 20)
+    vlc = urllib.request.urlopen(ElementTree.fromstring(ask("GET", f"/open/{quote('file:' + big)}", User_Agent="Macintosh")[2]).findtext(".//{*}location"))
+    assert b.player.playing_afar() == "file:" + big and b.box.auto_off.waiting_for(), "the Pi would switch itself off under the film"
+    vlc.close()
+    until(lambda: not b.player.playing_afar(), 5)
     assert ask("DELETE", f"/item/{key}", Origin="http://evil.example")[0] == 403 and os.path.exists(film), "another website deleted a film"
     assert ask("GET", "/status", Origin="http://evil.example")[0] == 200 and c.sock.getsockname() == line, "every request opened a connection"
     b.call("POST", "/play", {"key": "file:Movies/On (2021).mkv", "wake": False})
