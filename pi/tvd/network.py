@@ -117,22 +117,18 @@ def watch_addresses(fn):
 
 
 def announce_address(patterns, port):
-    """The phone page's address, for the menu, and on the TV when it changes: on the phone's
-    hotspot there is no tv.local, so the number on screen is the way in."""
-    lan = sorted(a for a, net in addresses(patterns).items() if net.version == 4 and not net.is_loopback)
-    addr = f"http://{lan[0]}{port}" if lan else None
-    if addr != NET.get("addr"):
+    """The phone page's address, for the menu and the black screen's QR code; over a film, a line when it changes:
+    on the phone's hotspot there is no tv.local, so the number on screen is the way in."""
+    lan = [a for a, net in addresses(patterns).items() if net.version == 4 and not net.is_loopback]    # Wi-Fi before a VPN
+    addr, wifi = f"http://{lan[0]}{port}" if lan else None, wifi_name() if lan else None
+    news = addr != NET.get("addr")
+    NET.update(addr=addr, wifi=wifi)
+    if news:
         event("net.address", addresses=lan)
-    NET["addr"] = addr
     if not lan or read_json("net.json", {}).get("addr") == addr:
         return                                       # same as last time: a restart, not a move
-    wifi = wifi_name()
-    for _ in range(10):                              # at boot mpv may not be listening yet
-        if box.player.mpv.connected.is_set():
-            box.player.say(f"Phone remote: {addr}" + (f"\nWi-Fi: {wifi}" if wifi else ""),
-                           5000 if box.player.session.get("state") in ("playing", "paused") else 20000)
-            break
-        time.sleep(3)
+    if box.player.session.get("state") in ("playing", "paused") or box.apps and box.apps.active:
+        box.player.say(f"Phone remote: {addr}" + (f"\nWi-Fi: {wifi}" if wifi else ""), 5000)
     write_json("net.json", {"addr": addr, "wifi": wifi, "at": now()})
 
 

@@ -7,7 +7,7 @@
   titles catalog subs   what it's called, where it can be had, its subtitles
   files fetcher         moving, deleting, downloading
   sound player          speakers; mpv: play, remember, recover
-  posters menu apps     what the TV shows besides films
+  posters menu apps qr  what the TV shows besides films
   screen cec            the TV itself: its size, its remote
   server stream api     the phone's side: HTTP, films over it, every route
   main                  puts it together, what a person waits for first

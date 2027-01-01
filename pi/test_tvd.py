@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """End to end on a computer: the real tvd (API, fetcher, TV menu) and the `tv` CLI, against
-torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent and ffmpeg; ~1 min, nothing
+torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [downloads|priority|screen|subs|web]     all at once by default"""
-import gzip, http.client, importlib, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
+  python3 pi/test_tvd.py [black|downloads|priority|screen|subs|web]     all at once by default"""
+import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote
 import libtorrent as lt
@@ -28,8 +28,8 @@ class Box:
         self.sent, self.conn, self.refuse = [], None, "\0"             # what it was told; files it can't read
         os.environ.update(TV_ROOT=self.root, TV_MPV_SOCK=f"{self.root}/mpv.sock")
         sys.path.insert(0, HERE)
-        names = ("base", "fetcher", "library", "main", "menu", "network", "player", "screen", "server", "subs")
-        self.base, self.fetcher, self.library, self.main, self.menus, self.network, self.players, self.screen, self.server, self.subs = (
+        names = ("base", "fetcher", "library", "main", "menu", "network", "player", "qr", "screen", "server", "subs")
+        self.base, self.fetcher, self.library, self.main, self.menus, self.network, self.players, self.qr, self.screen, self.server, self.subs = (
             importlib.import_module(f"tvd.{n}") for n in names)
         self.box = self.base.box
         self.fetcher.TRACKERS = []
@@ -371,7 +371,58 @@ def check_web(b):
     print("web: one connection, compressed, ranges, live news, strangers kept out")
 
 
-CHECKS = {"web": check_web, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
+def check_black(b):
+    """On the black screen: the page's address as a QR code, read here as a phone reads it."""
+    def scanned():
+        """What's on the TV now, painted and given to a QR reader."""
+        now = next((c for c in reversed(b.sent) if c[0] == "osd-overlay" and c[1] == 62), None)
+        if not now or now[2] == "none":
+            return None
+        tv = [bytearray(1920) for _ in range(1080)]
+        for grey, path in re.findall(r"1c&H(..)\1{2}&\\p1}([^{]*)", now[3]):
+            for x0, y0, x1, y1 in re.findall(r"m (\d+) (\d+) l \d+ \d+ (\d+) (\d+)", path):
+                for y in range(int(y0), int(y1)):
+                    tv[y][int(x0):int(x1)] = bytes([int(grey, 16)]) * (int(x1) - int(x0))
+        with open(f"{b.root}/tv.pgm", "wb") as f:
+            f.write(b"P5 1920 1080 255\n" + b"".join(tv))
+        return subprocess.run(["zbarimg", "-q", "--raw", f.name], capture_output=True, text=True).stdout.strip()
+
+    def moves_to(ip, port=""):
+        b.network.addresses = lambda patterns: {"127.0.0.1": ip_network("127.0.0.0/8"), ip: ip_network(f"{ip}/24", strict=False)} if ip else {}
+        b.network.announce_address([], port)
+    b.network.wifi_name = lambda: "Home {\\p1}"
+    film = f"{b.base.LIB}/Movies/On (2021).mkv"
+    os.makedirs(os.path.dirname(film))
+    open(film, "wb").close()
+    threading.Thread(target=b.qr.watch_black, args=(b.player,), daemon=True).start()
+    time.sleep(2)
+    assert scanned() is None, "no address yet: nothing to scan"
+    moves_to("192.168.178.154")
+    until(lambda: scanned() == "http://192.168.178.154", 1)
+    moves_to("172.20.10.11", ":7676")                                           # a phone's hotspot; not port 80
+    until(lambda: scanned() == "http://172.20.10.11:7676", 2)
+    b.menu.open()
+    until(lambda: scanned() is None, 1)
+    b.menu.close()
+    until(lambda: scanned())
+    b.player.play("file:Movies/On (2021).mkv", wake=False)
+    until(lambda: scanned() is None, 1)
+    b.player.session = {"state": "stopped"}                                     # between two episodes
+    time.sleep(0.7)
+    b.player.play("file:Movies/On (2021).mkv", wake=False)
+    time.sleep(1.5)
+    assert scanned() is None, "the code is over the film"
+    b.player.ctl("stop")
+    until(lambda: scanned())
+    b.sent.clear()
+    b.conn.shutdown(socket.SHUT_RDWR)                                           # mpv restarts: its screen is empty
+    until(lambda: scanned())
+    moves_to(None)
+    until(lambda: scanned() is None, 2)
+    print("black: the code leads to the page, follows the address, and makes way for the menu and a film")
+
+
+CHECKS = {"web": check_web, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
 SIZE_MB = {"priority": 300}
 
 if __name__ == "__main__":

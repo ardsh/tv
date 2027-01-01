@@ -267,7 +267,7 @@ gives neither. `watch_screen` in tvd therefore looks every second until the firs
 - It has the kernel read the TV's data (EDID) again when that is missing or new.
 - No sound output for the TV: it restarts WirePlumber, waits for the output, and turns the sound track of a film that is on back on.
 - mpv is at another size than the TV prefers: it restarts mpv, once per TV and size. A film comes back at its place.
-- The first picture on a TV comes with a line of help for 60 s, as an idle screen is black.
+- The first picture on a TV comes with a line of help for 60 s, above the QR code of the black screen (section 11).
 
 ## 6. tvd, the program in the middle
 
@@ -285,7 +285,7 @@ The modules are in layers. Each one imports only from those above it in this tab
 | `titles`, `catalog`, `subs` | which title a file is; titles and sources from Stremio addons; subtitles |
 | `files`, `fetcher` | move and delete; the torrent session |
 | `sound`, `player` | speakers and volume; play, remember, recover, and the connection to mpv's socket |
-| `posters`, `menu`, `apps` | the menu on the TV and its pictures; YouTube and Web |
+| `posters`, `menu`, `apps`, `qr` | the menu on the TV and its pictures; YouTube and Web; the QR code on the black screen |
 | `screen`, `cec` | the picture follows the TV; the TV remote, and the TV's power and input |
 | `server`, `stream`, `api` | HTTP itself; a film over HTTP; every route, as a small function |
 | `main` | puts it together: `assemble()` makes the parts, then the page answers, then the rest starts |
@@ -400,6 +400,10 @@ Posters are made by `ffmpeg` into raw 240x360 pictures and shown as mpv overlays
 
 `http://tv.local`, on the home Wi-Fi; with a FRITZ!Box also `http://tv.fritz.box`. One HTML file (`pi/index.html`) without a build step, which can be added to the home
 screen. It shows what `/live` reports and calls the API; it keeps no state of its own.
+
+**The TV shows the way to it.** The black screen has a QR code with the number of the Pi (`http://192.168.178.154`), and below it that number and the name of the Wi-Fi:
+a phone must be on the same one. It is there 1.5 s after the screen turns black, as soon as the Pi has an address, and makes way at once for the menu, an app or a film.
+It follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
 
 **It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote
 is on the phone in less than 0.1 s. A playing film's time runs by itself and is not sent. A hidden page closes the line. Nothing heard for
@@ -568,8 +572,8 @@ again into a waiting state, keeps the place on the computer, and goes on when th
   the first search, which take 3.2 s in which nothing connects. `roamoff=1`: the chip does not change the access point by itself, which cuts
   the line for 2 s; iwd still does that when the signal gets weak.
 - **If the Wi-Fi has no internet** for 2 minutes, tvd moves to another saved network that has.
-- **Names**: `tv.local` (from the Pi itself), and the router's own name for it: `tv.fritz.box`, `tv.lan` or `tv`. The number works too. tvd shows it on the TV when it changes, and in
-  the menu under Settings. The kernel reports the change (rtnetlink).
+- **Names**: `tv.local` (from the Pi itself), and the router's own name for it: `tv.fritz.box`, `tv.lan` or `tv`. The number works too. tvd shows it on the black screen, with a QR code (section 11), in
+  the menu under Settings, and for 5 s over a film when it changes. The kernel reports the change (rtnetlink).
 - **Ports**: 80, so that the name alone is enough, and 7676. Both for IPv4 and IPv6: a router's name has both addresses, and a phone takes either.
 - **Who gets an answer**: section 25.
 - **Cable**: the port exists as `end0`, and gets an address by `systemd-networkd`. See section 28.
@@ -715,10 +719,11 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent and ffmpeg. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Five parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Six parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
+| `black` | a QR reader gets the page's address from the black screen; the code follows the address, and makes way for the menu and a film |
 | `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
