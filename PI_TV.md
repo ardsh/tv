@@ -556,11 +556,21 @@ A USB disk is mounted by itself at `/media/tv/disks/<label>` (`disk-mount`, star
 - **The same places.** A film goes on where it was on the TV, and the other way round.
 - **One window.** A second start brings the first one to the front.
 - `--install` adds it to the applications menu and opens it when the stick is plugged in (`pi-tv.service`, a user unit that is tied to the stick).
-- Without a stick, it opens the page of the Pi itself.
+
+**Without the stick, when the Pi is on**, the same window shows the Pi's page, with a switch on top: films play on **this PC** (the default) or on **the TV**.
+
+- On the PC, mpv reads the film from the Pi over the network (`/stream`). Nothing is copied. mpv reads ahead into memory, so a film often plays on even if the Pi goes off.
+- The Pi says what to play: the place, the downloaded subtitles and the choice made for them, the next episode (`POST /afar/<key>`, the same code as for the TV). The PC reports the place every 10 s, so the film goes on where it was, on the TV or here.
+  A subtitle that is picked in mpv's own menu is for this time only.
+- If the Pi is off, the place is kept on the computer and told later. The newest place wins.
+- "Shut down when downloads finish" waits for the film on the PC, and its download goes first.
+- The TV can play something else meanwhile.
+- The window talks to `127.0.0.1:7677` (`pi/lan.py`), which passes everything on to the Pi except `/here`, which plays. It answers only that address.
+- Plug the stick in, and the same window goes on from the stick. Put it back in the Pi, and it finds the Pi again.
 
 **The Pi must never fail because of the computer:**
 
-- What only holds for a computer is not saved on the stick (`keep_for_the_pi`): no playing session, as the Pi would start that film at its next start, and no volume.
+- What only holds for a computer is not saved on the stick (`keep_for_the_pi`): no playing session, and no volume.
 - Subtitle paths are read relative to `media/tv`, as the stick is mounted elsewhere.
 - Parts that need the box are off: remote, Wi-Fi switching, apps, power.
 - Closing the window saves everything and unmounts the stick; unfinished downloads go on at the next start, here or on the Pi. The boot partition, which the desktop mounts too, is released at once.
@@ -675,6 +685,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /library` · `/shows` · `/shelves` · `/albums` | what is here |
 | `GET /thumb/<key>` | poster, or a picture from the video |
 | `GET /stream/<key>` | the video, for other devices |
+| `POST /afar/<key>` · `GET /subfile/<key>?f=` | for a player on another machine: what to play; which subtitles (`{tracks}`); its place (`{position, duration}`); a subtitle file |
 | `POST /play {key \| path \| url, start?, wake?}` | on the TV |
 | `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |
 | `GET /tracks` · `/subs?key=&lang=` · `POST /subs {n}` | subtitle and audio tracks; search; install |
@@ -757,12 +768,13 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Seven parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Eight parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
 | `black` | a QR reader gets the page's address from the black screen; the code follows the address, makes way for the menu and a film, and comes back in a long pause |
 | `downloads` | full speed under the upload limit; pause holds, survives a restart and ends when needed |
+| `lan` | the real `pc.py` plays the Pi's films over the network: place, subtitles, next episode; the Pi goes off in the middle and nothing is lost |
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |

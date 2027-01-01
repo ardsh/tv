@@ -706,7 +706,7 @@ class Fetcher:
             return None
         if time.time() - self.livedata.get(v["hash"], {}).get("moving_at", time.time()) > 60:
             return None                        # nobody shares it: the others' waiting wouldn't help
-        s = box.player.session
+        s = box.player.session if box.player.session.get("key") == playing else box.player.marks.get(playing) or {}
         ahead = 0
         if f"file:{v['dest']}" == playing and s.get("duration") and v.get("piece_length"):
             pos = int(v["size"] * min(1, (s.get("position") or 0) / s["duration"]))
@@ -716,7 +716,7 @@ class Fetcher:
 
     def _tick(self):
         p = box.player
-        playing = p.session.get("key") if p and p.session.get("state") in ("playing", "paused") else None
+        playing = p.session.get("key") if p and p.session.get("state") in ("playing", "paused") else p and p.playing_afar()
         first = self._goes_first(playing) if p else None
         for h, handle in list(self.handles.items()):
             rec = self.records.get(h)
@@ -790,7 +790,7 @@ class Fetcher:
             if rec.get("keep") or not p or not rec["files"]:
                 continue
             keys = [f"file:{f['dest']}" for f in self.wanted(rec)]
-            if all((p.marks.get(k) or {}).get("finished") for k in keys) and p.session.get("key") not in keys:
+            if all((p.marks.get(k) or {}).get("finished") for k in keys) and p.session.get("key") not in keys and p.playing_afar() not in keys:
                 since = rec.setdefault("finishedWatchingAt", now())
                 if since <= (datetime.now(timezone.utc) - timedelta(hours=keep_h)).isoformat(timespec="seconds"):
                     self.remove(h, why=f"watched, play-only, {keep_h} h ago")

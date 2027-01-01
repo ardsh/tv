@@ -105,6 +105,8 @@ class AutoOff:
             self.paused_since = 0
         if st == "playing":
             return "what's playing to finish"
+        if box.player and box.player.playing_afar():
+            return "the film on the computer to finish"
         return None
 
     def view(self):

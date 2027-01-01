@@ -1,19 +1,19 @@
 """Every route of the phone page and the `tv` command: thin skins over the verbs. Reads first, then actions."""
 import json, os, re, threading, time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
 from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
 from .disks import DISK
 from .files import delete_item, eject_drive
-from .library import library, library_groups, resolve
+from .library import following_episodes, item_name, library, library_groups, resolve
 from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
 from .network import OWN_NAME
 from .server import problem, Reply, route
 from .sound import audio_outputs, bluetooth_devices, bt_connect, BT, set_output, set_sink_volume, sink_volume, volume_view
 from .stream import send_film
-from .subs import install_sub, subs_answer, track_view
+from .subs import install_sub, sub_file_lang, subs_answer, subs_for, track_view
 from .system import power
 from .text import natural
 from .titles import frame_for, lib_id, poster_for
@@ -192,6 +192,42 @@ def stream(rq, key):
         if not rec or not rec.get("file"):
             raise
         return send_film(rq, box.fetcher.file_path(rec), rec, wait=rq.q.get("wait") == "1")
+
+
+@route("POST", "/afar/{key:rest}")
+def afar(rq, key):
+    """For a player on another machine that plays /stream/<key> (pi/lan.py). {}: what to play, and from where.
+    {tracks: the film's subtitle tracks}: which subtitles. {position, duration, final?, at?}: its place."""
+    b, p = rq.body, box.player
+    if "position" in b:
+        return p.place_afar(key, float(b["position"]), float(b.get("duration") or 0), b.get("at"), bool(b.get("final")))
+    if "tracks" in b:
+        files, pick, want, _, delay, _ = p.pick_subs(key, b["tracks"])
+        return {"off": pick == "off", "ff": pick.get("ff") if isinstance(pick, dict) else None, "delay": delay or 0,
+                "files": [{"url": f"/subfile/{quote(key, safe='')}?f={quote(os.path.basename(f))}", "title": p.sub_title(f),
+                           "lang": sub_file_lang(f), "on": f == want} for f in files]}
+    ready = True
+    try:
+        resolve(key)
+    except FileNotFoundError:
+        rec = box.fetcher and box.fetcher.by_key(key)
+        if not rec:
+            raise
+        if box.fetcher.records[rec["hash"]].get("paused"):
+            box.fetcher.pause(rec["hash"], False, "playing it on the computer")
+        ready = bool(box.fetcher.live(rec).get("playable"))
+    p.afar = key, time.monotonic()
+    event("play.afar", key=key, ready=ready)
+    return {"name": item_name(key), "start": p.resume_at(key), "ready": ready, "next": next(iter(following_episodes(key)), None)}
+
+
+@route("GET", "/subfile/{key:rest}")
+def subtitle_file(rq, key):
+    path = next((f for f in subs_for(key) if os.path.basename(f) == rq.q.get("f")), None)
+    if not path:
+        raise FileNotFoundError(rq.q.get("f"))
+    with open(path, "rb") as f:
+        return Reply(f.read(), "application/x-subrip")
 
 
 @route("GET", "/relay/{rid:relay}/{kind:piece}/{name}")

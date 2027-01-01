@@ -5,8 +5,9 @@ own), films in an mpv window. What's watched here goes on at its place on the TV
   python3 pi/pc.py           open it; closing the window saves, and unmounts the stick
   python3 pi/pc.py --install put it in the applications menu, and open it when the stick is plugged in
 
-No stick here: the page of the Pi itself, when that's on. TV_ROOT=<folder>: that folder
-instead of the stick (nothing is mounted or unmounted).
+No stick here, but the Pi is on: the Pi's page, with a switch where films play: on the TV, or here
+in mpv, over the network (lan.py). TV_ROOT=<folder>: that folder instead of the stick (nothing is
+mounted or unmounted). TV_PI=<address>: the Pi, when it has no usual name.
 
 The stick may be pulled out while it's open. Both windows stay: mpv reads far ahead, so a film
 goes on from memory (often to its end), and what was written is on the stick within SYNC
@@ -25,8 +26,8 @@ STICK, BOOT = "/dev/disk/by-label/tvroot", "/dev/disk/by-label/TVBOOT"
 SYNC = 4                                         # seconds between flushes to the stick
 WAIT = "PITV_WAIT"                               # env: {lock, page, mpv, film, volume} handed over a restart
 PLACES = f"{DATA}/places.json"                   # places in films not on the stick yet: it was out
-PORT = 7677                                      # not tvd's 7676: the laptop's own catalog has it
-PI = ("http://tv.local/", "http://tv.fritz.box/", "http://tv.lan/")
+PORT = int(os.environ.get("PC_PORT", 7677))      # not tvd's 7676: the laptop's own catalog has it
+PI = (os.environ["TV_PI"],) if os.environ.get("TV_PI") else ("http://tv.local/", "http://tv.fritz.box/", "http://tv.lan/")
 
 
 def out(*cmd):
@@ -97,6 +98,17 @@ def restart(lock, **handed):
     os.execv(sys.executable, [sys.executable, os.path.abspath(sys.argv[0])])
 
 
+def the_pi():
+    """Its address, if it answers."""
+    for url in PI:
+        try:
+            urllib.request.urlopen(f"{url.rstrip('/')}/status", timeout=3).close()
+            return url
+        except OSError:
+            continue
+    return None
+
+
 def places():
     try:
         with open(PLACES) as f:
@@ -140,7 +152,7 @@ def away(back, lock, show):
     m = Mpv(lambda ev: stop.set() if ev.get("event") == "client-message" and ev.get("args") == ["tv-stop"] else None)
     m.start()
     m.connected.wait(3)
-    kept = 0
+    kept, looked = 0, time.time()
     if film:
         m.cmd("set", "keep-open", "yes")         # what's in memory is over: hold the picture, don't close
     while True:
@@ -165,11 +177,51 @@ def away(back, lock, show):
         if show.is_set():
             show.clear()
             focus()
+        if not film and time.time() - looked > 15:
+            if the_pi():                         # the stick is in the Pi now
+                restart(lock, page=page.pid, mpv=mpv.pid, film=None, volume=m.get("volume", 100))
+            looked = time.time()
         if stick():
             if film:
                 keep_place(film, now())
                 film["whole"] = cached(m, film.get("duration"))
             restart(lock, page=page.pid, mpv=mpv.pid, film=film, volume=m.get("volume", 100))
+
+
+def over_lan(pi, lock, show, back):
+    """The Pi has the stick, and is on: its page here, films from it in mpv on this computer, or on the TV."""
+    import lan
+    from tvd.base import box
+    from tvd.server import serve
+    box.mpv_sock = f"{RUN}/mpv.sock"
+    sock = socket.create_server(("127.0.0.1", PORT))                 # this computer only
+    port = sock.getsockname()[1]
+    mpv, page = (Child(back["mpv"]), Child(back["page"])) if back else (player(), window(f"http://127.0.0.1:{port}/"))
+    far = lan.far = lan.Far(pi, sys.modules[__name__])
+    serve(sock)
+    print("the Pi's films here, port", port, flush=True)
+    if back and far.mpv.connected.wait(10):
+        far.mpv.cmd("set", "keep-open", "no")
+        far.mpv.cmd("show-text", "", 1)
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: stop.set())
+    while not stop.wait(0.5) and (page.poll() is None or far.film):  # a film still on plays to its end first
+        if mpv.poll() is not None:
+            mpv = player()
+        if show.is_set():
+            show.clear()
+            if page.poll() is None:
+                focus()
+            else:
+                page = window(f"http://127.0.0.1:{port}/")
+        if not far.film and stick():                                 # it's here now
+            restart(lock, page=page.pid, mpv=mpv.pid, film=None, volume=far.mpv.get("volume", 100))
+    far.stop()
+    for proc in (mpv, page):
+        if proc.poll() is None:
+            proc.terminate()
+    os._exit(0)
 
 
 def window(url):
@@ -237,16 +289,11 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, HERE)
     os.environ.update(TV_ROOT=root or DATA, TV_MPV_SOCK=f"{RUN}/mpv.sock")
-    if back and not root:
-        return away(back, lock, show)
     if not root:
-        for url in PI:
-            try:
-                urllib.request.urlopen(url, timeout=3).close()
-            except OSError:
-                continue
-            return focus() or window(url)
-        return say("Plug in the Pi's USB stick, or turn on the Pi.")
+        pi = None if back and back["film"] else the_pi()             # a film from the stick goes on from memory first
+        if pi:
+            return over_lan(pi, lock, show, back)
+        return away(back, lock, show) if back else say("Plug in the Pi's USB stick, or turn on the Pi.")
     from tvd import main as tvd
     from tvd.base import box, event, load_config, now, write_json
     from tvd.library import following_episodes
@@ -259,8 +306,7 @@ def main():
     tv_volume, last = p.volume, p.session.get("key") or p.session.get("last")
 
     def keep_for_the_pi():
-        """On the stick nothing is ever playing here (the Pi would start it by itself when it's
-        turned on), and the volume is the TV's."""
+        """On the stick nothing is ever playing here, and the volume is the TV's."""
         write_json("session.json", {"state": "stopped", "last": p.session.get("key") or p.session.get("last"), "volume": tv_volume})
     p._save_session = keep_for_the_pi
     p.session, p.volume = {"state": "stopped", "last": last}, back["volume"] if back else 100
@@ -342,7 +388,7 @@ def install():
     path = os.path.expanduser("~/.local/share/applications/pi-tv.desktop")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write(f"[Desktop Entry]\nType=Application\nName=Pi TV\nComment=The TV's films, from its USB stick\n"
+        f.write(f"[Desktop Entry]\nType=Application\nName=Pi TV\nComment=The TV's films, from the Pi or its USB stick\n"
                 f'Exec=/usr/bin/python3 "{HERE}/pc.py"\nIcon={DATA}/icon.svg\nCategories=AudioVideo;Video;Player;\nStartupWMClass=pi-tv\n')
     unit = os.path.expanduser("~/.config/systemd/user/pi-tv.service")
     os.makedirs(os.path.dirname(unit), exist_ok=True)

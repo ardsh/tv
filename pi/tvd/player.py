@@ -116,6 +116,7 @@ class Player:
         self.last_flush = 0
         self.dirty = False
         self.loading = None            # key being loaded; suppresses stale end-file
+        self.afar = None               # (key, when it was last heard of): on another machine, from here
         self.mpv = Mpv(self.on_mpv)
         self.mpv.start()
         threading.Thread(target=self._ticker, daemon=True, name="ticker").start()
@@ -161,10 +162,7 @@ class Player:
             self._mark_current(final=True)
             mark = self.marks.get(key, {})
             if start is None:
-                start = 0
-                pos, dur = mark.get("position", 0), mark.get("duration") or 0
-                if not mark.get("finished") and pos > 30 and (not dur or pos < dur - 60):
-                    start = max(0, pos - RESUME_BACKOFF)
+                start = self.resume_at(key)
             self.loading = key
             name = name or mark.get("name") or item_name(key)
             if key.startswith("url:"):
@@ -188,6 +186,11 @@ class Player:
             self.cec.wake()
         event("play.started", key=key, at_position=round(start), why=why)
         return {"ok": True, "key": key, "from": round(start)}
+
+    def resume_at(self, key):
+        mark = self.marks.get(key, {})
+        pos, dur = mark.get("position") or 0, mark.get("duration") or 0
+        return max(0, pos - RESUME_BACKOFF) if not mark.get("finished") and pos > 30 and (not dur or pos < dur - 60) else 0
 
     def ctl(self, cmd, value=None):
         m = self.mpv
@@ -301,20 +304,17 @@ class Player:
                     best = m
         return best
 
-    def _attach_subs(self, key):
-        """On every file load. In order:
+    def pick_subs(self, key, tracks):
+        """Which subtitle a film starts with, given its own subtitle tracks (as mpv lists them). In order:
         1. this item's own choice (track or off, timing) comes back;
         2. else an episode inherits the show's last choice (language, or off);
         3. else the newest downloaded subtitle is on;
-        4. else, with no track in the preferred language, the best match is
-           downloaded and switched on (cfg auto_subs, default on).
-        Then an episode's next one gets its subtitles fetched ahead of time."""
-        m = self.mpv
+        4. else, with no track in the preferred language, _attach_subs downloads one.
+        Returns (downloaded files, "off" or {"ff": a track of the film} or None, the file, its language, timing, inherited?)."""
         mark = self.marks.get(key) or {}
         pick, delay = mark.get("sub"), mark.get("sub_delay")
         inherited = self._inherited_subs(key) if pick is None else None
         files = sorted(subs_for(key), key=os.path.getmtime)
-        tracks = [t for t in (m.get("track-list", []) or []) if t.get("type") == "sub"]
         langs = box.catalog.cfg.get("subtitle_langs", ["eng"]) if box.catalog else ["eng"]
         want_file, want_lang = None, None
         if isinstance(pick, dict) and pick.get("file"):
@@ -336,13 +336,25 @@ class Player:
                     delay = inherited.get("sub_delay")
         elif pick is None and files:
             want_file = files[-1]
+        return files, pick, want_file, want_lang, delay, bool(inherited)
+
+    @staticmethod
+    def sub_title(path):
+        lang = sub_file_lang(path)
+        name = os.path.splitext(os.path.basename(path))[0][len(lang) + 1:]   # an id, or a name a person gave it
+        return name if re.search("[a-z]", name) else f"{LANG_NAMES.get(lang, lang)} (downloaded)"
+
+    def _attach_subs(self, key):
+        """On every file load: what pick_subs says; with nothing in the preferred language the best match is downloaded
+        and switched on (cfg auto_subs, default on). Then an episode's next one gets its subtitles fetched ahead of time."""
+        m = self.mpv
+        tracks = [t for t in (m.get("track-list", []) or []) if t.get("type") == "sub"]
+        langs = box.catalog.cfg.get("subtitle_langs", ["eng"]) if box.catalog else ["eng"]
+        files, pick, want_file, want_lang, delay, inherited = self.pick_subs(key, tracks)
         try:
             for path in files:
-                lang = sub_file_lang(path)
-                name = os.path.splitext(os.path.basename(path))[0][len(lang) + 1:]   # an id, or a name a person gave it
                 try:
-                    m.cmd("sub-add", path, "select" if path == want_file else "auto",
-                          name if re.search("[a-z]", name) else f"{LANG_NAMES.get(lang, lang)} (downloaded)", lang)
+                    m.cmd("sub-add", path, "select" if path == want_file else "auto", self.sub_title(path), sub_file_lang(path))
                 except RuntimeError as e:          # a damaged file: the others still come
                     event("subs.unreadable", key=key, file=os.path.basename(path), error=str(e))
             if want_file and want_file not in files and os.path.exists(want_file):
@@ -527,9 +539,26 @@ class Player:
         key = s.get("key")
         if not key or s.get("state") not in ("playing", "paused"):
             return
-        pos, dur = s.get("position") or 0, s.get("duration") or 0
+        self._place(key, s.get("position") or 0, s.get("duration") or 0, now(), flush, final)
+
+    # A film from here that plays on another machine (pi/lan.py): its place is kept as for one on the TV
+
+    def place_afar(self, key, pos, dur, at=None, final=False):
+        with self.lock:
+            if at and (self.marks.get(key) or {}).get("updatedAt", "") > at:
+                return {"ok": True, "older": True}           # watched further since, on the TV or elsewhere
+            self.afar = None if final or at else (key, time.monotonic())
+            self._place(key, pos, dur, at or now(), final=final or bool(at))
+        live.changed()
+        return {"ok": True}
+
+    def playing_afar(self):
+        """The key of a film that another machine plays from here now."""
+        return self.afar[0] if self.afar and time.monotonic() - self.afar[1] < 60 else None
+
+    def _place(self, key, pos, dur, at, flush=False, final=False):
         m = self.marks.setdefault(key, {})
-        m.update(position=round(pos, 1), duration=round(dur, 1) if dur else None, updatedAt=now())
+        m.update(position=round(pos, 1), duration=round(dur, 1) if dur else None, updatedAt=at)
         if final and dur and pos >= dur * FINISHED_FRACTION:
             m["finished"] = True
         elif dur and pos < dur * FINISHED_FRACTION:

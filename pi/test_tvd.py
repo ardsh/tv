@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """End to end on a computer: the real tvd (API, fetcher, TV menu) and the `tv` CLI, against
-torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg and zbar; ~1 min, nothing
+torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg, mpv and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|priority|screen|setup|subs|web]     all at once by default"""
+  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|subs|web]     all at once by default"""
 import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote
@@ -50,7 +50,21 @@ class Box:
         sock = socket.create_server(("127.0.0.1", 0))
         self.addr = sock.getsockname()
         self.url = f"http://127.0.0.1:{self.addr[1]}"
-        self.server.serve(sock)
+        self.conns = []
+        self.httpd = self.server.serve(sock, self.let_in)
+
+    def let_in(self, conn, client):
+        self.conns.append(conn)
+        return True
+
+    def switch_off(self):
+        """The Pi without power: no answers, and every line cut."""
+        self.httpd.shutdown(), self.httpd.socket.close()
+        for conn in self.conns:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def _fake_mpv(self):
         srv = socket.socket(socket.AF_UNIX)
@@ -600,7 +614,83 @@ def check_setup(b):
     print("setup: a phone gives the TV its Wi-Fi; a mistake costs nothing; the known Wi-Fi comes back by itself; without any, the remote works")
 
 
-CHECKS = {"web": check_web, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
+def check_lan(b):
+    """The Pi's films on a computer over the network: the real pc.py there, without the stick; mpv without a picture."""
+    show = [f"Shows/Lan/Season 1/Lan S01E0{n}.mkv" for n in (1, 2)]
+    os.makedirs(os.path.dirname(f"{b.base.LIB}/{show[0]}"))
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=5:d=600", "-f", "lavfi", "-i", "anullsrc=d=600",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", f"{b.base.LIB}/{show[0]}"], check=True)
+    os.link(f"{b.base.LIB}/{show[0]}", f"{b.base.LIB}/{show[1]}")
+    one, two = (f"file:{rel}" for rel in show)
+    d = b.subs.subs_dir(one)
+    os.makedirs(d)
+    for name, text in (("eng-1.srt", "Hello"), ("sqi-Natural.srt", "Tungjatjeta")):
+        with open(f"{d}/{name}", "w") as f:
+            f.write(f"1\n00:00:01,000 --> 00:09:50,000\n{text}\n")
+    b.player.marks[one] = {"position": 300.0, "duration": 600.0, "updatedAt": "2026-01-01T00:00:00+00:00", "sub": {"file": f"{d}/sqi-Natural.srt", "lang": "sqi"}, "sub_delay": 1.5}
+    home, run = f"{b.root}/pc", f"{b.root}/run"
+    os.makedirs(f"{home}/bin"), os.makedirs(run, mode=0o700)
+    for name, what in (("google-chrome-stable", "sleep 300"), ("mpv", '/usr/bin/env PATH=/usr/bin:/usr/local/bin mpv "$@" --vo=null --ao=null')):
+        with open(f"{home}/bin/{name}", "w") as f:
+            f.write(f"#!/bin/sh\nexec {what}\n")
+        os.chmod(f.name, 0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("TV_ROOT", "TV_MPV_SOCK", "DISPLAY", "WAYLAND_DISPLAY")}
+    pc = subprocess.Popen([sys.executable, f"{HERE}/pc.py"], env={**env, "HOME": home, "XDG_RUNTIME_DIR": run, "PATH": f"{home}/bin:{env['PATH']}",
+                                                                    "TV_PI": b.url, "PC_PORT": "0"}, stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(pc.stdout.readline().split()[-1])
+
+        def ask(method, path, body=None, host=f"127.0.0.1:{port}"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, path, body and json.dumps(body), {"Host": host})
+            r = c.getresponse()
+            return r.status, r.read()
+        assert b"/live" in ask("GET", "/")[1] and json.loads(ask("GET", "/status")[1])["session"]["state"] == "stopped", "the window shows the Pi's page"
+        assert ask("GET", "/status", host="evil.example")[0] == 403 and ask("POST", "/here", {"key": one}, host="evil.example")[0] == 403
+        s = socket.socket(socket.AF_UNIX)
+        until(lambda: os.path.exists(f"{run}/pi-tv/mpv.sock"))
+        s.connect(f"{run}/pi-tv/mpv.sock")
+        lines = s.makefile()
+
+        def mpv(*cmd):
+            s.sendall((json.dumps({"command": cmd, "request_id": 5}) + "\n").encode())
+            while (a := json.loads(lines.readline())).get("request_id") != 5:
+                pass
+            return a.get("data")
+        get, place = lambda prop: mpv("get_property", prop), lambda key: b.player.marks.get(key) or {}
+        t = time.time()
+        assert ask("POST", "/here", {"key": one})[0] == 200
+        until(lambda: (get("time-pos") or 0) >= 295, 5)
+        print(f"lan: the film is on after {time.time() - t:.1f} s, at its place")
+        until(lambda: (get("current-tracks/sub") or {}).get("title") == "Natural" and get("sub-delay") == 1.5, 5)
+        until(lambda: get("sub-text") == "Tungjatjeta", 5)
+        assert len([t for t in get("track-list") if t["type"] == "sub"]) == 2
+        assert b.box.auto_off.waiting_for() and b.player.session["state"] == "stopped", "the Pi would switch itself off under the film"
+        mpv("seek", 400, "absolute")
+        until(lambda: place(one).get("position", 0) >= 400, 15)
+        mpv("script-message", "tv-stop")                                         # its window is closed
+        until(lambda: get("idle-active") and not b.player.playing_afar(), 5)
+        b.player.set_watched(two, False)
+        ask("POST", "/here", {"key": one, "start": 595})
+        until(lambda: "E02" in (get("path") or "") and (get("time-pos") or 0) > 0, 15)      # the next episode by itself
+        assert place(one)["finished"], place(one)
+        mpv("seek", 200, "absolute"), time.sleep(1.5)
+        b.switch_off()                                                           # it plays on from memory
+        time.sleep(1)
+        assert get("time-pos") > 200 and ask("GET", "/")[0] == 200 and ask("GET", "/status")[0] == 503
+        mpv("script-message", "tv-stop")
+        until(lambda: os.path.exists(f"{home}/.local/share/pi-tv/places.json"), 10)
+        assert place(two).get("position", 0) < 200
+        sock = socket.create_server(b.addr)
+        b.server.serve(sock)                                                     # and on again
+        until(lambda: 200 <= place(two).get("position", 0) < 220, 15)
+        print("lan: place, subtitles and the next episode as on the TV; with the Pi off the place is kept here, and told later")
+    finally:
+        pc.terminate()
+        pc.wait(10)
+
+
+CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
 SIZE_MB = {"priority": 300}
 
 if __name__ == "__main__":

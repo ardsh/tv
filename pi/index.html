@@ -111,6 +111,7 @@
   .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 2px; }
   .chips button { flex: 0 0 auto; padding: 6px 14px; min-height: 36px; border-radius: 99px; font-size: 13px; }
   .chips button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  #where { align-items: center; } #where span { color: var(--dim); font-size: 13px; }
   .chips.wrap { flex-wrap: wrap; overflow: visible; }
 
   /* title page */
@@ -179,6 +180,8 @@
 <body>
 <header><h1>TV</h1><span class="health" id="health"></span>
   <button class="hbtn onpi" data-websheet aria-label="Web bookmarks and history">🌐</button><button class="hbtn onpi" data-soundsheet aria-label="Sound">🔊</button><button class="hbtn onpi" data-powersheet aria-label="TV box">⏻</button></header>
+
+<div class="chips" id="where" role="group" aria-label="Where films play" hidden><span>Films play on</span><button data-where="pc">💻 This PC</button><button data-where="tv">📺 The TV</button></div>
 
 <div id="home">
   <div id="remotehint"></div>
@@ -250,8 +253,28 @@ const playing = () => { const s = status?.session; return s?.key && s.state !== 
 
 // Playing something new over what's on: the first tap asks, the second switches.
 let armed = null;
+// The window of pc.py, with the Pi on the network: films play on that computer, in mpv (lan.py), or on the TV.
+const PCWIN = location.hostname === "127.0.0.1";
+const here = () => PCWIN && !status?.pc && store.get("where", "pc") === "pc";
+async function playHere(what, name) {
+  const r = await api("POST", "/here", what);
+  if (r.ok !== false) toast(r.queued || `Playing ${r.name || name} on this PC`);
+  return r;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-where]");
+  if (b) { store.set("where", b.dataset.where); paintWhere(); }
+});
+function paintWhere() {
+  $("#where").hidden = !PCWIN || !status || !!status.pc;
+  for (const b of $("#where").querySelectorAll("button")) {
+    b.classList.toggle("on", (b.dataset.where === "pc") === here());
+    b.setAttribute("aria-pressed", (b.dataset.where === "pc") === here());
+  }
+}
 async function play(key, start, name) {
   buzz();
+  if (here()) return playHere(start == null ? {key} : {key, start}, name);
   const s = playing();
   if (s && s.key !== key && armed !== key) {
     armed = key; clearTimeout(play.t); play.t = setTimeout(() => (armed = null), 4000);
@@ -859,8 +882,8 @@ async function showFind(q) {
 $("#link").onsubmit = async (e) => {
   e.preventDefault();
   const url = $("#url").value.trim(); if (!url) return;
-  const r = await api("POST", "/play", {url, why: "link pasted on the phone"});
-  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); toast(r.queued ? r.queued + " (up to a minute)" : "Playing on the TV"); refresh(); }
+  const r = here() ? await playHere({url}, url) : await api("POST", "/play", {url, why: "link pasted on the phone"});
+  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); if (!here()) toast(r.queued ? r.queued + " (up to a minute)" : "Playing on the TV"); refresh(); }
   else toast(r.error || "Couldn't play that link");
 };
 // Search as you type (a short pause first); Enter just closes the keyboard.
@@ -1157,6 +1180,7 @@ $("#title").onclick = async (e) => {
   const sb = e.target.closest("[data-season]");
   if (sb) { season = +sb.dataset.season; store.set("season:" + title.id, season); return renderTitle(); }
   const tr = e.target.closest("[data-trailer]");
+  if (tr && here()) return playHere({url: tr.dataset.trailer, name: title.name + " — trailer"});
   if (tr) { const r = await api("POST", "/play", {url: tr.dataset.trailer, name: title.name + " — trailer", why: "trailer on the phone"});
     if (r.ok !== false) toast("Trailer on the TV"); return; }
   const pl = e.target.closest("[data-playlocal]");
@@ -1197,15 +1221,19 @@ $("#title").onclick = async (e) => {
   if (go) {
     const box = go.closest(".srcs"), x = box._srcs[+go.closest(".src").dataset.i];
     const playNow = go.dataset.go === "play", label = go.textContent;
-    if (playNow && playing() && armed !== "src:" + x.release) {
+    if (playNow && !here() && playing() && armed !== "src:" + x.release) {
       armed = "src:" + x.release; clearTimeout(play.t); play.t = setTimeout(() => (armed = null), 4000);
       return toast(`${playing().name} is playing — tap again to switch the TV`);
     }
     go.disabled = true; go.textContent = "…";
+    if (playNow && here() && x.kind === "url") { await playHere({url: x.url, name: title?.name}); go.disabled = false; go.textContent = label; return; }
     const r = await api("POST", "/fetch", {source: x, identity: JSON.parse(box.dataset.ident || "{}"),
-      play: playNow, keep: x.pack || !playNow,
+      play: playNow && !here(), keep: x.pack || !playNow,
       why: (x.pack ? "Season pack" : playNow ? "Play" : "Download") + " on the phone: " + x.release});
-    if (r.ok !== false) {
+    if (r.ok !== false && playNow && here()) {
+      if (r.key) await playHere({key: r.key}, title?.name); else toast("Downloading: play it from Downloads in a moment");
+      location.hash = "";
+    } else if (r.ok !== false) {
       toast(x.pack ? (playNow ? "Season downloading — the first episode plays at ~5 %" : "Season downloading into the library")
         : playNow ? "Starting — plays on the TV at ~5 %" : "Downloading into the library");
       location.hash = "";
@@ -1475,6 +1503,7 @@ function show(now) {
   statusAt = Date.now();
   const h = status.health;
   document.body.classList.toggle("pc", !!status.pc);
+  paintWhere();
   $("#health").innerHTML = [
     h.mpv ? "" : `<span class="bad">player down</span>`,
     h.internet === false ? `<span class="bad">no internet</span>` : "",
