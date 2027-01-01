@@ -39,7 +39,10 @@ def kept_json(url, name, ttl):
         try:
             new = http_json(url)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            write_durable(path, json.dumps(new, ensure_ascii=False).encode(), backup=False)
+            try:
+                write_durable(path, json.dumps(new, ensure_ascii=False).encode(), backup=False)
+            except FileNotFoundError:          # someone else asked for it at the same moment, and was first
+                pass
             return new
         finally:
             _fetching.discard(path)

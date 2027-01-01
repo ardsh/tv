@@ -459,6 +459,45 @@ def _magnet(magnet, infohash, file_index):
             "trackers": [unquote(t) for t in re.findall(r"[?&]tr=([^&]+)", magnet)]}
 
 
+def _shared(text, why):
+    """Plays what someone pasted, or shared from another app: a magnet in it as it downloads (with the TV off it goes
+    to the library), else the first link. `text` of the answer says what happens."""
+    if magnet := re.search(r"magnet:\?\S+", text):
+        src, keep = _magnet(magnet[0], "", None), bool(box.player.no_tv())
+        return {"text": "The TV is off: it downloads into the library" if keep else "It plays on the TV as soon as enough is here",
+                **_downloads().grab(src, {}, why, keep=keep, play=not keep)}
+    if link := re.search(r"https?://[^\s<>\"]+", text):
+        r = box.player.play("url:" + link[0], why=why)
+        return {"text": r.get("error") or r.get("queued") or "Playing on the TV", **r}
+    raise ValueError("There is no link in that")
+
+
+@route("POST", "/share")
+def share(rq):
+    """{text}, from the page. Or the text alone (text/plain), from a phone's share menu: a line for a person comes back."""
+    if rq.headers.get_content_type() != "text/plain":
+        return _shared(rq.body["text"], rq.body.get("why") or "shared")
+    try:
+        said = _shared(rq.body["text"], "shared from a phone")["text"]
+    except (ValueError, OSError) as e:
+        said = str(e)                            # not an error for the app that sends it: it would hide the words
+    return Reply((said + "\n").encode(), "text/plain; charset=utf-8")
+
+
+@route("GET", "/share.json")
+def share_setup(rq):
+    """For the Android app "HTTP Shortcuts", which imports it: then Pi TV is in the phone's share menu. It sends to the
+    address by which the phone asked for this."""
+    ids = [f"7e1e5d0a-91aa-4c1e-9d6e-5a3b0c2f7b0{n}" for n in (1, 2, 3)]           # the same each time: again is an update
+    return {"version": 92, "compatibilityVersion": 90,
+            "variables": [{"id": ids[0], "key": "shared", "type": "constant", "value": "", "isShareText": True}],
+            "categories": [{"id": ids[1], "name": "Pi TV", "shortcuts": [
+                {"id": ids[2], "name": "Pi TV", "description": "Play a link on the TV", "iconName": "flat_color_tv", "method": "POST",
+                 "url": f"http://{rq.headers.get('Host')}/share", "requestBodyType": "custom_text", "contentType": "text/plain",
+                 "bodyContent": "{{%s}}" % ids[0], "timeout": 30000,
+                 "responseHandling": {"uiType": "toast", "successOutput": "response", "failureOutput": "simple"}}]}]}
+
+
 @route("POST", "/fetch/{h:hash}/keep")
 def keep_fetch(rq, h):
     return _downloads().keep(h)

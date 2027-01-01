@@ -203,7 +203,8 @@
   <div id="downloads"></div>
   <div id="continue"></div>
   <div id="later"></div>
-  <form class="search" id="link"><input id="url" type="url" placeholder="Paste a link: YouTube, a video, a page with a video" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
+  <form class="search" id="link"><input id="url" type="url" placeholder="Paste a link or a magnet" autocomplete="off" enterkeyhint="go"><button style="padding:0 16px">Play</button></form>
+  <div id="sharehint"></div>
   <div id="recent"></div>
   <h2 class="onpi">Sound</h2>
   <div id="sound-home" class="onpi"><div id="sound"><div class="idle">…</div></div></div>
@@ -1033,10 +1034,24 @@ async function showFind(q) {
 $("#link").onsubmit = async (e) => {
   e.preventDefault();
   const url = $("#url").value.trim(); if (!url) return;
-  const r = here() ? await playHere({url}, url) : await api("POST", "/play", {url, why: "link pasted on the phone"});
-  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); if (!here()) toast(r.queued ? r.queued + " (up to a minute)" : "Playing on the TV"); refresh(); }
+  const mine = here() && !url.startsWith("magnet:");
+  const r = mine ? await playHere({url}, url) : await api("POST", "/share", {text: url, why: "link pasted on the phone"});
+  if (r.ok !== false) { $("#url").value = ""; $("#url").blur(); if (!mine) toast(r.text); refresh(); }
   else toast(r.error || "Couldn't play that link");
 };
+// "Pi TV" in an Android phone's share menu. A page can only be there itself over https; the free app "HTTP Shortcuts" can, and takes its settings from the Pi.
+if (/Android/.test(navigator.userAgent) && !store.get("shareset")) {
+  $("#sharehint").innerHTML = `<button class="back" style="padding:10px 0 0;font-size:13px;text-decoration:underline">Share to the TV from YouTube and other apps…</button>`;
+  $("#sharehint button").onclick = () => {
+    openSheet(`${sheetHead("Share to the TV")}
+      <div class="meta" style="color:var(--dim);font-size:13px">Once set up: in YouTube, a browser or any app, tap Share, then HTTP Shortcuts. The link plays on the TV. Your phone must be on this Wi-Fi.</div>
+      <a class="btn" target="_blank" href="https://play.google.com/store/apps/details?id=ch.rmy.android.http_shortcuts">1. Get the free app "HTTP Shortcuts"</a>
+      <a class="btn primary" href="http-shortcuts://import?url=${encodeURIComponent(location.origin + "/share.json")}">2. Set it up for this TV, and tap OK there</a>
+      <button data-done>Done: don't show this again</button>`).onclick = (e) => {
+      if (e.target.dataset.done != null) { store.set("shareset", true); $("#sharehint").innerHTML = ""; closeSheet(); }
+    };
+  };
+}
 // Search as you type (a short pause first); Enter just closes the keyboard.
 $("#q").oninput = () => {
   clearTimeout(showFind.t);

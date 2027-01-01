@@ -467,6 +467,17 @@ def check_space(b):
     b.seeder.apply_settings({"upload_rate_limit": 0})
     until(lambda: os.path.exists(f"{lib}/{FILM[5:]}"), 60)
     until(lambda: b.box.fetcher.records[b.hash]["state"] == "done")
+    menu = lambda text: urllib.request.urlopen(urllib.request.Request(f"{b.url}/share", text.encode(), {"Content-Type": "text/plain"})).read().decode().strip()
+    played, b.players.Player.play = [], lambda self, key, *a, **k: played.append(key) or {"ok": True, "key": key}
+    assert menu("Look at this: https://youtu.be/abc?si=1 nice") == "Playing on the TV" and played == ["url:https://youtu.be/abc?si=1"]
+    assert menu("hello") == "There is no link in that" and b.call("POST", "/share", {"text": "hello"})[0] == 400, "a phone's share menu shows the words"
+    grab, b.fetcher.Fetcher.grab = b.fetcher.Fetcher.grab, lambda self, src, ident, why, keep, play: played.append((src["hash"], keep, play)) or {"ok": True}
+    b.box.screen = lambda: ("tv",)
+    menu(f"magnet:?xt=urn:btih:{other}&dn=Other"), setattr(b.box, "screen", lambda: None)
+    assert "downloads into the library" in menu(f"magnet:?xt=urn:btih:{other}&dn=Other") and played[1:] == [(other, False, True), (other, True, False)], played
+    b.box.screen, b.fetcher.Fetcher.grab = None, grab
+    setup = json.load(urllib.request.urlopen(f"{b.url}/share.json"))
+    assert setup["categories"][0]["shortcuts"][0]["url"] == f"{b.url}/share", "the address the phone used"
     print("space: two films that fit one by one don't start together; a magnet waits once its size is known")
 
     eps = [f"Shows/Ex/Season 1/Ex S01E0{n}.mkv" for n in (1, 2, 3)]

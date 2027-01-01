@@ -554,6 +554,12 @@ A pasted address plays on the TV too (`POST /play {url}`, `tv play <url>`):
 Streams that need the page's identity go through `/relay/…` in tvd, which sends the right headers and cleans up disguised pieces. Nothing is decrypted: pages with copy protection
 find nothing. A link that expires in the middle of a film is looked up again and goes on.
 
+**From a phone.** The link field on Home takes any link, and a magnet: it plays as it downloads, or goes to the library if the TV is off (`POST /share`).
+
+**From another app's share menu.** A web page can only be there itself over https, which the Pi does not have. On Android the free app *HTTP Shortcuts* does it. Home has the two steps: get
+the app, then set it up, which opens the app with the address of `/share.json`; the Pi gives it there the name "Pi TV" and its own address. After that: Share → HTTP Shortcuts, in YouTube, a browser or any app. The shared text may have
+words around the link. The app shows the Pi's answer, for example "Playing on the TV".
+
 ## 17. Apps: YouTube and Web
 
 Menu → **Apps**. **YouTube** is VacuumTube: YouTube's own TV page with an ad blocker. **Web** is any website, on a home page of its own with search, bookmarks and recent sites.
@@ -743,6 +749,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `POST /mark/<key> {watched}` · `DELETE /mark/<key>` | watched; forget the place |
 | `POST /fetch {source, identity \| n \| magnet, keep?, play?}` | start a download |
 | `GET /fetches` · `DELETE /fetch/<hash>` | list; delete |
+| `POST /share {text}`, or the text as `text/plain` · `GET /share.json` | play the link or magnet in a text; the setup for HTTP Shortcuts |
 | `POST /fetch/<hash>/keep` · `/pause {paused}` · `/skip {episode, skip}` | keep; hold; leave an episode out |
 | `DELETE /item/<key>` | delete from the library |
 | `GET /spare` · `POST /spare {keys}` | what can go without a loss; delete these |
@@ -836,7 +843,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |
 | `sleep` | the timer fades the sound, keeps the place and turns the TV off; a key gives more time; no next episode; an idle screen goes off, but not under music or on another input; night sound lifts a whisper and lowers a bang |
-| `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays |
+| `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays; a shared text plays its link or magnet |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
 

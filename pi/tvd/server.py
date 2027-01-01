@@ -81,7 +81,8 @@ class Request(BaseHTTPRequestHandler):
         try:
             if method != "GET" and not self._same_origin():
                 return problem(403, "another website may not control the TV")
-            self.body = json.loads(raw or b"{}")
+            plain = self.headers.get_content_type() == "text/plain" and raw[:1] != b"{"       # as a phone's share menu sends it
+            self.body = {"text": raw.decode("utf-8", "replace")} if plain else json.loads(raw or b"{}")
             for m, rx, fn in ROUTES:
                 if m == method and (hit := rx.fullmatch(path)):
                     return fn(self, **{k: unquote(v) for k, v in hit.groupdict().items()})
