@@ -569,6 +569,7 @@ class TvMenu:
         if p.session.get("state") in ("playing", "paused"):
             now = [item("Subtitles", self.subs_page, right=self._current_sub()),
                    item("Audio language", self.audio_page),
+                   item("Night sound", lambda: (self.close(), p.ctl("night")), right="on" if p.night else "quiet voices louder"),
                    *([item("Sleep timer", self.sleep_page, right=box.sleep.text())] if box.sleep else [])]
             show = show_dir(p.session.get("key") or "")
             if show:                             # an episode: its show's list, right here

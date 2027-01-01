@@ -339,6 +339,9 @@ HDMI or to a paired Bluetooth speaker. The volume that you change is that of the
   machine is off (`80-headless-bluetooth.conf`), or Bluetooth sound would never connect.
 - Spotify: choose "Pi TV" in the Spotify app (Premium). The login comes from the phone and stays.
 - The TV takes stereo only.
+- **Night sound** (the player on the phone; 5 on the remote): quiet voices get louder and loud scenes softer. It is an mpv filter, a compressor with a limiter (`NIGHT` in
+  `player.py`), so it works for films and links, not for YouTube's app or Spotify. On two films it took the loudness range from 11 to 6 LU, and it costs no time that can be measured. It stays on until it is
+  switched off, also over a restart.
 
 ## 9. The TV remote (HDMI-CEC)
 
@@ -393,7 +396,7 @@ up one level, 5 closes it, and it closes itself after 3 minutes without a key. T
 - **Library**: downloads on top, then the Pi's films and shows, then each plug-in disk. ■ on a film or episode opens its options: play, start
   over, watched, skip, delete.
 - **Settings**: Wi-Fi with password entry or set up with a phone (section 20), sound, free up space, restart, shut down, and the state of the box.
-- While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language), **Audio** and the **Sleep timer**.
+- While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language), **Audio**, **Night sound** and the **Sleep timer**.
 
 On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
 
@@ -725,7 +728,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /subfiles/<key>` · `POST {lang}` | a film's downloaded subtitles: language and address; get the best one online |
 | `POST /afar/<key>` · `GET /subfile/<key>?f=` | for a player on another machine: what to play; which subtitles (`{tracks}`); its place (`{position, duration}`); a subtitle file |
 | `POST /play {key \| path \| url, start?, wake?}` | on the TV |
-| `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, … |
+| `POST /ctl {cmd, value?}` | pause, seek, next, prev, stop, sub, aud, vol, night, … |
 | `GET /tracks` · `/subs?key=&lang=` · `POST /subs {n}` | subtitle and audio tracks; search; install |
 | `POST /mark/<key> {watched}` · `DELETE /mark/<key>` | watched; forget the place |
 | `POST /fetch {source, identity \| n \| magnet, keep?, play?}` | start a download |
@@ -821,7 +824,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |
-| `sleep` | the timer fades the sound, keeps the place and turns the TV off; a key gives more time; no next episode; an idle screen goes off, but not under music or on another input |
+| `sleep` | the timer fades the sound, keeps the place and turns the TV off; a key gives more time; no next episode; an idle screen goes off, but not under music or on another input; night sound lifts a whisper and lowers a bang |
 | `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |

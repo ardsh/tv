@@ -98,6 +98,12 @@ class Mpv:
             return default
 
 
+# Night sound: loud scenes stay as loud, quiet voices come up by about 5 dB (measured on two films, 5.1 mixed to stereo
+# as on the TV: the loudness range falls from 11 to 6 LU). It looks at the sound as it comes: no wait after a jump.
+# To tune it by ear: threshold (from how quiet on it works) and ratio (how flat), makeup (how loud the whole is).
+NIGHT = "@night:lavfi=[aformat=channel_layouts=stereo,acompressor=threshold=0.02:ratio=8:attack=5:release=300:makeup=3,alimiter=limit=0.8:level=0]"
+
+
 class Player:
     """play + remember. Owns session.json and marks.json."""
 
@@ -108,6 +114,7 @@ class Player:
         self.hidden = read_json("continue-hidden.json", {})   # key -> its updatedAt when taken off Continue
         self.session = read_json("session.json", {"state": "stopped"})
         self.volume = self.session.pop("volume", 100)   # survives mpv restarts
+        self.night = self.session.pop("night", False)   # night sound, likewise
         with open(BOOT) as f:
             self.boot = f.read().strip()
         if self.session.pop("boot", None) != self.boot and self.session.get("key"):
@@ -248,6 +255,11 @@ class Player:
                 m.cmd("osd-msg-bar", "add", "volume", str(float(s)))
             else:
                 m.cmd("osd-msg-bar", "set", "volume", str(float(s)))
+        elif cmd == "night":               # {value: true / false}, or the other way round
+            self.night = not self.night if value in (None, "toggle") else bool(value)
+            self._save_session()
+            m.cmd("set_property", "af", NIGHT if self.night else "")
+            self.say("Night sound: quiet voices louder, loud scenes softer" if self.night else "Night sound off", 3000)
         elif cmd == "subdelay":            # "+0.5" / "-0.5" seconds, or "0" to reset
             v = str(value)
             if v[:1] in "+-":
@@ -593,7 +605,7 @@ class Player:
         self.dirty = False
 
     def _save_session(self):
-        write_json("session.json", {**self.session, "volume": self.volume, "boot": self.boot})
+        write_json("session.json", {**self.session, "volume": self.volume, "night": self.night, "boot": self.boot})
         live.changed()
 
     def on_connected(self):
@@ -602,6 +614,7 @@ class Player:
             was = dict(self.session)
         try:
             self.mpv.cmd("set_property", "volume", self.volume)
+            self.mpv.cmd("set_property", "af", NIGHT if self.night else "")
             for i, prop in enumerate(("time-pos", "pause", "duration", "volume", "media-title"), 1):
                 self.mpv.cmd("observe_property", i, prop)
         except (RuntimeError, ConnectionError):
@@ -797,6 +810,7 @@ class Player:
             "sleep": box.sleep.view() if box.sleep else {"armed": False},
             "moves": box.mover.view() if box.mover else [],
             "health": health(self.mpv.connected.is_set() or bool(box.apps and box.apps.active), self.cec),
+            "night": self.night,
             "pc": box.pc,
             "alone": bool(box.hotspot and box.hotspot.stage and box.hotspot.alone),     # no Wi-Fi here: on ours
             "app": box.apps.active if box.apps else None,

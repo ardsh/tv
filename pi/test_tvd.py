@@ -346,6 +346,24 @@ def check_sleep(b):
     assert not off(), "someone watches something else there"
     print("sleep: at the end of an episode nothing follows; a TV that shows something else stays on")
 
+    film = f"{b.root}/loud.wav"                                                 # a whisper, then an explosion, through the real mpv
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=6:r=48000", "-af", "volume='if(lt(t,3),0.1,4)':eval=frame", film], check=True)
+    af = lambda: [c[2] for c in b.sent if c[:2] == ["set_property", "af"]]
+
+    def loud():
+        subprocess.run(["mpv", "--no-config", "--ao=pcm", f"--ao-pcm-file={b.root}/out.wav", "--terminal=no", f"--af={af()[-1]}", film], check=True, timeout=30)
+        return [float(re.search(r"mean_volume: (\S+) dB", subprocess.run(["ffmpeg", "-ss", str(at), "-t", "1", "-i", f"{b.root}/out.wav", "-af", "volumedetect", "-f", "null", "-"],
+                                                                         capture_output=True, text=True).stderr)[1]) for at in (1, 4)]
+    b.call("POST", "/ctl", {"cmd": "night", "value": False})
+    quiet, bang = loud()
+    b.call("POST", "/ctl", {"cmd": "night"})
+    quiet2, bang2 = loud()
+    assert b.call("GET", "/status")[1]["night"] and quiet2 > quiet + 4 and bang2 < bang + 1, (quiet, quiet2, bang, bang2)
+    b.sent.clear(), b.conn.shutdown(socket.SHUT_RDWR)                           # mpv starts again
+    until(lambda: af() and "acompressor" in af()[-1])
+    assert json.load(open(f"{b.base.STATE}/session.json"))["night"]
+    print(f"sleep: night sound lifts a whisper by {quiet2 - quiet:.0f} dB and an explosion by {bang2 - bang:.0f}")
+
     cec.active, z.idle = True, 5                                                # black, and nobody there
     z.quiet = time.time()
     until(lambda: z.view()["last"], 4)

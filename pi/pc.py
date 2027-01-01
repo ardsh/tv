@@ -303,12 +303,12 @@ def main():
     box.mpv_sock = f"{RUN}/not-yet"                                  # connects once everything below is in place
     tvd.assemble(cfg, tv=False)
     p = box.player
-    tv_volume, last = p.volume, p.session.get("key") or p.session.get("last")
+    tv_volume, tv_night, last = p.volume, p.night, p.session.get("key") or p.session.get("last")
 
     def keep_for_the_pi():
         """On the stick nothing is ever playing here, and the volume is the TV's."""
-        write_json("session.json", {"state": "stopped", "last": p.session.get("key") or p.session.get("last"), "volume": tv_volume})
-    p._save_session = keep_for_the_pi
+        write_json("session.json", {"state": "stopped", "last": p.session.get("key") or p.session.get("last"), "volume": tv_volume, "night": tv_night})
+    p._save_session, p.night = keep_for_the_pi, False
     p.session, p.volume = {"state": "stopped", "last": last}, back["volume"] if back else 100
     places_to(p)
     film = back and back["film"]

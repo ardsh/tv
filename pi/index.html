@@ -462,6 +462,7 @@ async function playerSheet() {
       ${s.queue?.length ? `<button data-c="next">Next ⏭</button>` : ""}
       <button data-c="stop">■ Stop</button>
     </div>
+    <div class="chips" style="margin-top:2px"><button data-c="night" class="${status.night ? "on" : ""}" aria-pressed="${!!status.night}">🤫 Night sound${status.night ? " is on" : ": quiet voices louder"}</button></div>
     <div class="lbl">Subtitles</div>
     <div class="chips"><button data-sid="no" class="${subOff ? "on" : ""}">Off</button>
       ${subs.map((t) => `<button data-sid="${t.id}" class="${t.selected ? "on" : ""}">${esc(langName(t.lang))}${t.title && !t.title.startsWith(langName(t.lang)) && !/^[\w.-]{20,}$/.test(t.title) ? " · " + esc(t.title.slice(0, 24)) : ""}${t.forced ? " · forced" : ""}${t.external ? " · added" : ""}</button>`).join("")}
@@ -498,7 +499,7 @@ $("#sheet").addEventListener("click", async (e) => {
     return;
   }
   if (b.dataset.c === "stop") return closeSheet();
-  if (b.dataset.c === "pause" || b.dataset.c === "next") setTimeout(() => playerOpen && playerSheet(), 400);
+  if (["pause", "next", "night"].includes(b.dataset.c)) setTimeout(() => playerOpen && playerSheet(), 400);
 });
 
 // What it searched for is shown and can be corrected: a wrong match (another episode,
