@@ -170,6 +170,9 @@ journalctl -u tvd -u mpv -n 50
   and mpv only when an mpv file changed *and* nothing is playing or paused.
   Before one that touches downloads or the screen's size: `python3 pi/test_tvd.py` on the laptop (the real tvd against a
   torrent on loopback and a stand-in mpv, ~1 min).
+- Space: 1 GB stays free; running downloads' rest counts as taken (`Fetcher.no_room`); a magnet or season that turns out too big is paused with
+  `short` (the reason) in `/fetches`. Free up space (phone: tap "GB free"; TV: Settings): `files.spare` / `free_up`, `GET|POST /spare`. Deleting a
+  watched item keeps its mark and subtitles, and always subtitles with a name (`film_gone`).
 - "Shut down when downloads finish" (phone ⏻ sheet, `POST /power {action:"after-downloads", on}`,
   `AutoOff` in tvd): waits for every download, for playback (a pause counts for 20 min),
   then a 60 s warning on the TV; any remote key cancels. State in `/status` `auto_off`.

@@ -3,8 +3,8 @@
 torrents seeded on loopback, a stand-in mpv and a stand-in TV. Needs libtorrent, ffmpeg, mpv and zbar; ~1 min, nothing
 leaves the machine.
 
-  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|subs|web]     all at once by default"""
-import gzip, http.client, importlib, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, warnings
+  python3 pi/test_tvd.py [black|downloads|lan|priority|screen|setup|space|subs|web]     all at once by default"""
+import gzip, http.client, importlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, types, urllib.error, urllib.request, warnings
 from ipaddress import ip_network
 from urllib.parse import quote, unquote
 from xml.etree import ElementTree
@@ -288,6 +288,93 @@ def check_downloads(b):
     reader.join(10)
     assert not reader.is_alive() and pause(True)[0] == 400
     print("finished: in the library, nothing left to pause")
+
+
+def check_space(b):
+    """A stick with 60 MB to spare and films of 48 MB: what fits, what waits, and what goes when it's watched."""
+    MB, fetch, lib = 1 << 20, b.base.FETCH, b.base.LIB
+    used = lambda: sum(os.stat(os.path.join(d, f)).st_blocks * 512 for d, _, fs in os.walk(fetch) for f in fs)
+    extra = [0]                                                                 # what something else put on it
+    shutil.disk_usage = lambda path: types.SimpleNamespace(free=b.fetcher.RESERVE + 60 * MB - used() - extra[0], total=1 << 37)
+    other = b.seed("Other.2020", 48)
+    source = lambda h, size=None, **more: b.call("POST", "/fetch", {"source": {"kind": "torrent", "hash": h, "release": "Film 2020", "file_index": 0, "size": size},
+                                                                    "identity": {"id": "tt1", "type": "movie", "name": "Loop", "year": 2020}, **more})
+    assert source(b.hash, 99 * MB)[0] == 400, "it alone is too big"
+    assert source(b.hash, 48 * MB)[0] == 200
+    code, r = source(other, 48 * MB)
+    assert code == 400 and "Not enough space: needs 50 MB" in r["error"] and "for downloads that are running" in r["error"], r
+    b.meet()
+    until(lambda: b.row()["progress"] > 0)
+    assert 20 * MB < b.call("GET", "/status")[1]["disk"]["coming"] < 48 * MB
+    assert b.call("POST", "/fetch", {"magnet": f"magnet:?xt=urn:btih:{other}", "keep": False})[0] == 200, "how big a magnet is, nobody knows yet"
+    b.meet(other)
+    until(lambda: b.row(other)["short"])
+    assert b.row(other)["paused"] and b.got(other) == 0 and b.call("POST", f"/fetch/{other}/pause", {"paused": False})[0] == 400
+    b.menu.downloads_page()
+    assert any(i["right"].startswith("no space") for i in b.menu.stack[-1].items)
+    b.seeder.apply_settings({"upload_rate_limit": 0})
+    until(lambda: os.path.exists(f"{lib}/{FILM[5:]}"), 60)
+    until(lambda: b.box.fetcher.records[b.hash]["state"] == "done")
+    print("space: two films that fit one by one don't start together; a magnet waits once its size is known")
+
+    eps = [f"Shows/Ex/Season 1/Ex S01E0{n}.mkv" for n in (1, 2, 3)]
+    half = "Movies/Half (2021).mkv"
+    for rel in (*eps, half):
+        os.makedirs(os.path.dirname(f"{lib}/{rel}"), exist_ok=True)
+        with open(f"{lib}/{rel}", "wb") as f:
+            f.write(b"x" * 1000)
+    b.base.write_json("library-ids.json", {"Shows/Ex": "tt9", FILM: "tt1", "file:" + half: None})
+    b.box.catalog.meta = lambda tid, kind=None: {"id": tid, "type": "series", "name": "Ex", "videos": [{"season": 1, "episode": n} for n in (1, 2, 3)]}
+    for key in (FILM, "file:" + half):
+        os.makedirs(b.subs.subs_dir(key))
+        for name in ("sqi-7", "sqi-natural"):
+            open(f"{b.subs.subs_dir(key)}/{name}.srt", "w").close()
+    here = lambda key: sorted(os.path.basename(f) for f in b.subs.subs_for(key))
+    for key in (FILM, f"file:{eps[0]}", f"file:{eps[1]}"):
+        b.player.set_watched(key, True)
+    b.player.marks["file:" + half] = {"position": 900.0, "duration": 5400.0, "updatedAt": "2026-01-01T00:00:00+00:00"}
+    spare = lambda: {g["name"]: g for g in b.call("GET", "/spare")[1]}
+    b.player.session.update(state="paused", key=FILM)
+    assert list(spare()) == ["Ex · Season 1"], "what's on, and what's half watched, is not for the bin"
+    b.player.session.update(state="stopped", key=None)
+    assert list(spare()) == ["Loop (2020)", "Ex · Season 1"] and spare()["Ex · Season 1"]["why"] == "2 watched episodes"
+
+    b.menu.space_page()                                                         # with the remote: the show stays, the film goes
+    row = lambda text: next(i for i in b.menu.stack[-1].items if text in i["label"])
+    row("Ex")["action"]()
+    assert row("Ex")["label"][0] == "○" and row("Loop")["label"][0] == "●" and "50 MB" in row("Delete")["label"], b.menu.stack[-1].items
+    row("Delete")["action"](), row("Yes")["action"]()
+    assert not os.path.exists(f"{lib}/{FILM[5:]}") and used() < MB and os.path.exists(f"{lib}/{eps[0]}")
+    assert b.player.marks[FILM]["finished"] and here(FILM) == ["sqi-7.srt", "sqi-natural.srt"], "watched: what we know of it stays"
+    assert b.call("POST", "/spare", {"keys": [f"file:{e}" for e in eps] + ["file:" + half]})[1]["deleted"] == 2, "only what's on the list"
+    assert os.path.exists(f"{lib}/{eps[2]}") and os.path.exists(f"{lib}/{half}")
+    now = b.call("GET", "/status")[1]["continue"]
+    assert [(c["key"], c.get("next")) for c in now if "Ex" in c["key"]] == [(f"file:{eps[2]}", True)], "the show goes on after the deleted ones"
+    t = b.call("GET", "/title/tt9")[1]["episodes"]
+    assert [(bool(e["local"]), bool(e["seen"])) for e in t] == [(False, True), (False, True), (True, False)], t
+    b.call("DELETE", "/item/" + quote("file:" + half))
+    assert "file:" + half not in b.player.marks and here("file:" + half) == ["sqi-natural.srt"], "subtitles made by hand stay"
+    print("space: watched films go, with the remote and the phone; the marks, the show's next episode and the subtitles stay")
+
+    assert b.call("POST", f"/fetch/{other}/pause", {"paused": False})[0] == 200 and not b.row(other)["short"], "there's room now"
+    b.meet(other)
+    until(lambda: b.row(other)["progress"] > 0)
+    extra[0] = b.fetcher.RESERVE
+    until(lambda: "full" in (b.row(other)["short"] or ""))                       # not one byte more: the system needs the rest
+    extra[0] = 0
+    b.call("POST", f"/fetch/{other}/pause", {"paused": False}), b.meet(other)
+    until(lambda: b.row(other)["state"] == "done", 60)
+    assert not spare(), "played only, and new"
+    rec, key = b.box.fetcher.records[other], b.row(other)["key"]
+    b.cfg["stream_keep_hours"] = 0
+    b.player.marks[key] = {"finished": True, "updatedAt": "2026-01-01T00:00:00+00:00"}       # seen long ago, and here again
+    time.sleep(3)
+    assert b.row(other), "it went before it was watched"
+    b.player.marks.pop(key), rec.update(addedAt="2026-01-01T00:00:00+00:00")
+    assert [(g["why"], g["tick"]) for g in spare().values()] == [("never played", False)]
+    b.player.set_watched(key, True)
+    until(lambda: not b.row(other))
+    print("space: a full stick stops a download; what was only played goes after it's watched, and is offered when it's left")
 
 
 def check_priority(b):
@@ -766,8 +853,8 @@ def check_lan(b):
         pc.wait(10)
 
 
-CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen}
-SIZE_MB = {"priority": 300}
+CHECKS = {"web": check_web, "lan": check_lan, "setup": check_setup, "black": check_black, "subs": check_subs, "downloads": check_downloads, "priority": check_priority, "screen": check_screen, "space": check_space}
+SIZE_MB = {"priority": 300, "space": 48}
 
 if __name__ == "__main__":
     if not sys.argv[1:]:
@@ -785,6 +872,5 @@ if __name__ == "__main__":
         sys.stdout.flush()
         root = os.environ.get("TV_ROOT", "")
         if "tvtest-" in root:
-            import shutil
             shutil.rmtree(root, ignore_errors=True)
         os._exit(code)

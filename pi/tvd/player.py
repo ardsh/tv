@@ -11,7 +11,7 @@ from .links import (
     SNIFF_CAP_MB
 )
 from .library import following_episodes, item_name, library_groups, locate, playlist, resolve, show_dir
-from .subs import find_subs, here, install_sub, preferred_first, sub_file_lang, subs_for
+from .subs import find_subs, given_name, here, install_sub, preferred_first, sub_file_lang, subs_for
 from .sound import sink_volume
 
 
@@ -329,6 +329,9 @@ class Player:
         files = sorted(subs_for(key), key=os.path.getmtime)
         langs = box.catalog.cfg.get("subtitle_langs", ["eng"]) if box.catalog else ["eng"]
         want_file, want_lang = None, None
+        if isinstance(pick, dict) and not (os.path.exists(here(pick["file"])) if pick.get("file") else
+                                           any(t.get("ff-index") == pick.get("ff") for t in tracks)):
+            pick, inherited = None, mark               # watched, deleted, and here again without it: the same language
         if isinstance(pick, dict) and pick.get("file"):
             want_file = here(pick["file"])
         elif pick is None and inherited:
@@ -355,8 +358,7 @@ class Player:
     @staticmethod
     def sub_title(path):
         lang = sub_file_lang(path)
-        name = os.path.splitext(os.path.basename(path))[0][len(lang) + 1:]   # an id, or a name a person gave it
-        return name if re.search("[a-z]", name) else f"{LANG_NAMES.get(lang, lang)} (downloaded)"
+        return given_name(path) or f"{LANG_NAMES.get(lang, lang)} (downloaded)"
 
     def _attach_subs(self, key):
         """On every file load: what pick_subs says; with nothing in the preferred language the best match is downloaded
@@ -786,7 +788,7 @@ class Player:
             "session": s,
             "fetches": box.fetcher.status() if box.fetcher else [],
             "continue": self.continue_list(),
-            "disk": {"free": du.free, "total": du.total},
+            "disk": {"free": du.free, "total": du.total, "coming": box.fetcher.coming() if box.fetcher else 0},
             "auto_off": box.auto_off.view() if box.auto_off else {"armed": False},
             "moves": box.mover.view() if box.mover else [],
             "health": health(self.mpv.connected.is_set() or bool(box.apps and box.apps.active), self.cec),

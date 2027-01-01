@@ -1,10 +1,24 @@
 """Deleting and moving films."""
 import hashlib, os, shutil, subprocess, threading, time
+from datetime import datetime, timedelta, timezone
 
 from .base import _fsync_dir, box, DISKS, event, HERE, LIB, now
 from .disks import DISK, disk_of
-from .library import item_name, resolve
-from .subs import subs_dir
+from .library import item_name, library_groups, resolve
+from .subs import given_name, subs_dir, subs_for
+
+
+def film_gone(p, key):
+    """A film's file is deleted. Watched: that stays known, and its subtitles stay. Else its place goes, and the
+    downloaded subtitles; those a person made stay always."""
+    if (p.marks.get(key) or {}).get("finished"):
+        return
+    p.forget(key)
+    for f in subs_for(key):
+        if not given_name(f):
+            os.unlink(f)
+    if os.path.isdir(subs_dir(key)) and not subs_for(key):
+        os.rmdir(subs_dir(key))
 
 
 def delete_item(p, key, why="request"):
@@ -25,12 +39,54 @@ def delete_item(p, key, why="request"):
             parent = os.path.dirname(parent)
     except OSError:
         pass
-    p.forget(key)
-    shutil.rmtree(subs_dir(key), ignore_errors=True)
+    film_gone(p, key)
     if disk:
         DISK.changed(disk, remove=key)
     event("item.deleted", key=key, path=os.path.relpath(path, top), disk=disk, why=why)
     return {"ok": True, "deleted": key}
+
+
+LEFT_ALONE = timedelta(days=2)          # something played, not downloaded, and then not touched for this long
+
+
+def spare(p):
+    """What can go from the Pi without a loss, the watched first: [{name, why, keys, size, tick}]. tick: nobody misses it.
+    Not what's on, nor an episode of a season that still downloads (its bytes stay until that is whole)."""
+    f, out = box.fetcher, []
+    on = {p.playing_afar(), p.session.get("key") if p.session.get("state") in ("playing", "paused") else None}
+
+    def can_go(i):
+        v = f.by_key(i["key"]) if f else None
+        return not disk_of(i["key"]) and not i.get("fetching") and i["key"] not in on and (i["mark"] or {}).get("finished") \
+            and not (v and f.records[v["hash"]]["state"] == "fetching")
+    shows, films = library_groups(p.marks)
+    for sh in shows:
+        for season in sorted({e["season"] for e in sh["episodes"]}):
+            eps = [e for e in sh["episodes"] if e["season"] == season and can_go(e)]
+            if eps:
+                out.append({"name": f"{sh['name']} · Season {season}", "why": f"{len(eps)} watched episode{'s' if len(eps) > 1 else ''}",
+                            "keys": [e["key"] for e in eps], "size": sum(e["size"] for e in eps), "tick": True})
+    out += [{"name": i["name"], "why": "watched", "keys": [i["key"]], "size": i["size"], "tick": True} for i in films if can_go(i)]
+    out.sort(key=lambda g: -g["size"])
+    since = (datetime.now(timezone.utc) - LEFT_ALONE).isoformat(timespec="seconds")
+    for rec in list(f.records.values()) if f else []:
+        for v in f.wanted(rec) if not rec.get("keep") and rec.get("state") != "fetching" else []:
+            key = f"file:{v['dest']}"
+            m = p.marks.get(key) or {}
+            last = max(m.get("updatedAt") or "", rec.get("addedAt") or "")
+            if key not in on and last < since:
+                out.append({"name": item_name(key), "why": f"played, not downloaded; last on {last[:10]}" if m else "never played", "keys": [key],
+                            "size": v.get("size") or 0, "tick": bool(m.get("finished"))})
+    return out
+
+
+def free_up(p, keys, why="request"):
+    """Delete these, as far as they can still go without a loss."""
+    sizes = {k: g["size"] / len(g["keys"]) for g in spare(p) for k in g["keys"]}
+    gone = [k for k in keys if k in sizes]
+    for k in gone:
+        delete_item(p, k, why=f"{why}: free up space")
+    return {"ok": True, "deleted": len(gone), "freed": round(sum(sizes[k] for k in gone))}
 
 
 def eject_drive(p, name):

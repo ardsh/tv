@@ -6,9 +6,9 @@ from urllib.parse import quote
 import libtorrent as lt                 # in Arch's libtorrent-rasterbar; main starts without this module if it's missing
 
 from .base import box, event, FETCH, LIB, now, read_json, ROOT, STATE, write_durable, write_json
-from .text import clean, EPISODE_RE, pretty_name, VIDEO_EXT
+from .text import clean, EPISODE_RE, fmt_size, pretty_name, VIDEO_EXT
 from .library import prune_dirs
-from .subs import subs_dir
+from .files import film_gone
 
 
 PLAYABLE_FRACTION = 0.05  # a fetch plays once this much of its start is contiguous...
@@ -27,6 +27,7 @@ TRACKERS = ["udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.co
             "udp://tracker.qu.ax:6969/announce", "udp://retracker01-msk-virt.corbina.net:80/announce"]
 
 
+RESERVE = 1 << 30                       # so much of the stick stays free: the system and the state files need it
 STALL_AFTER = 10 * 60                   # seconds of next to no progress before a fetch counts as stuck
 
 
@@ -184,6 +185,38 @@ class Fetcher:
     def file_path(self, v):
         return os.path.join(FETCH, v["hash"], v["file"])
 
+    # -- room on the stick: what the running downloads still need is spoken for
+
+    def needs(self, rec):
+        if rec.get("state") != "fetching":
+            return 0
+        if not rec.get("piece_length"):        # its files aren't known yet: what the source said
+            return rec.get("expect") or 0
+        here = self.livedata.get(rec["hash"], {}).get("files") or {}
+        return sum(int((f.get("size") or 0) * (1 - (here.get(f["index"], {}).get("progress") or 0))) for f in self.wanted(rec) if not f.get("done"))
+
+    def coming(self, but=None):
+        return sum(self.needs(r) for h, r in list(self.records.items()) if h != but and not r.get("paused"))
+
+    def no_room(self, need, but=None):
+        """Why a download of this many bytes can't run next to the others; None if it can."""
+        free, coming = shutil.disk_usage(ROOT).free, self.coming(but)
+        if free - coming - need < RESERVE:
+            return f"Not enough space: {f'needs {fmt_size(need)}, ' if need else ''}{fmt_size(free) or 'nothing'} free" \
+                + (f", {fmt_size(coming)} of it for downloads that are running" if coming else "")
+
+    def _check_room(self, rec):
+        """Its real size is known now (a pasted magnet says none before), or it got more episodes: wait if it doesn't fit."""
+        if rec.get("state") == "fetching" and not rec.get("paused") and (no := self.no_room(self.needs(rec), rec["hash"])):
+            self._out_of_room(rec, no)
+
+    def _out_of_room(self, rec, no):
+        self.pause(rec["hash"], True, no)
+        rec["short"] = no
+        self._save()
+        if box.player:
+            box.player.say(f"Download paused: {rec.get('name') or ''}\n{no}", 8000)
+
     # -- verbs
 
     def grab(self, src, ident, why, keep=True, play=False, wake=True):
@@ -200,13 +233,12 @@ class Fetcher:
             if rec and rec.get("state") in ("fetching", "seeding", "done"):
                 return self._extend(rec, src, ident, idx, pack, keep, play, wake, why)
             need = (src.get("size") or 0) * (src.get("episodes") or 1)
-            free = shutil.disk_usage(ROOT).free
-            if need and free - need < 1 << 30:
-                raise ValueError(f"not enough space: needs {need >> 20} MB, {free >> 20} MB free")
+            if no := self.no_room(need):
+                raise ValueError(no)
             files = [] if pack else [{"index": idx, "dest": dest_for(ident, src.get("file") or src.get("release")),
                                       "size": src.get("size"), "done": False, "linked": False}]
             rec = {"hash": h, "identity": ident, "name": src.get("release"), "trackers": src.get("trackers") or [],
-                   "keep": bool(keep), "why": why, "addedAt": now(), "state": "fetching", "files": files}
+                   "keep": bool(keep), "why": why, "addedAt": now(), "state": "fetching", "files": files, "expect": need}
             if pack:
                 rec["pack"] = {"season": int(ident["season"])}
             if play:
@@ -249,6 +281,7 @@ class Fetcher:
         if play:
             rec["autoplay"] = {"key": key, "wake": wake, "why": why}
         self._save()
+        self._check_room(rec)
         return {"ok": True, "hash": h, "key": key, "existing": True}
 
     def _to_season(self, rec, season, why):
@@ -367,6 +400,7 @@ class Fetcher:
         self._save_resume(h)                   # restarts never re-ask the swarm for metadata
         event("fetch.metadata", hash=h, files=len(rec["files"]),
               size=sum(f.get("size") or 0 for f in rec["files"]), pack=bool(rec.get("pack")))
+        self._check_room(rec)
 
     def _prioritize(self, rec, handle):
         n = handle.torrent_file().num_files()
@@ -428,7 +462,10 @@ class Fetcher:
         if not handle or not v.get("piece_length"):
             return
         if self.records[v["hash"]].get("paused") and box.player and box.player.mpv.get("paused-for-cache"):
-            self.pause(v["hash"], False, "the film on the TV caught up with it")   # else it freezes there
+            try:
+                self.pause(v["hash"], False, "the film on the TV caught up with it")   # else it freezes there
+            except ValueError:
+                pass                           # no room for the rest
         last = self._piece_range(v)[1]
         p = (v["offset"] + pos) // v["piece_length"]
         for i in range(6):
@@ -468,7 +505,10 @@ class Fetcher:
                 raise ValueError("that download has finished")
             if bool(rec.get("paused")) == on:
                 return {"ok": True, "hash": h, "paused": on, "noop": True}
+            if not on and (no := self.no_room(self.needs(rec), h)):
+                raise ValueError(no)
             rec["paused"] = on
+            rec.pop("short", None)
             handle = self.handles.get(h)
             if handle:
                 handle.pause() if on else handle.resume()
@@ -517,10 +557,8 @@ class Fetcher:
                 d = os.path.realpath(f"{FETCH}/{h}")
                 if d.startswith(os.path.realpath(FETCH) + os.sep) and os.path.isdir(d):
                     shutil.rmtree(d)
-                for key in keys:
-                    if p:
-                        p.forget(key)
-                    shutil.rmtree(subs_dir(key), ignore_errors=True)
+                for key in keys if p else []:
+                    film_gone(p, key)
             try:
                 os.unlink(f"{STATE}/resume/{h}.fastresume")
             except FileNotFoundError:
@@ -596,8 +634,7 @@ class Fetcher:
                 except FileNotFoundError:
                     pass
             if p:
-                p.forget(key)
-            shutil.rmtree(subs_dir(key), ignore_errors=True)
+                film_gone(p, key)
             self._save()
         event("item.deleted", key=key, hash=rec["hash"], why=why)
         return {"ok": True, "deleted": key}
@@ -718,6 +755,7 @@ class Fetcher:
         p = box.player
         playing = p.session.get("key") if p and p.session.get("state") in ("playing", "paused") else p and p.playing_afar()
         first = self._goes_first(playing) if p else None
+        full = shutil.disk_usage(ROOT).free < RESERVE // 2       # something else filled the stick
         for h, handle in list(self.handles.items()):
             rec = self.records.get(h)
             if not rec:
@@ -737,6 +775,8 @@ class Fetcher:
                 d["moving_at"] = time.time()     # anything near-dead for STALL_AFTER counts as stuck
             if not rec.get("piece_length"):
                 continue
+            if full and rec.get("state") == "fetching" and not rec.get("paused"):
+                self._out_of_room(rec, "Not enough space: the stick is full")
             fp = handle.file_progress(lt.torrent_handle.piece_granularity)
             changed = False
             active = None                    # the file the buffer edge is chased for
@@ -790,7 +830,8 @@ class Fetcher:
             if rec.get("keep") or not p or not rec["files"]:
                 continue
             keys = [f"file:{f['dest']}" for f in self.wanted(rec)]
-            if all((p.marks.get(k) or {}).get("finished") for k in keys) and p.session.get("key") not in keys and p.playing_afar() not in keys:
+            watched = lambda m: m.get("finished") and m.get("updatedAt", "") > rec.get("addedAt", "")      # not on an earlier visit
+            if all(watched(p.marks.get(k) or {}) for k in keys) and p.session.get("key") not in keys and p.playing_afar() not in keys:
                 since = rec.setdefault("finishedWatchingAt", now())
                 if since <= (datetime.now(timezone.utc) - timedelta(hours=keep_h)).isoformat(timespec="seconds"):
                     self.remove(h, why=f"watched, play-only, {keep_h} h ago")
@@ -821,7 +862,7 @@ class Fetcher:
             held = bool(d.get("held")) and not paused and rec.get("state") == "fetching"
             rate = 0 if paused or held else d.get("rate") or 0
             row = {"hash": h, "key": f"file:{pick['dest']}" if pick and pick.get("dest") else None, "name": name,
-                   "release": rec.get("name"), "state": rec.get("state"), "paused": paused, "held": held, "keep": rec.get("keep"),
+                   "release": rec.get("name"), "state": rec.get("state"), "paused": paused, "short": rec.get("short"), "held": held, "keep": rec.get("keep"),
                    "pack": bool(rec.get("pack")), "progress": progress,
                    "buffer": round((lp.get("buffered") or 0) / pick["size"], 4) if pick and pick.get("size") else 0,
                    "playable": bool(lp.get("playable")), "rate": rate, "peers": d.get("peers", 0),

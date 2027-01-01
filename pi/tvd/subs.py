@@ -32,6 +32,12 @@ def sub_file_lang(path):
     return os.path.basename(path).split("-", 1)[0]
 
 
+def given_name(path):
+    """What a person called a subtitle file they made ("natural"); "" for a downloaded one, which has a number."""
+    name = os.path.splitext(os.path.basename(path))[0][len(sub_file_lang(path)) + 1:]
+    return name if re.search("[a-z]", name) else ""
+
+
 def preferred_first(files, langs):
     """The preferred languages in their order (English, unless config says otherwise), then the rest; the newest of each first."""
     place = lambda f: next((i for i, c in enumerate(langs) if same_lang(sub_file_lang(f), c)), len(langs))
@@ -45,8 +51,7 @@ def subs_beside(key, langs):
     files = preferred_first(subs_for(key), langs)
     for f in files:
         code = sub_file_lang(f)
-        given = os.path.splitext(os.path.basename(f))[0][len(code) + 1:]      # an id, or a name a person gave it
-        lang = LANG_NAMES.get(code, code) + (f" {given}" if re.search("[a-z]", given) else "")
+        lang = f"{LANG_NAMES.get(code, code)} {given_name(f)}".strip()
         names = (f"{stem}{tail}.srt" for tail in ("" if f == files[0] else f".{lang}", *(f".{lang} {n}" for n in range(2, 99))))
         out[next(n for n in names if n not in out)] = lang, f
     return [(name, lang, f) for name, (lang, f) in out.items()]

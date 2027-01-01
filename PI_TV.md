@@ -392,7 +392,7 @@ up one level, 5 closes it, and it closes itself after 3 minutes without a key. T
   refreshed in the background.
 - **Library**: downloads on top, then the Pi's films and shows, then each plug-in disk. ■ on a film or episode opens its options: play, start
   over, watched, skip, delete.
-- **Settings**: Wi-Fi with password entry or set up with a phone (section 20), sound, restart, shut down, and the state of the box.
+- **Settings**: Wi-Fi with password entry or set up with a phone (section 20), sound, free up space, restart, shut down, and the state of the box.
 - While something plays: **Episodes** (this season and all others, from the catalog), **Subtitles** (choice, timing, download, language) and **Audio**.
 
 On every on-screen keyboard: ⏪ deletes, ⏩ is a space, ■ clears, ▶ is Done, and Back always leaves.
@@ -423,7 +423,7 @@ has this version (`ETag`). Films go from the file to the network inside the kern
 - **Library**: shows with the next episode, films, each plug-in disk, albums.
 - **A title**: episodes with pictures and ✓ for watched, a button that continues, sources to pick.
 - **The player**: on every page as a small bar, with the volume in it: two buttons and a slider. A tap opens seek, subtitles, audio, timing, and *Boost*, which makes one film louder than 100 %. An app on the TV (YouTube) gets the volume alone.
-- **⏻**: restart, shut down, shut down when downloads finish. **🌐**: bookmarks of the Web app.
+- **⏻**: restart, shut down, shut down when downloads finish, free up space (also a tap on "GB free" at the top). **🌐**: bookmarks of the Web app.
 
 A title of which something is here is drawn at once from the library. The details of the catalog come from `state/meta/` and are refreshed
 behind the page when they are older than 6 hours. Only the first visit to a new title waits for the internet.
@@ -480,7 +480,15 @@ normally counts the confirmations of received data in that limit, which would ho
 
 **Restarts** cost seconds. libtorrent's own notes (`state/resume/`) are saved every few minutes and at the end, so nothing has to be checked again.
 
-**Delete means delete**: it ends the torrent, removes its data and the library name, and the space is free.
+**Room on the stick.** 1 GB always stays free. What running downloads still need is spoken for, so a new one starts only if it fits next to them (`Fetcher.no_room`).
+A pasted magnet says its size only after the first contact: it then waits, with the reason, if it does not fit. A download that waits for space goes on when a person says so and
+there is room. If something else fills the stick, every download stops at 0.5 GB. The list of sources shows the free space and marks what does not fit.
+
+**Delete means delete**: it ends the torrent, removes its data and the library name, and the space is free. Two things stay: of a watched item, that it was watched and its subtitles;
+of any item, subtitles that a person made. So a show goes on with the right episode, and its page shows ✓ for what was watched and deleted.
+
+**Free up space** (`files.spare`) lists what can go without a loss: watched films and episodes, and what was only played and then not touched for 2 days. Nothing that is on, nothing from
+plug-in disks. A person ticks and confirms; the watched ones are ticked already.
 
 ## 14. Playing and remembering
 
@@ -713,6 +721,7 @@ Ports 80 and 7676, JSON. There is no login (section 25). An error is JSON too: `
 | `GET /fetches` · `DELETE /fetch/<hash>` | list; delete |
 | `POST /fetch/<hash>/keep` · `/pause {paused}` · `/skip {episode, skip}` | keep; hold; leave an episode out |
 | `DELETE /item/<key>` | delete from the library |
+| `GET /spare` · `POST /spare {keys}` | what can go without a loss; delete these |
 | `POST /move {keys, disk}` · `DELETE /move/<id>` · `POST /disk/<label>/eject` | plug-in disks |
 | `GET /audio` · `POST /audio {output}` | sound outputs |
 | `GET /audio/volume` · `POST /audio/volume {step \| set \| mute}` | how loud; louder also ends a mute |
@@ -766,6 +775,7 @@ tv rm <key>                        delete
 | No known Wi-Fi | the Pi's own, for setting up or for the remote alone (section 20) |
 | TV off at the start | picture, sound and remote are found when it comes on |
 | TV off or unplugged | the film pauses within 7 s and keeps its place; nothing plays or goes on until the TV is there, and the page says why |
+| the stick gets full | downloads wait, with the reason; nothing else is deleted by itself |
 | a download without sharers | marked as stuck, another source offered |
 
 ## 25. Security
@@ -789,7 +799,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 
 **With the stick in a computer**, the same files can be copied to `opt/tv` on it.
 
-**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Eight parts run side by side, and each can run alone:
+**Test**: `python3 pi/test_tvd.py`, about 1 minute; it needs libtorrent, ffmpeg, mpv and zbar. It runs the *real* tvd against torrents on the same machine, a stand-in mpv and a stand-in TV. Nothing leaves the computer. Nine parts run side by side, and each can run alone:
 
 | Part | Proves |
 |---|---|
@@ -799,6 +809,7 @@ settings changed *and* nothing is on. The page and the command line are read at 
 | `priority` | the watched film goes first; the others go on later |
 | `screen` | the size follows the TV, the film comes back, the sound is found, no restart loop |
 | `setup` | without Wi-Fi the Pi's own comes on; a phone gives it another; a wrong password costs nothing; a known one comes back; the remote works without any |
+| `space` | downloads that do not fit together wait; a full stick stops them; watched films go, and what is known of them stays |
 | `subs` | damaged files are repaired; a bad file does not stop the others |
 | `web` | many requests on one connection, compression, parts of a film, live news, strangers and other websites kept out |
 

@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape, quoteattr
 from .apps import WEB_APP, web_edit, web_lists, web_now, web_open
 from .base import box, DISKS, event, HERE, LIB, live, read_json, STATE, write_json
 from .disks import DISK
-from .files import delete_item, eject_drive
+from .files import delete_item, eject_drive, free_up, spare
 from .library import following_episodes, item_name, library, library_groups, resolve
 from .links import ALBUM_V, album_files, albums, relay_fetch, relay_playlist, remember_album, undisguise
 from .network import OWN_NAME
@@ -474,6 +474,17 @@ def remove_fetch(rq, h):
 @route("DELETE", "/item/{key:rest}")
 def remove_item(rq, key):
     return delete_item(box.player, key, why="phone")
+
+
+@route("GET", "/spare")
+def spare_list(rq):
+    """What can go without a loss when space runs low."""
+    return spare(box.player)
+
+
+@route("POST", "/spare")
+def spare_delete(rq):
+    return free_up(box.player, rq.body["keys"], why="phone")
 
 
 @route("POST", "/move")

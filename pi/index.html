@@ -29,6 +29,7 @@
   #away p { color: var(--dim); font-size: 14px; }
   .pc .onpi { display: none; }              /* on a computer (pc.py): no TV remote, speakers, apps or box to shut down */
   h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  .health button { background: none; border: 0; padding: 8px 0; min-height: 0; font: inherit; color: inherit; text-decoration: underline dotted; }
   .health { font-size: 12px; color: var(--dim); flex: 1; text-align: right; }
   .health .bad { color: var(--bad); }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 22px 0 8px; font-weight: 600; }
@@ -170,6 +171,8 @@
   .sheet { position: fixed; inset: 0; height: 100dvh; background: #000a; display: grid; grid-template-columns: 100%; place-items: center; z-index: 9; }   /* the middle: a phone's own bars may cover the bottom */
   .sheet .panel { background: var(--card); width: min(100% - 24px, 640px); box-sizing: border-box; border: 1px solid var(--line); border-radius: 16px; padding: 0 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere;
     max-height: 80dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .pick { display: flex; align-items: center; gap: 12px; }
+  .pick input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
   .sheet .panel > .lbl { margin-bottom: 0; }
   .sheet .panel .t { font-weight: 600; position: sticky; top: 0; z-index: 1; background: var(--card); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0 6px; }
   .sheet .panel .t .x { min-height: 36px; padding: 4px 14px; font-size: 16px; }
@@ -236,6 +239,7 @@ const fmt = (t) => {
   const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
 };
+const gb = (n) => (n / 1e9).toFixed(n < 10e9 ? 1 : 0) + " GB";
 const SE = (s, e) => `S${s}E${String(e).padStart(2, "0")}`;
 const buzz = () => { try { navigator.vibrate?.(8); } catch {} };
 let status = null, statusAt = 0, dragging = false;
@@ -260,6 +264,9 @@ const store = {
     store.set(prefix + ":index", idx); store.set(prefix + ":" + key, value);
   },
 };
+// Space a new download can have: the Pi keeps 1 GB, and running downloads have theirs.
+const room = () => status ? status.disk.free - (status.disk.coming || 0) - 1.08e9 : Infinity;
+const freeText = () => status ? `${gb(status.disk.free)} free${status.disk.coming > 5e7 ? `, ${gb(status.disk.coming)} of it for downloads that are running` : ""}` : "";
 const ctl = (cmd, value) => { buzz(); return api("POST", "/ctl", {cmd, value}).then(refresh); };
 const playing = () => { const s = status?.session; return s?.key && s.state !== "stopped" ? s : null; };
 
@@ -667,16 +674,43 @@ function itemSheet(key, name) {
   };
 }
 
+// What can go without a loss: watched films and episodes, and what was played once without a download.
+async function spaceSheet() {
+  playerOpen = false;
+  const groups = await api("GET", "/spare");
+  if (!Array.isArray(groups)) return;
+  const el = openSheet(`${sheetHead("Free up space")}
+    <div class="meta" style="color:var(--dim);font-size:13px">${esc(freeText())}. What you delete here stays marked as watched, and its subtitles stay.</div>
+    ${groups.map((g, i) => `<label class="tile pick"><input type="checkbox" data-i="${i}" ${g.tick ? "checked" : ""}>
+      <span><b>${esc(g.name)}</b><div class="meta">${esc(g.why)} · ${gb(g.size)}</div></span></label>`).join("") || `<div class="idle">Nothing here is watched, so nothing can go without a loss.</div>`}
+    ${groups.length ? `<button data-a="free" class="danger"></button>` : ""}`);
+  const b = el.querySelector("[data-a=free]"), chosen = () => groups.filter((_, i) => el.querySelector(`[data-i="${i}"]`).checked);
+  const label = () => { const c = chosen(); delete b.dataset.sure; b.disabled = !c.length; b.textContent = c.length ? `Delete ${gb(c.reduce((n, g) => n + g.size, 0))}…` : "Nothing chosen"; };
+  if (!b) return;
+  label();
+  el.querySelectorAll("input").forEach((i) => (i.onchange = label));
+  b.onclick = async () => {
+    const keys = chosen().flatMap((g) => g.keys);
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `Yes, delete ${keys.length} video${keys.length > 1 ? "s" : ""} for good`; return; }
+    b.disabled = true; b.textContent = "Deleting…";
+    const r = await api("POST", "/spare", {keys});
+    closeSheet();
+    if (r.ok) toast(`${gb(r.freed)} freed`);
+    await refresh(); await loadLib(); rerender();
+  };
+}
+
 function powerSheet() {
   openSheet(`${sheetHead("TV box")}
       <div class="idle" style="font-size:13px" id="boxinfo"></div>
       ${status?.auto_off?.armed
         ? `<button data-a="afteroff">✕ Don't shut down after downloads</button>`
         : `<button data-a="afteron">Shut down when downloads finish</button>`}
+      <button data-space>Free up space…</button>
       <button data-a="reboot">Restart</button>
       <button data-a="off" class="danger">Shut down now…</button>`);
   const h = status?.health || {};
-  $("#boxinfo").textContent = [h.tempC != null && h.tempC + " °C", status && (status.disk.free / 1e9).toFixed(0) + " GB free",
+  $("#boxinfo").textContent = [h.tempC != null && h.tempC + " °C", freeText(),
     h.internet === false ? "no internet" : "online", h.cec ? "remote connected" : "remote not connected"].filter(Boolean).join(" · ");
   $("#sheet").onclick = async (e) => {
     const a = e.target.dataset.a;
@@ -786,6 +820,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-powersheet]")) return powerSheet();
   if (e.target.closest("[data-soundsheet]")) return soundSheet();
   if (e.target.closest("[data-websheet]")) return webSheet();
+  if (e.target.closest("[data-space]")) return spaceSheet();
   const dv = e.target.closest("button[data-dvol]");
   if (dv) { buzz(); return setVol({step: +dv.dataset.dvol}); }
   const b = e.target.closest("button[data-c]");
@@ -806,6 +841,7 @@ function renderDownloads() {
   $("#tab-home").innerHTML = `<b>⌂</b>Home${active ? `<span class="dot">↓${active}</span>` : ""}`;
   const html = !fs.length ? "" : `<h2>Downloads</h2><div class="list">${fs.map((f) => {
     const what = f.error ? `<span class="danger">${esc(f.error)}</span>`
+      : f.short ? `<span class="danger">${esc(f.short)}</span>`
       : f.paused ? `Paused · ${Math.round(f.progress * 100)}%`
       : f.held ? `${Math.round(f.progress * 100)}% · waiting: what you're watching goes first`
       : !f.metadata ? "Finding peers…"
@@ -841,7 +877,10 @@ function renderDownloads() {
       ${m.state === "copying" ? `<div class="bars"><i class="p" style="width:${pct}%"></i></div>` : ""}
       ${live ? `<div class="acts"><button data-movecancel="${m.id}">Cancel</button></div>` : ""}</div>`;
   }).join("")}</div>`;
-  const all = banner + html + moves;
+  const low = !status || room() > 4e9 ? "" : `<div class="tile" style="margin-top:12px;display:flex;align-items:center;gap:10px;border-color:var(--bad)">
+      <div style="flex:1;font-size:13px"><b>Space is low</b><div class="meta">${esc(freeText())}</div></div>
+      <button data-space style="min-height:38px;padding:4px 14px">Free up…</button></div>`;
+  const all = banner + low + html + moves;
   const el = $("#downloads");
   if (el.dataset.h !== all && !el.querySelector("[data-sure]")) { el.dataset.h = all; el.innerHTML = all; }
 }
@@ -1123,7 +1162,7 @@ function nextUp(eps) {
   const first = eps.find((e) => !e.mark?.finished);
   return first ? {...first, kind: "start"} : null;
 }
-const localEps = (t) => (t.episodes || []).filter((e) => e.local).map((e) => ({...e, key: e.local.key, mark: e.local.mark}));
+const localEps = (t) => (t.episodes || []).filter((e) => e.local || e.seen).map((e) => ({...e, key: e.local?.key, mark: e.local ? e.local.mark : e.seen}));
 function pickSeason(t) {
   const seasons = [...new Set((t.episodes || []).map((e) => e.season))];
   const saved = store.get("season:" + t.id);
@@ -1167,7 +1206,8 @@ async function showTitle(id, type) {
   }
   openPendingPacks();
 }
-function epStatus(l, released) {
+function epStatus(l, released, seen) {
+  if (!l && seen) return `<span class="ok">✓ watched</span>`;
   if (!l) {
     if (released && new Date(released) > new Date()) return `Airs ${new Date(released).toLocaleDateString(undefined, {month: "short", day: "numeric"})}`;
     return released ? new Date(released).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
@@ -1193,11 +1233,11 @@ function epRow(e, t) {
   const l = e.local, m = l?.mark;
   const future = !l && e.released && new Date(e.released) > new Date();
   const pct = m?.duration && !m.finished ? Math.min(100, m.position / m.duration * 100) : 0;
-  return `<div class="ep ${future ? "future" : ""} ${m?.finished ? "done" : ""} ${l?.skip ? "skipped" : ""}" data-s="${e.season}" data-e="${e.episode}" ${l ? `data-key="${esc(l.key)}"` : ""}>
+  return `<div class="ep ${future ? "future" : ""} ${m?.finished || !l && e.seen ? "done" : ""} ${l?.skip ? "skipped" : ""}" data-s="${e.season}" data-e="${e.episode}" ${l ? `data-key="${esc(l.key)}"` : ""}>
       <div class="th" style="${e.thumbnail ? `background-image:url('${esc(e.thumbnail)}')` : ""}">${e.thumbnail ? "" : "E" + e.episode}
         ${l && !l.skip ? `<span class="play">▶</span>` : ""}${pct > 1 ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="body"><div class="t">${e.episode}. ${esc(e.name || "Episode " + e.episode)}</div>
-        <div class="st">${epStatus(l, e.released)}</div></div>
+        <div class="st">${epStatus(l, e.released, e.seen)}</div></div>
       <div class="side">${l && !l.skip ? `${openLink(l.key)}<button data-watch="${esc(l.key)}" class="${m?.finished ? "on" : ""}" aria-label="Watched">✓</button>` : ""}
         ${future ? "" : `<button data-srcs aria-label="Sources">${l ? "⋯" : "⬇"}</button>`}</div>
     </div>
@@ -1219,7 +1259,7 @@ function renderTitle() {
     <button class="back" data-back>← Back</button>
     <div class="hero" style="--hero:url('${esc(t.background || t.poster || "")}')">
       <h3>${esc(t.name)}</h3>
-      <div class="y">${[t.year, t.runtime, t.rating && "★ " + t.rating, (t.genres || []).slice(0, 3).join(", ")].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="y">${[t.year, t.runtime, t.rating && "★ " + t.rating, (t.genres || []).slice(0, 3).join(", "), !t.local && t.seen && "✓ watched"].filter(Boolean).map(esc).join(" · ")}</div>
     </div>
     ${t.type === "series" ? bigPlay(nextUp(localEps(t))) : ""}
     ${t.type !== "series" && t.local ? `<div class="row2">
@@ -1320,7 +1360,7 @@ $("#title").onclick = async (e) => {
       toast(x.pack ? (playNow ? "Season downloading — the first episode plays at ~5 %" : "Season downloading into the library")
         : playNow ? "Starting — plays on the TV at ~5 %" : "Downloading into the library");
       location.hash = "";
-    } else { go.disabled = false; go.textContent = label; }
+    } else { go.disabled = false; go.textContent = label; if (/^Not enough space/.test(r.error)) spaceSheet(); }
     return;
   }
   const ep = e.target.closest(".ep");
@@ -1338,10 +1378,12 @@ const WARN = new Set(["DV", "cam", "foreign", "2160p", "AV1", "remux"]);
 function renderSrcs(box, srcs, limit) {
   box._srcs = srcs;
   if (!srcs.length) return (box.innerHTML = `<div class="idle" style="padding:8px 0">No sources found.</div>`);
-  box.innerHTML = `<div class="list" style="margin:8px 0 14px">${srcs.slice(0, limit).map((x, i) => `
+  const size = (x) => x.size * (x.pack && x.episodes || 1);
+  box.innerHTML = `<div class="idle" style="padding:8px 0 0;font-size:13px">${esc(freeText())} <button class="back" style="padding:0 0 0 6px;text-decoration:underline" data-space>Free up space…</button></div>
+    <div class="list" style="margin:8px 0 14px">${srcs.slice(0, limit).map((x, i) => `
     <div class="src" data-i="${i}">
       <div class="tags">${x.tags.map((t) => `<span class="${WARN.has(t) ? "warn" : ""}">${esc(t)}</span>`).join("")}
-        ${x.size ? `<span>${x.pack && x.episodes > 1 ? "≈ " + (x.size * x.episodes / 1e9).toFixed(0) + " GB · " + x.episodes + " eps" : (x.size / 1e9).toFixed(1) + " GB"}</span>` : ""}${x.seeders != null ? `<span>👤 ${x.seeders}</span>` : ""}</div>
+        ${x.size ? `<span>${x.pack && x.episodes > 1 ? "≈ " + (x.size * x.episodes / 1e9).toFixed(0) + " GB · " + x.episodes + " eps" : (x.size / 1e9).toFixed(1) + " GB"}</span>` : ""}${x.kind !== "url" && size(x) > room() ? `<span class="warn">no space for it</span>` : ""}${x.seeders != null ? `<span>👤 ${x.seeders}</span>` : ""}</div>
       <div class="rel">${esc(x.release)}${x.file && x.file !== x.release ? " · " + esc(x.file) : ""}</div>
       <div class="acts">${x.pack
         ? `<button class="primary" data-go="play">▶ Play E1 + get season</button><button data-go="keep">⬇ Download season</button>`
@@ -1585,7 +1627,7 @@ function show(now) {
     h.mpv ? "" : `<span class="bad">player down</span>`,
     h.internet === false ? `<span class="bad">no internet</span>` : "",
     h.cec || status.pc ? "" : `<span class="bad">remote ✗</span>`,
-    (status.disk.free / 1e9).toFixed(0) + " GB free",
+    `<button data-space>${gb(status.disk.free)} free</button>`,
   ].filter(Boolean).join(" · ");
   renderMini();
   renderDownloads();

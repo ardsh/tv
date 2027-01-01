@@ -171,11 +171,20 @@ def library_groups(marks):
                                    "size": i["size"], "fetching": i.get("fetching"), "mark": m})
         else:
             films.append({**i, "mark": m})
+    gone = {}                          # watched and deleted: the show still goes on after them
+    for key, m in marks.items():
+        sh = shows.get(show_dir(key)) if m.get("finished") else None
+        ep = sh and EPISODE_RE.search(os.path.basename(key))
+        at = sh and {"key": key, "season": int(ep[1]), "episode": int(ep[2]), "mark": m}
+        if sh and not any((e["season"], e["episode"]) == (at["season"], at["episode"]) for e in sh["episodes"]):
+            gone.setdefault(sh["dir"], []).append(at)
     for sh in shows.values():
-        sh["episodes"].sort(key=lambda e: (e["season"], e["episode"]))
-        sh["next"] = next_up(sh["episodes"])
+        order = lambda e: (e["season"], e["episode"])
+        sh["episodes"].sort(key=order)
+        every = sorted(sh["episodes"] + gone.get(sh["dir"], []), key=order)
+        sh["next"] = next_up(every)
         sh["unwatched"] = sum(1 for e in sh["episodes"] if not (e["mark"] or {}).get("finished"))
-        sh["updatedAt"] = max(((e["mark"] or {}).get("updatedAt") or "") for e in sh["episodes"])
+        sh["updatedAt"] = max(((e["mark"] or {}).get("updatedAt") or "") for e in every)
     return list(shows.values()), films
 
 

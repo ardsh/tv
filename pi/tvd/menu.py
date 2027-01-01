@@ -9,7 +9,7 @@ from .disks import disk_of
 from .library import item_name, library_groups, playlist, show_dir
 from .titles import lib_id
 from .subs import find_subs, install_sub
-from .files import delete_item
+from .files import delete_item, free_up, spare
 from .sound import audio_outputs, bluetooth_devices, bt_connect, set_output, sink_volume
 from .posters import cached_shelves, fetch_shelves, poster_file, POSTER_H, POSTER_Q, POSTER_W, SHELF_FRESH
 
@@ -610,19 +610,48 @@ class TvMenu:
         """Wi-Fi, Sound, Restart, Shut down, with the box's vitals as the note (the TV box
         page held only Restart and Shut down; folded in 2026-10-23)."""
         h = health(self.player.mpv.connected.is_set(), self.cec)
-        st = os.statvfs(ROOT)
         net = read_json("net.json", {})
         note = "\n".join([
             f"Internet: {'yes' if NET.get('ok') else 'no'}   ·   phone remote: {NET.get('addr') or '—'}",
-            f"Temperature {h.get('tempC')} °C   ·   free space {fmt_size(st.f_bavail * st.f_frsize)}",
+            f"Temperature {h.get('tempC')} °C   ·   {self._free()}",
         ])
         self.push(Screen("Settings", [
             item("Wi-Fi", self.wifi_page, right=net.get("wifi") or ""),
             item("Sound", self.sound_page),
+            item("Free up space", self.space_page, right="what you have watched"),
             item("Restart", lambda: self.confirm("Restart the TV box?", "Restart", lambda: power("reboot"))),
             item("Shut down", lambda: self.confirm("Shut down the TV box?", "Shut down", lambda: power("off"),
                                                    note="To turn it back on, press the button on the Pi")),
         ], note=note))
+
+    def space_page(self, chosen=None, sel=0):
+        """What can go without a loss. OK takes a line out of the choice or back in; the first line deletes the chosen ones."""
+        groups = spare(self.player)
+        chosen = {g["name"] for g in groups if g["tick"]} if chosen is None else chosen
+        pick = [g for g in groups if g["name"] in chosen]
+
+        def toggle(g):
+            at = self.stack.pop().sel
+            self.space_page(chosen ^ {g["name"]}, at)
+
+        def delete():
+            r = free_up(self.player, [k for g in pick for k in g["keys"]], why="remote menu")
+            self.close()
+            self.player.say(f"Deleted {r['deleted']}  ·  {fmt_size(r['freed'])} freed", 4000)
+        size = fmt_size(sum(g["size"] for g in pick))
+        items = [item(f"Delete the chosen ones: {size}…", lambda: self.push(Screen(f"Delete {size}?", [
+            item("No, keep them", self.pop), item("Yes, delete them for good", delete)],
+            note="What you watched stays marked as watched, and subtitles stay.")))] if pick else []
+        items += [item(f"{'●' if g in pick else '○'}  {g['name']}", lambda g=g: toggle(g), right=f"{g['why']}  ·  {fmt_size(g['size'])}") for g in groups]
+        s = Screen("Free up space", items, note=f"{self._free()}\nOK takes one out ○ or back in ●" if groups else self._free(), hint="Nothing watched to delete")
+        s.sel = min(sel, max(0, len(items) - 1))
+        self.push(s)
+
+    @staticmethod
+    def _free():
+        coming = box.fetcher.coming() if box.fetcher else 0
+        st = os.statvfs(ROOT)
+        return f"{fmt_size(st.f_bavail * st.f_frsize) or 'Nothing'} free" + (f", {fmt_size(coming)} of it for downloads that are running" if coming else "")
 
     # subtitles + audio language for what's playing
     def _tracks(self, kind):
@@ -826,7 +855,7 @@ class TvMenu:
                 return "error"
             if r["state"] != "fetching":
                 return "done" if r.get("keep") else "ready"
-            return ("paused · " if r["paused"] else "waiting · " if r["held"] else "") + f"{round(r['progress'] * 100)}%" \
+            return ("no space · " if r["short"] else "paused · " if r["paused"] else "waiting · " if r["held"] else "") + f"{round(r['progress'] * 100)}%" \
                 + (f" · {r.get('wanted', 0)} eps" if r.get("pack") else "") \
                 + (" · stuck" if r.get("stalled") else "")
 
@@ -1015,7 +1044,7 @@ class TvMenu:
                 items.append(item(src.get("release") or src.get("quality") or "source",
                                   lambda src=src, ident=r["identity"]: self.source_actions(name, src, ident),
                                   right=" · ".join(filter(None, bits))))
-            return Screen(name, items, note="Best first" + ("  ·  whole-season packs" if pack else ""),
+            return Screen(name, items, note="Best first" + ("  ·  whole-season packs" if pack else "") + f"  ·  {self._free()}",
                           hint="No complete-season packs found — pick episodes one by one" if pack else "No sources found")
         self.load(name, page, note="Finding complete season packs…" if pack else None)
 

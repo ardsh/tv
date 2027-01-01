@@ -188,6 +188,12 @@ class Catalog:
                 elif key == ref:
                     mine.setdefault(tid, {"dest": key[5:], "hash": None, "keep": True, "state": "done"})
 
+        refs, seen = set(lib_refs_for(tid)), {}    # watched here once, and deleted
+        for key, mark in (marks or {}).items():
+            ep = EPISODE_RE.search(os.path.basename(key)) if show_dir(key) in refs else None
+            if mark.get("finished") and (ep or key in refs):
+                seen[f"{tid}:{int(ep[1])}:{int(ep[2])}" if ep else tid] = {k: mark.get(k) for k in ("finished", "updatedAt")}
+
         def local(vid):
             f = mine.get(vid)
             if not f:
@@ -206,10 +212,10 @@ class Catalog:
             out["episodes"] = [{"season": v["season"], "episode": v.get("episode") or v.get("number"),
                                 "name": v.get("name") or v.get("title"), "released": v.get("released"),
                                 "thumbnail": v.get("thumbnail"),
-                                "local": local(f"{tid}:{v['season']}:{v.get('episode') or v.get('number')}")}
+                                "local": local(vid := f"{tid}:{v['season']}:{v.get('episode') or v.get('number')}"), "seen": seen.get(vid)}
                                for v in eps]
         else:
-            out["local"] = local(tid)
+            out.update(local=local(tid), seen=seen.get(tid))
         return out
 
     def sources(self, tid, season=None, episode=None, pack=False):
