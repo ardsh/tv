@@ -411,6 +411,7 @@ screen. It shows what `/live` reports and calls the API; it keeps no state of it
 **The TV shows the way to it.** The black screen has a QR code with the number of the Pi (`http://192.168.178.154`), and below it that number and the name of the Wi-Fi:
 a phone must be on the same one. It is there 1.5 s after the screen turns black, as soon as the Pi has an address, and makes way at once for the menu, an app or a film.
 A paused film gets a small one after 3 to 4 seconds, without words, at the right edge; it goes as the film goes on.
+After 10 minutes of black the code gets small and dim, with the time below it: the TV is seen to be on, and the room stays dark. After an hour the TV goes to standby (section 14).
 The code follows a change of the address. Every 5 minutes it moves, because a still picture burns into some TVs. tvd makes the code itself (`tvd/qr.py`).
 
 **It is live.** The page keeps one line open (`GET /live`, server-sent events). tvd sends the state as soon as something changes: a key on the remote

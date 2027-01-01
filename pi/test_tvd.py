@@ -792,6 +792,11 @@ def check_black(b):
     b.sent.clear()
     b.conn.shutdown(socket.SHUT_RDWR)                                           # mpv restarts: its screen is empty
     until(lambda: scanned())
+    was, b.qr.IDLE = b.qr.IDLE, 0                                               # nobody there for 10 min
+    until(lambda: re.search(r"}\d\d:\d\d(\n|$)", on_tv(b) or ""), 3)
+    assert scanned() == "http://172.20.10.11:7676" and "D8D8D8" not in on_tv(b), "dim, with the time, and a phone still reads it"
+    b.menu.open(), b.menu.close(), setattr(b.qr, "IDLE", was)
+    until(lambda: "D8D8D8" in (on_tv(b) or ""), 5)
     moves_to(None)
     until(lambda: scanned() is None, 2)
     print("black: the code leads to the page, follows the address, makes way for the menu and a film, and is over a paused film within 5 s")
